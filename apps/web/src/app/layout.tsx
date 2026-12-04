@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Defterdar AI · Mali müşavir asistanı",
+  title: "DefterdarAI · Mali müşavir asistanı",
   description:
     "Fiş ve faturaları yapay zekâ ile okuyun, 2026 vergi kurallarını otomatik kontrol edin, ekstreleri eşleştirin ve muhasebe programınıza aktarın.",
 };

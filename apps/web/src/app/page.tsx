@@ -10,7 +10,7 @@ const STEPS: Array<{ icon: LucideIcon; title: string; text: string }> = [
   },
   {
     icon: ScanSearch,
-    title: "Defterdar AI kontrol eder",
+    title: "DefterdarAI kontrol eder",
     text: "Tutarı ve KDV'yi okur; 12.000 TL sınırı, binek araç ve alkol gibi vergi kurallarını kontrol eder.",
   },
   {
@@ -35,10 +35,10 @@ export default function WelcomePage() {
         <section>
           <p className="text-[15px] font-semibold text-gri-600">Mali müşavirler için yapay zekâ asistanı</p>
           <h1 className="mt-3 text-[40px] font-bold leading-[1.1] tracking-tight text-lacivert-950 sm:text-5xl">
-            Fiş, fatura ve ekstre işini Defterdar AI&apos;a bırakın.
+            Fiş, fatura ve ekstre işini DefterdarAI&apos;a bırakın.
           </h1>
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-gri-700">
-            Defterdar AI gelen fişi okur, vergi kurallarına göre kontrol eder ve kaydını hazırlar. Size yalnızca bakıp onaylamak kalır.
+            DefterdarAI gelen fişi okur, vergi kurallarına göre kontrol eder ve kaydını hazırlar. Size yalnızca bakıp onaylamak kalır.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-4">
             <Link

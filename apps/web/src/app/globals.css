@@ -5,7 +5,7 @@
   --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
 
   /*
-   * Defterdar AI renk paleti — kaynak: "Defterdar AI" tasarım sistemi (tokens.json).
+   * DefterdarAI renk paleti — kaynak: "DefterdarAI" tasarım sistemi (tokens.json).
    * Kurallar: tek ana buton (lacivert-950), altın sayfa başına en fazla bir vurgu,
    * durum renkleri yalnızca durum için ve her zaman ikon + yazıyla.
    */

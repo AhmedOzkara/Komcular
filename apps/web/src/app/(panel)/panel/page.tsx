@@ -118,7 +118,7 @@ function TodoCard({ company }: { company: Company }) {
       icon: ShieldCheck,
       tone: "brand",
       label: "Onayınızı bekleyen",
-      text: "Defterdar AI kontrol etti, sorun bulmadı.",
+      text: "DefterdarAI kontrol etti, sorun bulmadı.",
       count: company.counts.preApproved,
     },
     {

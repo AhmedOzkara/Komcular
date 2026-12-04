@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCheck, ImageUp, Inbox, MessageCircle, ReceiptText, TriangleAlert } from "lucide-react";
+import { CheckCheck, Inbox, MessageCircle } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
@@ -9,8 +9,8 @@ import { ReceiptUploader } from "@/components/receipts/receipt-uploader";
 import { Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { cn, formatDate, formatTL } from "@/lib/format";
-import { DOCUMENT_LABEL, PAYMENT_LABEL, RECEIPT_STATUS, labelOf } from "@/lib/labels";
-import type { ReceiptAnalysisResult, ReceiptStatus } from "@/lib/types";
+import { DOCUMENT_LABEL, RECEIPT_STATUS, labelOf } from "@/lib/labels";
+import type { ReceiptAnalysisResult, ReceiptFlag, ReceiptStatus } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 type Filter = "all" | Extract<ReceiptStatus, "pre_approved" | "needs_review" | "invalid" | "approved">;
@@ -23,13 +23,13 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
   { key: "approved", label: "Onaylandı" },
 ];
 
-const FILTER_ACTIVE: Record<Filter, string> = {
-  all: "bg-brand-900 text-white ring-brand-900",
-  pre_approved: "bg-blue-700 text-white ring-blue-700",
-  needs_review: "bg-amber-500 text-amber-950 ring-amber-500",
-  invalid: "bg-red-700 text-white ring-red-700",
-  approved: "bg-emerald-700 text-white ring-emerald-700",
-};
+const SEVERITY_ORDER: Record<string, number> = { error: 0, warning: 1, info: 2 };
+
+/** Tabloda gösterilecek tek cümle: en önemli uyarının sade açıklaması. */
+function mainNote(flags: ReceiptFlag[]): ReceiptFlag | null {
+  const list = flags.filter((f) => f.code !== "ACCOUNTANT_NOTE");
+  return [...list].sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3))[0] ?? null;
+}
 
 export default function ReceiptsPage() {
   const { company, version, refresh, toast } = useApp();
@@ -98,16 +98,16 @@ export default function ReceiptsPage() {
     <>
       <PageHeader
         title="Fişler ve Faturalar"
-        description="Muse Glimmer satır bazlı okur, deterministik 2026 vergi motoru sınıflandırır. Son onay mali müşavirdedir (VUK Mük. Md. 227)."
+        description="DefterdarAI gelen fişleri kontrol eder; son onay sizdedir."
         actions={
-          <Button size="lg" variant="success" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
-            Tüm Ön Onaylıları Onayla ({counts.pre_approved})
+          <Button size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
+            Sorunsuzların hepsini onayla ({counts.pre_approved})
           </Button>
         }
       />
 
       <Card className="mb-5">
-        <CardHeader icon={ImageUp} title="Hızlı Fiş Fotoğrafı Yükleme" description={`${company.name} adına web'den belge yükleyin`} />
+        <CardHeader title="Yeni fiş yükle" />
         <ReceiptUploader
           onAnalyzed={(r) => {
             setLastAnalyzed(r);
@@ -129,7 +129,7 @@ export default function ReceiptsPage() {
                 onClick={() => setParams({ status: f.key })}
                 className={cn(
                   "inline-flex items-center gap-2 rounded-full px-4 py-2 text-[15px] font-semibold ring-1 ring-inset transition-colors",
-                  active ? FILTER_ACTIVE[f.key] : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
+                  active ? "bg-lacivert-950 text-white ring-lacivert-950" : "bg-white text-gri-700 ring-gri-300 hover:bg-gri-50",
                 )}
               >
                 {f.label}
@@ -151,20 +151,18 @@ export default function ReceiptsPage() {
           <EmptyState
             icon={Inbox}
             title={filter === "all" ? "Henüz belge yok" : `"${RECEIPT_STATUS[filter as ReceiptStatus]?.label}" durumunda belge yok`}
-            description="Yukarıdan fiş yükleyin veya WhatsApp Simülatörü'nden mükellef olarak fotoğraf gönderin."
+            description="Yukarıdan fiş yükleyin ya da WhatsApp ekranından mükellef olarak fotoğraf gönderin."
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-[15px]">
+            <table className="w-full min-w-[760px] text-[15px]">
               <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3">Tarih</th>
-                  <th className="px-3 py-3">Satıcı / Belge</th>
-                  <th className="px-3 py-3">Ödeme</th>
-                  <th className="px-3 py-3 text-right">Toplam</th>
-                  <th className="px-3 py-3 text-right">KKEG</th>
+                  <th className="px-3 py-3">Satıcı</th>
+                  <th className="px-3 py-3 text-right">Tutar</th>
                   <th className="px-3 py-3">Durum</th>
-                  <th className="px-5 py-3">Kontrol</th>
+                  <th className="px-5 py-3">Not</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -172,7 +170,7 @@ export default function ReceiptsPage() {
                   <tr
                     key={r.id}
                     onClick={() => setParams({ id: r.id })}
-                    className={cn("cursor-pointer transition-colors hover:bg-brand-50/60", r.id === selectedId && "bg-brand-50")}
+                    className={cn("cursor-pointer transition-colors hover:bg-gri-50", r.id === selectedId && "bg-lacivert-50")}
                   >
                     <td className="whitespace-nowrap px-5 py-3.5 tabular">{formatDate(r.receiptDate)}</td>
                     <td className="px-3 py-3.5">
@@ -186,47 +184,30 @@ export default function ReceiptsPage() {
                       >
                         {r.merchantName}
                       </button>
-                      <p className="flex items-center gap-1.5 text-sm text-slate-500">
-                        {labelOf(DOCUMENT_LABEL, r.documentType)} · {r.receiptNo || "—"}
-                        {r.source !== "web_upload" && <MessageCircle className="size-3.5 text-emerald-600" aria-label="WhatsApp" />}
-                        {r.plateDetected && <span className="font-mono">· {r.plateDetected}</span>}
+                      <p className="flex items-center gap-1.5 text-sm text-gri-600">
+                        {labelOf(DOCUMENT_LABEL, r.documentType)}
+                        {r.source !== "web_upload" && (
+                          <>
+                            · <MessageCircle className="size-3.5" aria-hidden /> WhatsApp
+                          </>
+                        )}
                       </p>
                     </td>
-                    <td className="px-3 py-3.5 text-sm text-slate-700">{labelOf(PAYMENT_LABEL, r.paymentMethod)}</td>
                     <td className="px-3 py-3.5 text-right font-semibold tabular">{formatTL(r.grandTotal)}</td>
-                    <td className={cn("px-3 py-3.5 text-right tabular", r.kkegTotal > 0 ? "font-semibold text-orange-700" : "text-slate-400")}>
-                      {r.kkegTotal > 0 ? formatTL(r.kkegTotal) : "—"}
-                    </td>
                     <td className="px-3 py-3.5">
                       <ReceiptStatusBadge status={r.status} />
                     </td>
-                    <td className="px-5 py-3.5">
-                      {r.flags.filter((f) => f.code !== "ACCOUNTANT_NOTE").length === 0 ? (
-                        <span className="text-sm text-slate-400">Uyarı yok</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {r.flags
-                            .filter((f) => f.code !== "ACCOUNTANT_NOTE")
-                            .slice(0, 2)
-                            .map((f) => (
-                              <span
-                                key={f.code}
-                                title={f.message}
-                                className={cn(
-                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11.5px] font-bold",
-                                  f.severity === "error"
-                                    ? "bg-red-100 text-red-800"
-                                    : f.severity === "warning"
-                                      ? "bg-amber-100 text-amber-900"
-                                      : "bg-blue-100 text-blue-900",
-                                )}
-                              >
-                                {f.severity !== "info" && <TriangleAlert className="size-3" aria-hidden />}
-                                {f.code}
-                              </span>
-                            ))}
-                        </div>
-                      )}
+                    <td className="max-w-[360px] px-5 py-3.5 text-sm text-gri-700">
+                      {(() => {
+                        const note = mainNote(r.flags);
+                        return note ? (
+                          <span className="line-clamp-2" title={note.message}>
+                            {note.message}
+                          </span>
+                        ) : (
+                          <span className="text-gri-500">Sorun yok</span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -234,9 +215,7 @@ export default function ReceiptsPage() {
             </table>
           </div>
         )}
-        <p className="flex items-center gap-2 border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
-          <ReceiptText className="size-4" aria-hidden /> Satıra tıklayınca fiş fotoğrafı, satır bazlı kalemler, %70/%30 özeti ve TDHP yevmiye fişi açılır.
-        </p>
+        <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">Ayrıntıları görmek için bir satıra tıklayın.</p>
       </Card>
 
       {selected && <ReceiptDrawer receipt={selected} company={company} onClose={closeDrawer} />}

@@ -13,10 +13,10 @@ const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
 const MAX_BYTES = 10 * 1024 * 1024;
 
 export const ANALYSIS_STEPS = [
-  "Görsel yükleniyor ve SHA-256 parmak izi alınıyor…",
-  "Muse Glimmer fişi satır satır okuyor…",
-  "2026 VUK / KDV kuralları deterministik motorda uygulanıyor…",
-  "TDHP yevmiye kaydı ve WhatsApp yanıtı hazırlanıyor…",
+  "Fotoğraf yükleniyor…",
+  "Fiş satır satır okunuyor…",
+  "Vergi kuralları kontrol ediliyor…",
+  "Muhasebe kaydı hazırlanıyor…",
 ];
 
 export function validateImage(file: File): string | null {
@@ -51,13 +51,13 @@ export function MockScenarioSelect({
   }
   return (
     <label className={cn("flex flex-col gap-1", compact ? "text-xs" : "text-sm")}>
-      <span className="font-semibold text-slate-700">Mock senaryo (gerçek görsel okunmaz)</span>
+      <span className="font-semibold text-slate-700">Örnek senaryo (demo: fotoğraf gerçekten okunmaz)</span>
       <select
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as MockScenarioKey)}
         className={cn(
-          "rounded-lg border border-amber-300 bg-amber-50 px-2 font-medium text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-300",
+          "rounded-lg border border-gri-500 bg-white px-2 font-medium text-lacivert-950",
           compact ? "h-9 text-sm" : "h-10 text-[15px]",
         )}
       >
@@ -151,7 +151,7 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
         onDrop={onDrop}
         className={cn(
           "relative flex min-h-[168px] items-center gap-5 rounded-xl border-2 border-dashed p-5 transition-colors",
-          dragging ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-slate-50",
+          dragging ? "border-lacivert-500 bg-lacivert-50" : "border-gri-300 bg-gri-50",
         )}
       >
         {preview ? (
@@ -181,8 +181,8 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
             <span className="grid size-12 place-items-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-slate-200">
               <ImageUp className="size-6" aria-hidden />
             </span>
-            <span className="text-base font-semibold text-slate-900">Fiş / fatura fotoğrafını sürükleyip bırakın</span>
-            <span className="text-sm text-slate-600">veya tıklayıp seçin · JPG, PNG, WEBP · en fazla 10 MB</span>
+            <span className="text-base font-semibold text-slate-900">Fiş fotoğrafını buraya bırakın</span>
+            <span className="text-sm text-slate-600">ya da tıklayıp seçin (JPG, PNG, WEBP · en fazla 10 MB)</span>
           </button>
         )}
         <input
@@ -201,7 +201,7 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
         <MockScenarioSelect value={scenario} onChange={setScenario} disabled={analyzing} />
         <div className="space-y-2">
           <Button size="lg" className="w-full" icon={ScanLine} loading={analyzing} disabled={!file} onClick={analyze}>
-            {analyzing ? "Analiz ediliyor…" : "Muse Glimmer ile Analiz Et"}
+            {analyzing ? "Kontrol ediliyor…" : "Fişi kontrol et"}
           </Button>
           {analyzing ? (
             <p className="flex items-start gap-2 text-sm text-brand-800" role="status">
@@ -210,7 +210,7 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
             </p>
           ) : (
             <p className="flex items-center gap-1.5 text-xs text-slate-500">
-              <Camera className="size-3.5" aria-hidden /> Analiz yalnızca bu butonla başlar (API kota koruması).
+              <Camera className="size-3.5" aria-hidden /> Kontrol yalnızca bu düğmeye basınca başlar.
             </p>
           )}
         </div>

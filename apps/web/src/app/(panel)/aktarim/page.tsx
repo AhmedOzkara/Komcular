@@ -1,22 +1,15 @@
 "use client";
 
-import { BookOpenCheck, CircleCheck, Download, FileCode2, FileSpreadsheet, FileDown, Info, OctagonX } from "lucide-react";
+import { ChevronDown, CircleCheck, Download, FileDown, OctagonX } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useApp } from "@/components/app-provider";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Spinner, PageHeader } from "@/components/ui";
+import { Badge, Card, CardHeader, EmptyState, ErrorBanner, Spinner, PageHeader } from "@/components/ui";
 import { api, errorText, saveFile } from "@/lib/api";
 import { cn, formatDate, formatTL, round2 } from "@/lib/format";
-import { CATEGORY_LABEL, EXPORT_FORMATS, LEDGER_LABEL, labelOf } from "@/lib/labels";
+import { CATEGORY_LABEL, EXPORT_FORMATS, labelOf } from "@/lib/labels";
 import type { ExportFormat } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
-
-const PROGRAM_STYLE: Record<ExportFormat, string> = {
-  luca_csv: "bg-sky-50 text-sky-800 ring-sky-200",
-  logo_xml: "bg-rose-50 text-rose-800 ring-rose-200",
-  mikro_csv: "bg-emerald-50 text-emerald-800 ring-emerald-200",
-  zirve_csv: "bg-violet-50 text-violet-800 ring-violet-200",
-};
 
 export default function ExportPage() {
   const { company, version, toast } = useApp();
@@ -61,102 +54,106 @@ export default function ExportPage() {
     <>
       <PageHeader
         title="Programa Aktar"
-        description={
-          bilanco
-            ? "Onaylanan belgelerin TDHP yevmiye satırları (770 / 191 / 689 ↔ 100 / 102 / 309 / 331) Borç = Alacak doğrulanarak tek tıkla indirilir."
-            : "İşletme defteri mükellefi: onaylanan belgeler Defter-Beyan gider özeti olarak indirilir."
-        }
+        description="Onayladığınız belgeleri muhasebe programınıza aktarın: programınızı seçin, dosyayı indirin ve programınızda içe aktarın."
       />
 
       {receiptsQuery.error && <ErrorBanner message={receiptsQuery.error} onRetry={receiptsQuery.reload} />}
 
-      <Card className="mb-5 p-5">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
-          <Stat label="Onaylanan belge" value={String(approved.length)} />
-          <Stat label="Ön onaylı (bekleyen)" value={String(preApproved.length)} />
-          <Stat label="Aktarılacak belge" value={String(selected.length)} strong />
-          <Stat label="Belge toplamı" value={formatTL(totals.gross)} />
-          {bilanco ? (
-            <div>
-              <p className="text-sm text-slate-500">Borç / Alacak</p>
-              <p className="flex items-center gap-2 text-xl font-bold tabular">
-                {formatTL(totalDebit)} / {formatTL(totalCredit)}
-                {selected.length > 0 &&
-                  (balanced ? (
-                    <Badge tone="good" icon={CircleCheck}>
-                      Denk
-                    </Badge>
-                  ) : (
-                    <Badge tone="critical" icon={OctagonX}>
-                      Dengesiz
-                    </Badge>
-                  ))}
+      <div className="mb-6 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+        <Card>
+          <CardHeader title="1. Hangi belgeler aktarılacak?" />
+          <div className="space-y-4 p-5">
+            <div className="flex items-end gap-6">
+              <div>
+                <p className="text-sm text-gri-600">Aktarılacak belge</p>
+                <p className="text-4xl font-bold tabular text-lacivert-950">{selected.length}</p>
+              </div>
+              <div>
+                <p className="text-sm text-gri-600">Toplam tutar</p>
+                <p className="text-xl font-bold tabular text-lacivert-950">{formatTL(totals.gross)}</p>
+              </div>
+            </div>
+            {bilanco && selected.length > 0 && (
+              <p className="text-sm text-gri-700">
+                {balanced ? (
+                  <Badge tone="good" icon={CircleCheck}>
+                    Borç ve alacak eşit
+                  </Badge>
+                ) : (
+                  <Badge tone="critical" icon={OctagonX}>
+                    Borç ve alacak eşit değil
+                  </Badge>
+                )}
               </p>
-            </div>
-          ) : (
-            <Stat label="KKEG (gider yazılmaz)" value={formatTL(totals.kkeg)} />
-          )}
-          <label className="ml-auto flex cursor-pointer items-center gap-3 rounded-lg bg-slate-50 px-4 py-3 ring-1 ring-inset ring-slate-200">
-            <input
-              type="checkbox"
-              className="size-5 accent-brand-800"
-              checked={includePreApproved}
-              onChange={(e) => setIncludePreApproved(e.target.checked)}
-            />
-            <span className="text-[15px] font-semibold text-slate-800">
-              Ön onaylıları da dahil et
-              <span className="block text-xs font-normal text-slate-500">includePreApproved=true</span>
-            </span>
-          </label>
-        </div>
-      </Card>
-
-      <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {EXPORT_FORMATS.map((f) => (
-          <Card key={f.format} className="flex flex-col p-5">
-            <div className="flex items-center justify-between">
-              <span className={cn("grid size-12 place-items-center rounded-xl text-lg font-black ring-1 ring-inset", PROGRAM_STYLE[f.format])}>
-                {f.program[0]}
+            )}
+            {!bilanco && totals.kkeg > 0 && (
+              <p className="text-sm text-gri-700">
+                Bunun <strong className="tabular">{formatTL(totals.kkeg)}</strong> kadarı gider yazılamaz (KKEG).
+              </p>
+            )}
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-gri-50 px-4 py-3 ring-1 ring-inset ring-gri-200">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-5 accent-lacivert-950"
+                checked={includePreApproved}
+                onChange={(e) => setIncludePreApproved(e.target.checked)}
+              />
+              <span className="text-[15px] text-lacivert-950">
+                <span className="font-semibold">Onay bekleyenleri de ekle</span>
+                <span className="block text-sm text-gri-600">
+                  {approved.length} onaylı belge var; işaretlerseniz {preApproved.length} ön onaylı belge de eklenir.
+                </span>
               </span>
-              <Badge tone="neutral" icon={f.format === "logo_xml" ? FileCode2 : FileSpreadsheet}>
-                {f.fileType}
-              </Badge>
-            </div>
-            <h3 className="mt-4 text-xl font-bold text-slate-900">{f.program}</h3>
-            <p className="mt-1 flex-1 text-sm text-slate-600">
-              {bilanco ? f.description : `${LEDGER_LABEL.isletme}: Defter-Beyan gider özeti (${f.fileType})`}
-            </p>
-            <p className="mt-2 font-mono text-xs text-slate-400">format={f.format}</p>
-            <Button
-              className="mt-4 w-full"
-              size="lg"
-              icon={Download}
-              loading={downloading === f.format}
-              disabled={downloading !== null || selected.length === 0}
-              onClick={() => download(f.format)}
-            >
-              {f.program} dosyasını indir
-            </Button>
-          </Card>
-        ))}
+            </label>
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader title="2. Programınızı seçin" description={bilanco ? "Muhasebe kaydı (yevmiye) dosyası iner." : "Defter-Beyan gider özeti dosyası iner."} />
+          <ul className="grid gap-3 p-5 sm:grid-cols-2">
+            {EXPORT_FORMATS.map((f) => (
+              <li key={f.format}>
+                <button
+                  type="button"
+                  disabled={downloading !== null || selected.length === 0}
+                  onClick={() => download(f.format)}
+                  className="flex w-full items-center gap-3 rounded-xl border border-gri-300 bg-white px-4 py-3.5 text-left transition-colors hover:border-lacivert-950 hover:bg-gri-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-lg font-bold text-lacivert-950">{f.program}</span>
+                    <span className="block text-sm text-gri-600">{f.fileType} dosyası</span>
+                  </span>
+                  {downloading === f.format ? (
+                    <span className="text-sm font-semibold text-gri-600">İniyor…</span>
+                  ) : (
+                    <Download className="size-5 text-lacivert-700" aria-label={`${f.program} dosyasını indir`} />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
       </div>
 
-      <Card>
-        <CardHeader
-          icon={BookOpenCheck}
-          title={bilanco ? "Aktarılacak yevmiye satırları" : "Aktarılacak Defter-Beyan gider kayıtları"}
-          description="İndirilecek dosyanın önizlemesi"
-        />
+      <details className="group rounded-xl border border-gri-200 bg-white">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-5 py-4 hover:bg-gri-50 [&::-webkit-details-marker]:hidden">
+          <span>
+            <span className="block text-lg font-bold text-lacivert-950">Dosyanın önizlemesi</span>
+            <span className="block text-sm text-gri-600">İndirmeden önce satırları kontrol etmek isterseniz açın.</span>
+          </span>
+          <ChevronDown className="size-5 text-gri-500 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <div className="border-t border-gri-100">
         {receiptsQuery.loading ? (
           <Spinner />
         ) : selected.length === 0 ? (
           <EmptyState
             icon={FileDown}
             title="Aktarılacak onaylı belge yok"
-            description="VUK Mük. Md. 227 gereği yalnızca mali müşavirin onayladığı belgeler aktarılır. Fiş havuzundan onaylayın veya ön onaylıları dahil edin."
+            description="Yalnızca sizin onayladığınız belgeler aktarılır. Fişler ekranından onaylayın ya da onay bekleyenleri ekleyin."
             action={
-              <Link href="/fisler?status=pre_approved" className="font-semibold text-brand-700 hover:underline">
-                Ön onaylı fişlere git →
+              <Link href="/fisler?status=pre_approved" className="font-semibold text-lacivert-700 hover:underline">
+                Onay bekleyen fişlere git →
               </Link>
             }
           />
@@ -253,21 +250,12 @@ export default function ExportPage() {
             </table>
           </div>
         )}
-        <p className="flex items-start gap-2 border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          CSV dosyaları UTF-8 BOM ve noktalı virgül ayraçla üretilir; Excel&apos;de Türkçe karakterler bozulmadan açılır. Borç ≠ Alacak olan belge
-          varsa aktarım durdurulur.
+        <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">
+          Dosya Excel&apos;de Türkçe karakterler bozulmadan açılır. Borç ve alacağı eşit olmayan belge varsa aktarım yapılmaz.
         </p>
-      </Card>
+        </div>
+      </details>
     </>
   );
 }
 
-function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  return (
-    <div>
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className={cn("text-xl font-bold tabular", strong && "text-brand-800")}>{value}</p>
-    </div>
-  );
-}
