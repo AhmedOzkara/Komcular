@@ -26,6 +26,8 @@ Object.assign(process.env, {
   MUSE_GLIMMER_API_URL: "http://127.0.0.1:9/v1", // sahte sunucu açılınca güncellenir
   MUSE_GLIMMER_API_KEY: MUSE_KEY,
   MUSE_GLIMMER_MODEL: MUSE_MODEL,
+  MUSE_MAX_CONCURRENCY: "2",
+  MUSE_QUEUE_TIMEOUT_MS: "60000",
   WHATSAPP_ACCESS_TOKEN: "",
   WHATSAPP_PHONE_NUMBER_ID: "",
   WHATSAPP_VERIFY_TOKEN: "",
@@ -39,6 +41,10 @@ const muse = {
   server: null as Server | null,
   queue: [] as Array<{ status: number; content: string }>,
   calls: [] as Array<{ path: string; auth: string; model: string; hasImage: boolean; promptText: string }>,
+  /** Yanıt gecikmesi (yavaş model) ve aynı anda işlenen istek sayısı. */
+  delayMs: 0,
+  inFlight: 0,
+  maxInFlight: 0,
   reply(receipt: object) {
     muse.queue.push({ status: 200, content: JSON.stringify(receipt) });
   },
@@ -59,8 +65,13 @@ async function startFakeMuse() {
         promptText: user.find((p: any) => p.type === "text")?.text ?? "",
       });
       const next = muse.queue.shift() ?? { status: 500, content: "beklenmeyen Muse çağrısı" };
-      res.writeHead(next.status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(next.status === 200 ? { choices: [{ message: { content: next.content } }] } : { error: next.content }));
+      muse.inFlight++;
+      muse.maxInFlight = Math.max(muse.maxInFlight, muse.inFlight);
+      setTimeout(() => {
+        muse.inFlight--;
+        res.writeHead(next.status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(next.status === 200 ? { choices: [{ message: { content: next.content } }] } : { error: next.content }));
+      }, muse.delayMs);
     });
   });
   muse.server.listen(0, "127.0.0.1");
@@ -335,5 +346,40 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     assert.equal(afterCount, before);
     assert.equal(muse.queue.length, 0);
     assert.equal((await api("GET", "/api/health")).status, 200);
+  });
+
+  test("eşzamanlılık (#18): yavaş Muse'ta 5 eşzamanlı analiz → aynı anda en fazla 2 çağrı, 5'i de sonuçlanır", async () => {
+    const repeated = uniquePng();
+    muse.reply(opetFuel({ receiptNo: "0700", grandTotal: 120, subtotal: 100, vatTotal: 20, lineItems: [{ description: "MOTORIN", quantity: 3, grossAmount: 120, vatRate: 20, category: "fuel", isAlcoholOrPersonal: false }] }));
+    assert.equal((await analyze("cmp_teknoyildiz", repeated)).status, 200);
+
+    const callsBefore = muse.calls.length;
+    muse.delayMs = 250;
+    muse.maxInFlight = 0;
+    try {
+      for (let i = 0; i < 5; i++) {
+        const net = 100 * (i + 2);
+        const gross = net + net / 5; // %20 KDV, tam sayı tutarlar
+        muse.reply(opetFuel({ receiptNo: `08${i}0`, grandTotal: gross, subtotal: net, vatTotal: net / 5,
+          lineItems: [{ description: "MOTORIN", quantity: 1, grossAmount: gross, vatRate: 20, category: "fuel", isAlcoholOrPersonal: false }] }));
+      }
+      const pending = Array.from({ length: 5 }, () => analyze("cmp_teknoyildiz"));
+
+      // Sıra doluyken aynı görsel tekrar gelirse Muse'a gitmez ve sırada beklemez (mükerrer kontrolü sıradan önce).
+      await new Promise((r) => setTimeout(r, 50));
+      const started = Date.now();
+      const dup = await analyze("cmp_teknoyildiz", repeated);
+      assert.equal(dup.json.status, "invalid");
+      assert.ok(dup.json.flags.some((f: any) => f.code === "DUPLICATE_RECEIPT"));
+      assert.ok(Date.now() - started < 200, `mükerrer istek sırada beklememeli (${Date.now() - started} ms)`);
+
+      const results = await Promise.all(pending);
+      assert.deepEqual(results.map((r) => r.status), [200, 200, 200, 200, 200]);
+      assert.ok(results.every((r) => r.json.status === "pre_approved"), JSON.stringify(results.map((r) => r.json.status)));
+      assert.equal(muse.maxInFlight, 2, "sahte Muse'ta aynı anda en fazla (ve tam) 2 istek görülmeli");
+      assert.equal(muse.calls.length - callsBefore, 5, "mükerrer görsel için Muse çağrısı yapılmamalı");
+    } finally {
+      muse.delayMs = 0;
+    }
   });
 });

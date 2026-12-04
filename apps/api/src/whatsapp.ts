@@ -66,10 +66,6 @@ export function listMessages(companyId: string): WhatsAppMessage[] {
   return rows.map(rowToMessage);
 }
 
-function getMessage(id: string): WhatsAppMessage {
-  return rowToMessage(db.prepare("SELECT * FROM whatsapp_messages WHERE id = ?").get(id) as MessageRow);
-}
-
 const inboundAlreadyProcessed = (waMessageId: string): boolean =>
   !!db.prepare("SELECT 1 FROM whatsapp_messages WHERE wa_message_id = ? AND direction = 'inbound'").get(waMessageId);
 
@@ -139,29 +135,29 @@ export async function sendToCompany(
   msg: OutgoingMessage,
   opts: { simulateOnly?: boolean } = {},
 ): Promise<WhatsAppMessage> {
-  const stored = insertWhatsAppMessage({
+  const base = {
     companyId: company.id,
-    direction: "outbound",
+    direction: "outbound" as const,
     text: msg.text,
     buttons: msg.buttons,
     receiptId: msg.receiptId,
     transactionId: msg.transactionId,
-    delivery: "simulated",
-  });
-  if (opts.simulateOnly || !isWhatsAppConfigured()) return stored;
+  };
+  if (opts.simulateOnly || !isWhatsAppConfigured()) return insertWhatsAppMessage({ ...base, delivery: "simulated" });
 
+  // Kayıt, Cloud API yanıtından SONRA son teslim durumuyla tek adımda yazılır. Önce "simulated" yazıp
+  // sonra güncellemek, gönderim sürerken (en çok 10 sn) gerçek mesajın simülatörde "simulated" görünmesine yol açıyordu.
   const to = recipientFor(company);
   const result: GraphResult = to
     ? await graphSend(to, msg.text, msg.buttons ?? [])
     : { ok: false, error: "Mükellefin WhatsApp numarası kayıtlı değil." };
   if (!result.ok) console.warn(`[whatsapp] Mesaj gönderilemedi (${maskPhone(to)}): ${result.error}`);
-  db.prepare("UPDATE whatsapp_messages SET delivery = ?, wa_message_id = ?, delivery_error = ? WHERE id = ?").run(
-    result.ok ? "sent" : "failed",
-    result.ok ? result.waMessageId : null,
-    result.ok ? null : result.error,
-    stored.id,
-  );
-  return getMessage(stored.id);
+  return insertWhatsAppMessage({
+    ...base,
+    delivery: result.ok ? "sent" : "failed",
+    waMessageId: result.ok ? result.waMessageId : null,
+    deliveryError: result.ok ? null : result.error,
+  });
 }
 
 async function downloadMedia(mediaId: string): Promise<Buffer> {

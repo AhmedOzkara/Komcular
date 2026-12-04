@@ -41,6 +41,8 @@ const graph = {
   calls: [] as Array<{ method: string; path: string; auth: string; body: any }>,
   media: new Map<string, Buffer>(),
   failNext: false,
+  /** >0 ise bir sonraki mesaj gönderimi bu kadar ms geç yanıtlanır (yavaş ağ / yavaş makine). */
+  delayNextMs: 0,
   sent: () => graph.calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages")).map((c) => c.body),
 };
 
@@ -61,7 +63,10 @@ async function startFakeGraph() {
           graph.failNext = false;
           return send(400, { error: { message: "Recipient phone number not in allowed list" } });
         }
-        return send(200, { messages: [{ id: `wamid.TEST${graph.calls.length}` }] });
+        const delay = graph.delayNextMs;
+        graph.delayNextMs = 0;
+        const id = `wamid.TEST${graph.calls.length}`;
+        return void setTimeout(() => send(200, { messages: [{ id }] }), delay);
       }
       const mediaInfo = req.url!.match(/^\/v99\.0\/(\w+)$/);
       if (req.method === "GET" && mediaInfo) {
@@ -952,12 +957,16 @@ describe("whatsapp", () => {
     const unknownReply = await waitFor(async () => graph.sent().find((b) => b.to === "905559990000"));
     assert.match(unknownReply.text.body, /kayıtlı bir mükellefe ait değil/);
 
+    // Yalnızca bu webhook'tan sonra gelen mesajlara bakılır (önceki testlerden kalanlar karışmasın).
+    const seenIds = new Set((await messagesOf("cmp_bogazici")).map((m) => m.id));
+    const newMessages = async () => (await messagesOf("cmp_bogazici")).filter((m) => !seenIds.has(m.id));
     await postWebhook(waPayload("905553334455", { id: "wamid.IN.TEXT1", type: "text", text: { body: "Merhaba" } }));
     const help = await waitFor(async () =>
-      (await messagesOf("cmp_bogazici")).find((m) => m.direction === "outbound" && /fotoğrafını/.test(m.text)),
+      (await newMessages()).find((m) => m.direction === "outbound" && /fotoğrafını/.test(m.text)),
     );
+    // Gerçek gönderilen mesaj, gönderim sürerken bile hiçbir an "simulated" görünmez.
     assert.equal(help.delivery, "sent");
-    const inbound = (await messagesOf("cmp_bogazici")).find((m) => m.text === "Merhaba");
+    const inbound = (await newMessages()).find((m) => m.text === "Merhaba");
     assert.equal(inbound.direction, "inbound");
 
     assert.equal((await api("GET", "/api/health")).status, 200);
@@ -984,6 +993,28 @@ describe("whatsapp", () => {
     } finally {
       config.whatsapp.accessToken = WA_TOKEN;
     }
+  });
+
+  test("yavaş Cloud API: gönderim sürerken mesaj 'simulated' görünmez, yanıt gelince 'sent' yazılır", async () => {
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+    const before = new Set((await messagesOf("cmp_teknoyildiz")).map((m) => m.id));
+    graph.delayNextMs = 400;
+    const pending = api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+
+    // Gönderim sürerken simülatörün yapacağı gibi sohbeti yokla.
+    const deadline = Date.now() + 250;
+    while (Date.now() < deadline) {
+      const fresh = (await messagesOf("cmp_teknoyildiz")).filter((m) => !before.has(m.id));
+      assert.ok(fresh.every((m) => m.delivery !== "simulated"), "gerçek mesaj ara durumda 'simulated' görünmemeli");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    const done = await pending;
+    assert.equal(done.status, 200);
+    assert.equal(done.json.message.delivery, "sent");
+    assert.match(done.json.message.id, /^msg_\d+$/);
+    const stored = (await messagesOf("cmp_teknoyildiz")).find((m) => m.id === done.json.message.id);
+    assert.equal(stored.delivery, "sent");
   });
 
   test("demo sıfırlama sohbet geçmişini seed haline döndürür", async () => {
@@ -1202,5 +1233,45 @@ describe("muhasebe aktarımı", () => {
       assert.equal(res.status, code, url);
       assert.equal(JSON.parse(res.text).error, true);
     }
+  });
+});
+
+// ---------------------------------------------------------------- Muse eşzamanlılık sınırlayıcısı (#18)
+
+describe("Muse eşzamanlılık sınırlayıcısı", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  test("aynı anda en fazla max görev; fazlası FIFO sırasıyla başlar", async () => {
+    const { ConcurrencyLimiter } = await import("../src/core/limiter.js");
+    const limiter = new ConcurrencyLimiter(2, 5000);
+    let running = 0;
+    let peak = 0;
+    const started: number[] = [];
+    const task = (i: number) => async () => {
+      started.push(i);
+      running++;
+      peak = Math.max(peak, running);
+      await sleep(30);
+      running--;
+      return i;
+    };
+    const results = await Promise.all([0, 1, 2, 3, 4].map((i) => limiter.run(task(i))));
+    assert.deepEqual(results, [0, 1, 2, 3, 4]);
+    assert.equal(peak, 2);
+    assert.deepEqual(started, [0, 1, 2, 3, 4], "bekleyenler geliş sırasıyla başlamalı");
+    assert.deepEqual(limiter.stats, { active: 0, waiting: 0 });
+  });
+
+  test("sırada süre aşılırsa 503 + Türkçe mesaj; hata veren görev slotu bırakır", async () => {
+    const { ConcurrencyLimiter } = await import("../src/core/limiter.js");
+    const limiter = new ConcurrencyLimiter(1, 50);
+    const long = limiter.run(() => sleep(200));
+    await assert.rejects(limiter.run(async () => "geç"), (err: any) => err.status === 503 && /sırada/.test(err.message));
+    assert.deepEqual(limiter.stats, { active: 1, waiting: 0 }, "süresi dolan istek sıradan çıkarılmalı");
+    await long;
+
+    await assert.rejects(limiter.run(async () => { throw new Error("Muse hatası"); }), /Muse hatası/);
+    assert.equal(await limiter.run(async () => "devam"), "devam");
+    assert.deepEqual(limiter.stats, { active: 0, waiting: 0 });
   });
 });

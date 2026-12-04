@@ -24,6 +24,11 @@ function resolveCoreMode(): CoreMode {
   return mode === "core" || mode === "mock" ? mode : "auto";
 }
 
+function positiveInt(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
+
 export const config = {
   port: Number(process.env.PORT) || 4000,
   dbPath: resolveDbPath(),
@@ -36,6 +41,10 @@ export const config = {
     : path.join(REPO_ROOT, "services", "core", "index.ts"),
   mockLatencyMs: Number(process.env.MOCK_LATENCY_MS ?? 700) || 0,
   museModel: process.env.MUSE_GLIMMER_MODEL || "muse-glimmer",
+  /** Aynı anda en fazla kaç Muse Glimmer analizi çalışır (fazlası sırada bekler). */
+  museMaxConcurrency: positiveInt(process.env.MUSE_MAX_CONCURRENCY, 2),
+  /** Sırada bekleme üst sınırı; aşılırsa 503. */
+  museQueueTimeoutMs: positiveInt(process.env.MUSE_QUEUE_TIMEOUT_MS, 60_000),
   whatsapp: {
     accessToken: process.env.WHATSAPP_ACCESS_TOKEN || "",
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || "",
