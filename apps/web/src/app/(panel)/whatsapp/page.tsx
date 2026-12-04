@@ -200,7 +200,7 @@ export default function WhatsappPage() {
         messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
         {/* ---------------- Telefon ---------------- */}
         <div>
           <div className="mx-auto w-full max-w-[410px] rounded-[46px] bg-slate-900 p-3 shadow-2xl ring-1 ring-slate-700">
@@ -333,7 +333,7 @@ export default function WhatsappPage() {
             <MockScenarioSelect value={scenario} onChange={setScenario} disabled={sending} compact />
           </div>
           {lastReceipt && lastReceipt.companyId === company.id && (
-            <div className="mx-auto mt-3 flex max-w-[410px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+            <div className="mx-auto mt-3 flex max-w-[410px] items-center justify-between gap-3 rounded-xl border border-cizgi bg-white shadow-kart p-3 shadow-sm">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{lastReceipt.merchantName}</p>
                 <p className="text-xs text-slate-500">{formatTL(lastReceipt.grandTotal)}</p>
@@ -399,7 +399,7 @@ export default function WhatsappPage() {
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-[15px]">
-                  <thead className="sticky top-0 bg-slate-50 text-left text-sm font-semibold text-slate-600">
+                  <thead className="sticky top-0 border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                     <tr>
                       <th className="px-5 py-2.5">Saat</th>
                       <th className="px-3 py-2.5">Yön</th>

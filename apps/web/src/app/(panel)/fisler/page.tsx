@@ -1,17 +1,21 @@
 "use client";
 
-import { CheckCheck, Inbox, MessageCircle } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, CheckCheck, Inbox, MessageCircle, Search, SearchX, Upload, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { ReceiptDrawer } from "@/components/receipts/receipt-drawer";
 import { ReceiptUploader } from "@/components/receipts/receipt-uploader";
-import { Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorBanner, Modal, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
+import { searchKey } from "@/lib/company";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { DOCUMENT_LABEL, RECEIPT_STATUS, labelOf } from "@/lib/labels";
 import type { ReceiptAnalysisResult, ReceiptFlag, ReceiptStatus } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
+
+/** Onaylanınca sıradaki açılacak fişler: müşavirin karar vermesi gerekenler. */
+const PENDING: ReceiptStatus[] = ["pre_approved", "needs_review"];
 
 type Filter = "all" | Extract<ReceiptStatus, "pre_approved" | "needs_review" | "invalid" | "approved">;
 
@@ -26,6 +30,8 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
 const SEVERITY_ORDER: Record<string, number> = { error: 0, warning: 1, info: 2 };
 
 /** Tabloda gösterilecek tek cümle: en önemli uyarının sade açıklaması. */
+type SortKey = "date" | "total";
+
 function mainNote(flags: ReceiptFlag[]): ReceiptFlag | null {
   const list = flags.filter((f) => f.code !== "ACCOUNTANT_NOTE");
   return [...list].sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3))[0] ?? null;
@@ -39,16 +45,25 @@ export default function ReceiptsPage() {
   const statusParam = searchParams.get("status") as Filter | null;
   const filter: Filter = FILTERS.some((f) => f.key === statusParam) ? (statusParam as Filter) : "all";
   const selectedId = searchParams.get("id");
+  const uploadOpen = searchParams.get("yukle") === "1";
 
   const [lastAnalyzed, setLastAnalyzed] = useState<ReceiptAnalysisResult | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "date", dir: "desc" });
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
 
   const receiptsQuery = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
   const receipts = receiptsQuery.data ?? [];
 
   const setParams = useCallback(
-    (next: { status?: Filter; id?: string | null }) => {
+    (next: { status?: Filter; id?: string | null; upload?: boolean }) => {
       const params = new URLSearchParams(searchParams.toString());
+      if (next.upload !== undefined) {
+        if (next.upload) params.set("yukle", "1");
+        else params.delete("yukle");
+      }
       if (next.status !== undefined) {
         if (next.status === "all") params.delete("status");
         else params.set("status", next.status);
@@ -64,6 +79,7 @@ export default function ReceiptsPage() {
   );
 
   const closeDrawer = useCallback(() => setParams({ id: null }), [setParams]);
+  const closeUpload = useCallback(() => setParams({ upload: false }), [setParams]);
 
   if (!company) return null;
 
@@ -74,18 +90,58 @@ export default function ReceiptsPage() {
     invalid: receipts.filter((r) => r.status === "invalid").length,
     approved: receipts.filter((r) => r.status === "approved").length,
   };
-  const visible = filter === "all" ? receipts : receipts.filter((r) => r.status === filter);
+  const q = searchKey(query.trim());
+  const visible = (filter === "all" ? receipts : receipts.filter((r) => r.status === filter))
+    .filter((r) => !q || searchKey(`${r.merchantName} ${r.receiptNo} ${formatTL(r.grandTotal)} ${r.grandTotal}`).includes(q))
+    .sort((a, b) => {
+      const diff = sort.key === "total" ? a.grandTotal - b.grandTotal : a.receiptDate.localeCompare(b.receiptDate) || a.createdAt.localeCompare(b.createdAt);
+      return sort.dir === "asc" ? diff : -diff;
+    });
+  // Toplu onay yalnızca görünen Ön Onaylı fişler için.
+  const selectable = visible.filter((r) => r.status === "pre_approved");
+  const checkedIds = selectable.filter((r) => checked.has(r.id)).map((r) => r.id);
+  const allChecked = selectable.length > 0 && checkedIds.length === selectable.length;
+  const toggleCheck = (id: string) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleSort = (key: SortKey) =>
+    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "desc" }));
   const selected =
     receipts.find((r) => r.id === selectedId) ??
     (lastAnalyzed && lastAnalyzed.id === selectedId && lastAnalyzed.companyId === company.id ? lastAnalyzed : null);
 
-  async function approveAll() {
-    const ids = receipts.filter((r) => r.status === "pre_approved").map((r) => r.id);
+  // Fişten fişe geçiş: görünen listedeki sıra.
+  const index = selected ? visible.findIndex((r) => r.id === selected.id) : -1;
+  const goTo = (offset: number) => {
+    if (index < 0 || visible.length < 2) return;
+    setParams({ id: visible[(index + offset + visible.length) % visible.length].id });
+  };
+
+  /** Karar verildi: sıradaki bekleyen fişi aç; kalmadıysa haber ver. */
+  function handleDecided(receipt: ReceiptAnalysisResult, kind: "approve" | "kkeg" | "reject") {
+    const order = index >= 0 ? [...visible.slice(index + 1), ...visible.slice(0, index)] : visible;
+    const next = order.find((r) => r.id !== receipt.id && PENDING.includes(r.status));
+    const done = kind === "approve" ? "onaylandı" : kind === "kkeg" ? "KKEG olarak onaylandı" : "reddedildi";
+    toast({
+      tone: kind === "reject" ? "info" : "success",
+      title: `${receipt.merchantName} ${done}`,
+      description: next ? `Sıradaki fiş açıldı: ${next.merchantName}` : "Karar bekleyen fiş kalmadı.",
+    });
+    if (next) setParams({ id: next.id });
+  }
+
+  async function approveAll(only?: string[]) {
+    const ids = only ?? receipts.filter((r) => r.status === "pre_approved").map((r) => r.id);
     if (ids.length === 0 || !company) return;
     setBulkBusy(true);
     try {
       const res = await api.bulkApprove(company.id, ids);
       toast({ tone: "success", title: res.message ?? `${ids.length} ön onaylı fiş onaylandı`, description: "Belgeler aktarıma hazır." });
+      setChecked(new Set());
       refresh();
     } catch (e) {
       toast({ tone: "error", title: "Toplu onay başarısız", description: errorText(e) });
@@ -100,24 +156,37 @@ export default function ReceiptsPage() {
         title="Fişler ve Faturalar"
         description="DefterdarAI gelen fişleri kontrol eder; son onay sizdedir."
         actions={
-          <Button size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
-            Sorunsuzların hepsini onayla ({counts.pre_approved})
-          </Button>
+          <>
+            <Button variant="secondary" size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={() => approveAll()}>
+              Sorunsuzların hepsini onayla ({counts.pre_approved})
+            </Button>
+            <Button size="lg" icon={Upload} onClick={() => setParams({ upload: true })}>
+              Fiş yükle
+            </Button>
+          </>
         }
       />
 
-      <Card className="mb-5">
-        <CardHeader title="Yeni fiş yükle" />
+      <Modal
+        open={uploadOpen}
+        onClose={closeUpload}
+        dismissable={!uploadBusy}
+        icon={Upload}
+        title="Fiş yükle"
+        description={`${company.name} için fiş veya fatura fotoğrafı`}
+      >
         <ReceiptUploader
+          onBusyChange={setUploadBusy}
           onAnalyzed={(r) => {
             setLastAnalyzed(r);
-            setParams({ id: r.id, status: "all" });
+            setParams({ id: r.id, status: "all", upload: false });
           }}
         />
-      </Card>
+      </Modal>
 
       <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4" role="tablist" aria-label="Durum filtresi">
+        <div className="flex flex-wrap items-center gap-3 border-b border-gri-100 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Durum filtresi">
           {FILTERS.map((f) => {
             const active = filter === f.key;
             return (
@@ -138,6 +207,35 @@ export default function ReceiptsPage() {
             );
           })}
         </div>
+          <label className="relative ml-auto w-full sm:w-72">
+            <span className="sr-only">Fişlerde ara</span>
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gri-500" aria-hidden />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Satıcı, fiş no veya tutar ara"
+              className="h-10 w-full rounded-lg border border-gri-300 bg-white pl-9 pr-9 text-[15px] text-lacivert-950 placeholder:text-gri-500 hover:border-gri-400 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-gri-500 hover:text-lacivert-950" aria-label="Aramayı temizle">
+                <X className="size-4" aria-hidden />
+              </button>
+            )}
+          </label>
+        </div>
+
+        {checkedIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-bilgi-cizgi bg-bilgi-zemin px-5 py-3 text-[15px] text-bilgi-yazi" role="status">
+            <span className="font-semibold">{checkedIds.length} fiş seçildi</span>
+            <Button size="sm" icon={CheckCheck} loading={bulkBusy} onClick={() => approveAll(checkedIds)}>
+              Seçilenleri onayla
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())}>
+              Seçimi temizle
+            </Button>
+          </div>
+        )}
 
         {receiptsQuery.error && (
           <div className="px-5 pt-4">
@@ -147,20 +245,39 @@ export default function ReceiptsPage() {
 
         {receiptsQuery.loading ? (
           <Spinner label="Fişler yükleniyor…" />
+        ) : visible.length === 0 && q ? (
+          <EmptyState
+            icon={SearchX}
+            title={`“${query.trim()}” için sonuç yok`}
+            description="Satıcı adını, fiş numarasını ya da tutarı (ör. 2400) deneyin."
+            action={<Button variant="secondary" onClick={() => setQuery("")}>Aramayı temizle</Button>}
+          />
         ) : visible.length === 0 ? (
           <EmptyState
             icon={Inbox}
             title={filter === "all" ? "Henüz belge yok" : `"${RECEIPT_STATUS[filter as ReceiptStatus]?.label}" durumunda belge yok`}
-            description="Yukarıdan fiş yükleyin ya da WhatsApp ekranından mükellef olarak fotoğraf gönderin."
+            description="“Fiş yükle” düğmesiyle fotoğraf yükleyin ya da WhatsApp ekranından mükellef olarak gönderin."
+            action={filter === "all" ? <Button icon={Upload} onClick={() => setParams({ upload: true })}>Fiş yükle</Button> : undefined}
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+            <table className="w-full min-w-[800px] text-[15px]">
+              <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
-                  <th className="px-5 py-3">Tarih</th>
+                  <th className="w-12 py-3 pl-5 pr-1">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-lacivert-700"
+                      checked={allChecked}
+                      disabled={selectable.length === 0}
+                      onChange={() => setChecked(allChecked ? new Set() : new Set(selectable.map((r) => r.id)))}
+                      aria-label="Görünen Ön Onaylı fişlerin hepsini seç"
+                      title="Yalnızca Ön Onaylı fişler toplu onaylanabilir"
+                    />
+                  </th>
+                  <SortHeader label="Tarih" active={sort.key === "date"} dir={sort.dir} onClick={() => toggleSort("date")} className="px-3" />
                   <th className="px-3 py-3">Satıcı</th>
-                  <th className="px-3 py-3 text-right">Tutar</th>
+                  <SortHeader label="Tutar" active={sort.key === "total"} dir={sort.dir} onClick={() => toggleSort("total")} className="px-3" align="right" />
                   <th className="px-3 py-3">Durum</th>
                   <th className="px-5 py-3">Not</th>
                 </tr>
@@ -172,7 +289,18 @@ export default function ReceiptsPage() {
                     onClick={() => setParams({ id: r.id })}
                     className={cn("cursor-pointer transition-colors hover:bg-gri-50", r.id === selectedId && "bg-lacivert-50")}
                   >
-                    <td className="whitespace-nowrap px-5 py-3.5 tabular">{formatDate(r.receiptDate)}</td>
+                    <td className="py-3.5 pl-5 pr-1" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-lacivert-700 disabled:opacity-30"
+                        checked={checked.has(r.id) && r.status === "pre_approved"}
+                        disabled={r.status !== "pre_approved"}
+                        onChange={() => toggleCheck(r.id)}
+                        aria-label={`${r.merchantName} fişini seç`}
+                        title={r.status === "pre_approved" ? undefined : "Yalnızca Ön Onaylı fişler toplu onaylanabilir"}
+                      />
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3.5 tabular">{formatDate(r.receiptDate)}</td>
                     <td className="px-3 py-3.5">
                       <button
                         type="button"
@@ -215,10 +343,52 @@ export default function ReceiptsPage() {
             </table>
           </div>
         )}
-        <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">Ayrıntıları görmek için bir satıra tıklayın.</p>
+        <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">
+          Ayrıntılar için satıra tıklayın · Ön Onaylı fişleri kutucukla seçip birlikte onaylayabilirsiniz.
+        </p>
       </Card>
 
-      {selected && <ReceiptDrawer receipt={selected} company={company} onClose={closeDrawer} />}
+      {selected && (
+        <ReceiptDrawer
+          receipt={selected}
+          company={company}
+          onClose={closeDrawer}
+          position={index >= 0 ? { index, total: visible.length } : undefined}
+          onPrev={() => goTo(-1)}
+          onNext={() => goTo(1)}
+          onDecided={handleDecided}
+        />
+      )}
     </>
+  );
+}
+
+function SortHeader({
+  label,
+  active,
+  dir,
+  onClick,
+  className,
+  align = "left",
+}: {
+  label: string;
+  active: boolean;
+  dir: "asc" | "desc";
+  onClick: () => void;
+  className?: string;
+  align?: "left" | "right";
+}) {
+  const Icon = !active ? ArrowUpDown : dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th className={cn("py-3", className, align === "right" && "text-right")} aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn("inline-flex items-center gap-1 rounded hover:text-lacivert-950", active && "text-lacivert-950", align === "right" && "flex-row-reverse")}
+      >
+        {label}
+        <Icon className={cn("size-3.5", !active && "text-gri-400")} aria-hidden />
+      </button>
+    </th>
   );
 }

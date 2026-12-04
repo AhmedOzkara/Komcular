@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, CircleCheck, Download, FileDown, OctagonX } from "lucide-react";
+import { ChevronDown, CircleCheck, Download, FileDown, ListChecks, MonitorDown, OctagonX } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useApp } from "@/components/app-provider";
@@ -59,9 +59,9 @@ export default function ExportPage() {
 
       {receiptsQuery.error && <ErrorBanner message={receiptsQuery.error} onRetry={receiptsQuery.reload} />}
 
-      <div className="mb-6 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.6fr]">
         <Card>
-          <CardHeader title="1. Hangi belgeler aktarılacak?" />
+          <CardHeader icon={ListChecks} title="1. Hangi belgeler aktarılacak?" />
           <div className="space-y-4 p-5">
             <div className="flex items-end gap-6">
               <div>
@@ -109,8 +109,8 @@ export default function ExportPage() {
         </Card>
 
         <Card>
-          <CardHeader title="2. Programınızı seçin" description={bilanco ? "Muhasebe kaydı (yevmiye) dosyası iner." : "Defter-Beyan gider özeti dosyası iner."} />
-          <ul className="grid gap-3 p-5 sm:grid-cols-2">
+          <CardHeader icon={MonitorDown} title="2. Programınızı seçin" description={bilanco ? "Muhasebe kaydı (yevmiye) dosyası iner." : "Defter-Beyan gider özeti dosyası iner."} />
+          <ul className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
             {EXPORT_FORMATS.map((f) => (
               <li key={f.format}>
                 <button
@@ -135,7 +135,7 @@ export default function ExportPage() {
         </Card>
       </div>
 
-      <details className="group rounded-xl border border-gri-200 bg-white">
+      <details className="group rounded-xl border border-cizgi bg-white shadow-kart">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-5 py-4 hover:bg-gri-50 [&::-webkit-details-marker]:hidden">
           <span>
             <span className="block text-lg font-bold text-lacivert-950">Dosyanın önizlemesi</span>
@@ -160,7 +160,7 @@ export default function ExportPage() {
         ) : bilanco ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+              <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
                   <th className="px-5 py-2.5">Fiş</th>
                   <th className="px-3 py-2.5">Tarih</th>
@@ -207,7 +207,7 @@ export default function ExportPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+              <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
                   <th className="px-5 py-2.5">No</th>
                   <th className="px-3 py-2.5">Tarih</th>

@@ -406,6 +406,26 @@ describe("fiş listesi ve müşavir kararları", () => {
     );
   });
 
+  test("hatalı fiş normal onay veya KKEG ile onaylanamaz ve reddedilince de engel kalkmaz", async () => {
+    const decisionUrl = "/api/receipts/rcp_1005/decision";
+    const { getReceipt } = await import("../src/repo.js");
+    const original = getReceipt("rcp_1005")!;
+    assert.equal(original.status, "invalid");
+    for (const overrideKkeg of [false, true]) {
+      const denied = await api("PATCH", decisionUrl, { decision: "approved", overrideKkeg });
+      assert.equal(denied.status, 409);
+      assert.equal(denied.json.error, true);
+      assert.match(denied.json.message, /hatalı fiş/i);
+    }
+
+    const rejected = await api("PATCH", decisionUrl, { decision: "rejected", overrideKkeg: true });
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.json.status, "rejected");
+    assert.deepEqual(rejected.json.journalEntries, original.journalEntries);
+    assert.ok(!flagCodes(rejected.json).includes("ACCOUNTANT_KKEG_OVERRIDE"));
+    assert.equal((await api("PATCH", decisionUrl, { decision: "approved", overrideKkeg: true })).status, 409);
+  });
+
   test("PATCH decision: KKEG Yap → tamamı 689, sonra normal onay → orijinal analiz geri gelir", async () => {
     const kkeg = await api("PATCH", "/api/receipts/rcp_1001/decision", {
       decision: "approved",
@@ -1182,6 +1202,38 @@ describe("muhasebe aktarımı", () => {
     assertCsvVouchersBalanced(parseExportCsv(after.text));
   });
 
+  test("eski hatalı fiş durum değişmiş olsa da toplu onaya ve aktarıma girmez", async () => {
+    const { db } = await import("../src/db.js");
+    const { getReceipt } = await import("../src/repo.js");
+    const invalidId = "rcp_1005";
+    const changeState = db.prepare("UPDATE receipts SET status = ?, data = ? WHERE id = ?");
+    const { status, data } = db.prepare("SELECT status, data FROM receipts WHERE id = ?").get(invalidId) as {
+      status: string; data: string;
+    };
+    const balancedDraft = getReceipt("rcp_1001")!;
+
+    try {
+      changeState.run("approved", JSON.stringify(balancedDraft), invalidId);
+      const approved = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv");
+      assert.equal(approved.status, 200);
+      assert.ok(approved.text.includes("(rcp_1001)"));
+      assert.ok(!approved.text.includes(`(${invalidId})`));
+
+      changeState.run("pre_approved", JSON.stringify(balancedDraft), invalidId);
+      const bulk = await api("POST", "/api/receipts/bulk-approve", {
+        companyId: "cmp_teknoyildiz", receiptIds: [invalidId],
+      });
+      assert.equal(bulk.status, 200);
+      assert.equal(bulk.json.approvedCount, 0);
+      assert.equal(bulk.json.skipped[0]?.id, invalidId);
+      const withPreApproved = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv&includePreApproved=true");
+      assert.equal(withPreApproved.status, 200);
+      assert.ok(!withPreApproved.text.includes(`(${invalidId})`));
+    } finally {
+      changeState.run(status, data, invalidId);
+    }
+  });
+
   test("Borç ≠ Alacak, iki taraflı satır, boş liste, defter türü uyuşmazlığı → 422 (dosya üretilmez)", async () => {
     const { renderExport } = await import("../src/export.js");
     const { getCompanyProfile, getReceipt } = await import("../src/repo.js");
@@ -1325,11 +1377,12 @@ describe("karar geri alma (#23)", () => {
     assertBalanced(json.journalEntries);
   });
 
-  test("reddet → geri al → önceki durum (needs_review); hatalı fiş onaylanıp geri alınınca yine invalid", async () => {
+  test("reddet → geri al → önceki durum (needs_review ve invalid)", async () => {
     await api("PATCH", "/api/receipts/rcp_1007/decision", { decision: "rejected" });
     assert.equal((await undo("rcp_1007")).json.status, "needs_review");
 
-    await api("PATCH", "/api/receipts/rcp_1005/decision", { decision: "approved" });
+    const rej = await api("PATCH", "/api/receipts/rcp_1005/decision", { decision: "rejected" });
+    assert.equal(rej.status, 200);
     assert.equal((await undo("rcp_1005")).json.status, "invalid");
   });
 

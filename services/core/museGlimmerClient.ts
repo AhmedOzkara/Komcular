@@ -9,7 +9,22 @@ import type { CoreAnalyzeInput, ExtractedLine, ExtractedReceipt } from "./types.
 const DEFAULT_API_URL = "https://integrate.api.nvidia.com/v1";
 const DEFAULT_MODEL = "meta/muse-glimmer-30b";
 const TIMEOUT_MS = 25_000;
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [1000, 3000];
+const MAX_ATTEMPTS = 3;
 const MUSE_ENV_NAMES = ["MUSE_GLIMMER_API_URL", "MUSE_GLIMMER_API_KEY", "MUSE_GLIMMER_MODEL"] as const;
+
+export interface MuseUsage {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  costUsd: number | null;
+  latencyMs: number;
+}
+
+interface ChatCompletion {
+  choices?: Array<{ message?: { content?: unknown } }>;
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
+}
 
 function readDotEnv() {
   // The API can be launched from the repository root or its own package.
@@ -26,7 +41,7 @@ function readDotEnv() {
   }
 }
 
-function museSettings() {
+export function museSettings() {
   const fileEnv: Partial<Record<typeof MUSE_ENV_NAMES[number], string>> =
     MUSE_ENV_NAMES.some((name) => process.env[name] === undefined) ? readDotEnv() : {};
   const getEnv = (name: typeof MUSE_ENV_NAMES[number]) => (process.env[name] ?? fileEnv[name])?.trim();
@@ -142,21 +157,39 @@ function shortProviderError(body: string, key: string) {
   return sanitized.length > 240 ? `${sanitized.slice(0, 239)}…` : sanitized;
 }
 
-async function waitForCompletion(response: Response, nvidia: boolean, authorization: string, signal: AbortSignal) {
-  const requestId = response.headers.get("NVCF-REQID");
+function pollNvidia(requestId: string, authorization: string, signal: AbortSignal) {
+  const url = `https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/${requestId}`;
+  return fetch(url, { method: "GET", headers: { Authorization: authorization }, signal, redirect: "error" });
+}
+
+async function waitForCompletion(response: Response, requestId: string | null, authorization: string, signal: AbortSignal) {
   while (response.status === 202) {
-    if (!nvidia || !requestId || !/^[\w-]+$/.test(requestId)) {
+    if (!requestId) {
       throw new Error("Muse Glimmer isteği henüz tamamlanmadı ve durum adresi belirlenemedi.");
     }
     await response.body?.cancel();
     await delay(250, undefined, { signal });
-    const url = `https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/${requestId}`;
-    response = await fetch(url, { method: "GET", headers: { Authorization: authorization }, signal, redirect: "error" });
+    response = await pollNvidia(requestId, authorization, signal);
   }
   return response;
 }
 
-export async function extractReceiptWithMuseGlimmer(input: CoreAnalyzeInput): Promise<ExtractedReceipt> {
+function retryAfterMs(header: string | null, fallbackMs: number) {
+  const value = header?.trim();
+  if (!value) return fallbackMs;
+  if (/^\d+(?:\.\d+)?$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : fallbackMs;
+}
+
+function tokenCount(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export async function extractReceiptWithMuseGlimmer(
+  input: CoreAnalyzeInput,
+  onUsage?: (usage: MuseUsage) => void,
+): Promise<ExtractedReceipt> {
   const mimeType = input.mimeType.trim().toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
   const base64 = input.imageBase64.replace(/\s/g, "");
   if (!/^image\/(jpeg|png|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
@@ -164,9 +197,11 @@ export async function extractReceiptWithMuseGlimmer(input: CoreAnalyzeInput): Pr
   }
   const { model, key, url } = museSettings();
   const nvidia = url.origin === "https://integrate.api.nvidia.com";
+  const openRouter = url.origin === "https://openrouter.ai";
   const authorization = `Bearer ${key}`;
   const body = JSON.stringify({
     model,
+    temperature: 0,
     max_tokens: 4096,
     ...(nvidia && model === DEFAULT_MODEL ? { chat_template_kwargs: { reasoning_strength: "low" } } : {}),
     messages: [
@@ -178,27 +213,59 @@ export async function extractReceiptWithMuseGlimmer(input: CoreAnalyzeInput): Pr
     ],
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const startedAt = performance.now();
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  let transientRetries = 0;
+  let retriedInvalidJson = false;
+  let requestId: string | null = null;
+  let requestStartedAt = startedAt;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      const submitted = await fetch(url, {
+      if (!requestId) requestStartedAt = performance.now();
+      const submitted: Response = requestId ? await pollNvidia(requestId, authorization, signal) : await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: authorization },
         body,
         signal,
         redirect: "error",
       });
-      const response = await waitForCompletion(submitted, nvidia, authorization, signal);
-      if (!response.ok) {
-        const detail = shortProviderError(await response.text().catch(() => ""), key);
-        throw new Error(`Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`);
+      if (submitted.status === 202 && nvidia && requestId === null) {
+        const id: string | null = submitted.headers.get("NVCF-REQID");
+        if (id && /^[\w-]+$/.test(id)) requestId = id;
       }
+      const response = await waitForCompletion(submitted, requestId, authorization, signal);
+      if (!response.ok) {
+        let waitExceedsDeadline = false;
+        if (attempt < MAX_ATTEMPTS && RETRYABLE_STATUS.has(response.status)) {
+          const waitMs = retryAfterMs(response.headers.get("Retry-After"), RETRY_DELAYS_MS[transientRetries]);
+          waitExceedsDeadline = performance.now() - startedAt + waitMs >= TIMEOUT_MS;
+          if (!waitExceedsDeadline) {
+            await response.body?.cancel();
+            if (waitMs > 0) await delay(waitMs, undefined, { signal });
+            transientRetries++;
+            continue;
+          }
+        }
+        const detail = shortProviderError(await response.text().catch(() => ""), key);
+        const message = `Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`;
+        throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi 25 saniyelik istek sınırını aşıyor.` : message);
+      }
+      requestId = null;
+      const completion = await response.json().catch(() => null) as ChatCompletion | null;
+      signal.throwIfAborted();
+      const cost = completion?.usage?.cost;
+      onUsage?.({
+        promptTokens: tokenCount(completion?.usage?.prompt_tokens),
+        completionTokens: tokenCount(completion?.usage?.completion_tokens),
+        costUsd: openRouter && typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null,
+        latencyMs: Math.round(performance.now() - requestStartedAt),
+      });
       try {
-        const completion = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> } | null;
         return parseReceipt(completion?.choices?.[0]?.message?.content);
-      } catch (error) {
-        if (signal.aborted) throw error;
-        if (attempt === 1) throw new Error("Muse Glimmer okunabilir fiş JSON'u döndürmedi.");
+      } catch {
+        if (retriedInvalidJson || attempt === MAX_ATTEMPTS) throw new Error("Muse Glimmer okunabilir fiş JSON'u döndürmedi.");
+        retriedInvalidJson = true;
       }
     } catch (error) {
       if (signal.aborted) throw new Error("Muse Glimmer isteği zaman aşımına uğradı.");

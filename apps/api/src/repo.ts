@@ -4,6 +4,7 @@ import path from "node:path";
 import { config } from "./config";
 import { applyFullKkeg } from "./core/journal";
 import { db, insertCompany, insertReceipt, nowIso } from "./db";
+import { HttpError } from "./http";
 import type {
   Company,
   CompanyCounts,
@@ -141,7 +142,7 @@ const rowToReceipt = (r: ReceiptRow): StoredReceipt => ({
   decidedAt: r.decided_at,
 });
 
-export function listReceipts(filter: { companyId?: string; statuses?: ReceiptStatus[] }): StoredReceipt[] {
+export function listReceipts(filter: { companyId?: string; statuses?: ReceiptStatus[]; excludeOriginallyInvalid?: boolean }): StoredReceipt[] {
   const where: string[] = [];
   const params: Record<string, string> = {};
   if (filter.companyId) {
@@ -151,6 +152,9 @@ export function listReceipts(filter: { companyId?: string; statuses?: ReceiptSta
   if (filter.statuses?.length) {
     where.push(`status IN (${filter.statuses.map((_, i) => `@s${i}`).join(", ")})`);
     filter.statuses.forEach((s, i) => (params[`s${i}`] = s));
+  }
+  if (filter.excludeOriginallyInvalid) {
+    where.push("json_extract(original_data, '$.status') IS NOT 'invalid'");
   }
   const sql = `SELECT * FROM receipts ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
                ORDER BY created_at DESC, seq DESC`;
@@ -217,6 +221,8 @@ export function createReceipt(args: {
   })();
 }
 
+const invalidApprovalMessage = "Hatalı fiş onaylanamaz. Geçerli belgeyi yeniden yükleyin.";
+
 /**
  * Müşavir kararı. overrideKkeg=true → belgenin tamamı 689 KKEG; false → motorun ilk çıktısına dönülür
  * (böylece "KKEG Yap" kararı geri alınabilir).
@@ -229,9 +235,12 @@ export function decideReceipt(
 ): StoredReceipt | undefined {
   const row = db.prepare("SELECT * FROM receipts WHERE id = ?").get(id) as ReceiptRow | undefined;
   if (!row) return undefined;
-  const company = getCompanyProfile(row.company_id)!;
   const original = JSON.parse(row.original_data) as ReceiptAnalysisResult;
-  const data = overrideKkeg ? applyFullKkeg(original, company.ledgerType, company.companyCardLast4) : original;
+  if (decision === "approved" && (row.status === "invalid" || original.status === "invalid")) {
+    throw new HttpError(409, invalidApprovalMessage);
+  }
+  const company = getCompanyProfile(row.company_id)!;
+  const data = decision === "approved" && overrideKkeg ? applyFullKkeg(original, company.ledgerType, company.companyCardLast4) : original;
 
   db.prepare(
     `UPDATE receipts SET status = @status, data = @data, accountant_note = @note, decided_at = @decidedAt,
@@ -304,7 +313,11 @@ export interface BulkApproveResult {
 export function bulkApprove(companyId: string, receiptIds: string[]): BulkApproveResult {
   return db.transaction(() => {
     const result: BulkApproveResult = { ok: true, approvedCount: 0, approvedIds: [], skipped: [] };
-    const select = db.prepare("SELECT id, company_id, status, data, pre_decision FROM receipts WHERE id = ?");
+    const select = db.prepare(
+      `SELECT id, company_id, status, data, pre_decision,
+              json_extract(original_data, '$.status') AS original_status
+       FROM receipts WHERE id = ?`,
+    );
     const approve = db.prepare(
       `UPDATE receipts SET status = 'approved', accountant_note = @note, decided_at = @decidedAt,
                            pre_decision = @preDecision
@@ -312,9 +325,13 @@ export function bulkApprove(companyId: string, receiptIds: string[]): BulkApprov
     );
     const decidedAt = nowIso();
     for (const id of new Set(receiptIds)) {
-      const row = select.get(id) as Pick<ReceiptRow, "id" | "company_id" | "status" | "data" | "pre_decision"> | undefined;
+      const row = select.get(id) as
+        | (Pick<ReceiptRow, "id" | "company_id" | "status" | "data" | "pre_decision"> & { original_status: ReceiptStatus | null })
+        | undefined;
       if (!row || row.company_id !== companyId) {
         result.skipped.push({ id, reason: "Bu mükellefe ait fiş bulunamadı." });
+      } else if (row.status === "invalid" || row.original_status === "invalid") {
+        result.skipped.push({ id, reason: invalidApprovalMessage });
       } else if (row.status !== "pre_approved") {
         result.skipped.push({ id, reason: `Sadece ön onaylı fişler toplu onaylanabilir (mevcut durum: ${row.status}).` });
       } else {

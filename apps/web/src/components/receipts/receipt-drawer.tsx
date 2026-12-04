@@ -6,6 +6,8 @@ import {
   Bot,
   Car,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
   Info,
   MessageCircle,
@@ -21,31 +23,51 @@ import { cn, formatDate, formatDateTime, formatTL, round2 } from "@/lib/format";
 import { CATEGORY_LABEL, DOCUMENT_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
 import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
-import { Badge, Button, ReceiptStatusBadge } from "../ui";
+import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
 import { ReceiptPhoto } from "./receipt-photo";
+
+type Decision = "approve" | "kkeg" | "reject";
 
 export function ReceiptDrawer({
   receipt,
   company,
   onClose,
+  position,
+  onPrev,
+  onNext,
+  onDecided,
 }: {
   receipt: ReceiptAnalysisResult;
   company: Company;
   onClose: () => void;
+  /** Listede kaçıncı fiş (0 tabanlı) ve toplam; verilirse Önceki/Sonraki gösterilir. */
+  position?: { index: number; total: number };
+  onPrev?: () => void;
+  onNext?: () => void;
+  /** Karar kaydedilince çağrılır (sıradaki fişe geçmek için). Verilmezse panel kendi bildirimini gösterir. */
+  onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
 }) {
+  const canNavigate = !!position && position.total > 1;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return onClose();
+      const target = e.target as HTMLElement | null;
+      const typing = target?.closest("input, textarea, select, [contenteditable=true]");
+      if (typing || !canNavigate || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowLeft") onPrev?.();
+      if (e.key === "ArrowRight") onNext?.();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext, canNavigate]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`${receipt.merchantName} fiş incelemesi`}>
       <button type="button" className="absolute inset-0 bg-slate-950/45" onClick={onClose} aria-label="Paneli kapat" />
-      <div className="animate-drawer-in relative flex h-full w-full max-w-[1320px] flex-col bg-slate-50 shadow-2xl">
-        <DrawerHeader receipt={receipt} onClose={onClose} />
+      <div className="animate-drawer-in relative flex h-full w-full max-w-[1320px] flex-col bg-zemin shadow-2xl">
+        <DrawerHeader receipt={receipt} onClose={onClose} position={canNavigate ? position : undefined} onPrev={onPrev} onNext={onNext} />
         <div className="flex-1 overflow-y-auto">
-          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
+          <div className="grid grid-cols-1 gap-6 p-4 sm:p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
             <div className="space-y-4">
               <ReceiptPhoto key={receipt.id} receipt={receipt} />
               <MetaList receipt={receipt} company={company} />
@@ -64,18 +86,31 @@ export function ReceiptDrawer({
             </div>
           </div>
         </div>
-        <DecisionBar key={receipt.id} receipt={receipt} />
+        <DecisionBar key={receipt.id} receipt={receipt} onDecided={onDecided} />
       </div>
     </div>
   );
 }
 
-function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; onClose: () => void }) {
+function DrawerHeader({
+  receipt,
+  onClose,
+  position,
+  onPrev,
+  onNext,
+}: {
+  receipt: ReceiptAnalysisResult;
+  onClose: () => void;
+  position?: { index: number; total: number };
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const navBtn = "grid size-9 place-items-center rounded-lg text-gri-700 ring-1 ring-inset ring-gri-200 hover:bg-gri-50 hover:text-lacivert-950";
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 lg:px-6">
+    <div className="relative z-10 flex items-start justify-between gap-4 border-b border-cizgi bg-white px-5 py-4 shadow-kart lg:px-6">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="truncate text-2xl font-bold text-slate-900">{receipt.merchantName}</h2>
+          <h2 className="truncate text-2xl font-bold tracking-tight text-lacivert-950">{receipt.merchantName}</h2>
           <ReceiptStatusBadge status={receipt.status} className="text-sm" />
         </div>
         <p className="mt-1 text-[15px] text-slate-600">
@@ -83,14 +118,31 @@ function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; on
           <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-        aria-label="Kapat"
-      >
-        <X className="size-6" />
-      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {position && (
+          <div className="flex items-center gap-1.5" aria-label="Fişler arasında gezinme">
+            <button type="button" onClick={onPrev} className={navBtn} aria-label="Önceki fiş" title="Önceki fiş (←)">
+              <ChevronLeft className="size-5" aria-hidden />
+            </button>
+            <span className="hidden min-w-12 text-center text-sm font-medium text-gri-600 tabular sm:inline">
+              {position.index + 1} / {position.total}
+            </span>
+            <button type="button" onClick={onNext} className={navBtn} aria-label="Sonraki fiş" title="Sonraki fiş (→)">
+              <ChevronRight className="size-5" aria-hidden />
+            </button>
+            <span className="mx-1 h-6 w-px bg-gri-200" aria-hidden />
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-2 text-gri-600 hover:bg-gri-100 hover:text-lacivert-950"
+          aria-label="Kapat"
+          title="Kapat (Esc)"
+        >
+          <X className="size-6" aria-hidden />
+        </button>
+      </div>
     </div>
   );
 }
@@ -145,7 +197,7 @@ function MetaList({ receipt, company }: { receipt: ReceiptAnalysisResult; compan
   ];
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
+    <div className="rounded-xl border border-cizgi bg-white shadow-kart p-4">
       <dl className="divide-y divide-slate-100 text-[15px]">
         {rows.map(([k, v]) => (
           <div key={k} className="flex items-center justify-between gap-3 py-2">
@@ -204,20 +256,20 @@ function Flags({ flags }: { flags: ReceiptFlag[] }) {
 
 function Explanation({ text }: { text: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <p className="flex items-center gap-2 text-[15px] font-bold text-lacivert-800">
-        <Bot className="size-4" aria-hidden /> DefterdarAI&apos;ın açıklaması
-      </p>
-      <p className="mt-2 text-[15px] leading-relaxed text-slate-800">{text || "—"}</p>
+    <div className="rounded-xl border border-cizgi bg-white shadow-kart p-4">
+      <h3 className="flex items-center gap-2.5 text-base font-semibold text-lacivert-950">
+        <IconTile icon={Bot} className="size-8" /> DefterdarAI&apos;ın açıklaması
+      </h3>
+      <p className="mt-3 text-[15px] leading-relaxed text-gri-800">{text || "—"}</p>
     </div>
   );
 }
 
 function SectionTitle({ icon: Icon, children, right }: { icon: typeof Info; children: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-      <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-        <Icon className="size-5 text-brand-700" aria-hidden />
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gri-100 px-4 py-3">
+      <h3 className="flex items-center gap-2.5 text-base font-semibold text-lacivert-950">
+        <IconTile icon={Icon} className="size-8" />
         {children}
       </h3>
       {right}
@@ -238,10 +290,10 @@ function Collapsible({
   children: React.ReactNode;
 }) {
   return (
-    <details className="group overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <details className="group overflow-hidden rounded-xl border border-cizgi bg-white shadow-kart">
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
-        <span className="flex items-center gap-2 text-base font-bold text-slate-900">
-          <Icon className="size-5 text-brand-700" aria-hidden />
+        <span className="flex items-center gap-2.5 text-base font-semibold text-lacivert-950">
+          <IconTile icon={Icon} className="size-8" />
           {title}
         </span>
         <span className="flex items-center gap-2">
@@ -249,18 +301,18 @@ function Collapsible({
           <ChevronDown className="size-5 text-slate-500 transition-transform group-open:rotate-180" aria-hidden />
         </span>
       </summary>
-      <div className="border-t border-slate-100">{children}</div>
+      <div className="border-t border-gri-100">{children}</div>
     </details>
   );
 }
 
 function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <div className="overflow-hidden rounded-xl border border-cizgi bg-white shadow-kart">
       <SectionTitle icon={BookOpenCheck}>Fişteki kalemler</SectionTitle>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-[15px]">
-          <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+          <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
             <tr>
               <th className="px-4 py-2.5">Kalem</th>
               <th className="px-3 py-2.5 text-right">Miktar</th>
@@ -334,7 +386,7 @@ function SplitSummary({ receipt }: { receipt: ReceiptAnalysisResult }) {
   const sum = parts.reduce((s, p) => s + p.value, 0);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <div className="overflow-hidden rounded-xl border border-cizgi bg-white shadow-kart">
       <SectionTitle icon={Scale}>{binek ? "Binek araç: %70 gider, %30 gider yazılamaz" : "Tutarın dağılımı"}</SectionTitle>
       <div className="p-4">
         {receipt.status === "invalid" || sum <= 0 ? (
@@ -357,7 +409,7 @@ function SplitSummary({ receipt }: { receipt: ReceiptAnalysisResult }) {
                   />
                 ))}
             </div>
-            <dl className="mt-4 grid gap-3 sm:grid-cols-4">
+            <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
               {parts.map((p) => (
                 <div key={p.key} className="rounded-lg bg-slate-50 px-3 py-2.5">
                   <dt className="flex items-center gap-2 text-[13px] text-slate-600">
@@ -411,7 +463,7 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-[15px]">
-            <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+            <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
               <tr>
                 <th className="px-4 py-2.5">Hesap</th>
                 <th className="px-3 py-2.5">Hesap adı</th>
@@ -497,15 +549,21 @@ function WhatsappPreview({ text }: { text: string }) {
   );
 }
 
-function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
+function DecisionBar({
+  receipt,
+  onDecided,
+}: {
+  receipt: ReceiptAnalysisResult;
+  onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
+}) {
   const { refresh, toast } = useApp();
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | "approve" | "kkeg" | "reject">(null);
+  const [busy, setBusy] = useState<null | Decision>(null);
   const final = receipt.status === "approved" || receipt.status === "rejected";
   const isInvalid = receipt.status === "invalid";
   const isDuplicate = receipt.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
 
-  async function decide(kind: "approve" | "kkeg" | "reject") {
+  async function decide(kind: Decision) {
     setBusy(kind);
     const defaults = {
       approve: "Müşavir tarafından kontrol edilip onaylandı.",
@@ -518,7 +576,8 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
         overrideKkeg: kind === "kkeg",
         accountantNote: note.trim() || defaults[kind],
       });
-      toast({
+      if (onDecided) onDecided(receipt, kind);
+      else toast({
         tone: kind === "reject" ? "info" : "success",
         title:
           kind === "approve"
@@ -538,7 +597,7 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
 
   if (final) {
     return (
-      <div className="flex items-center gap-3 border-t border-slate-200 bg-white px-5 py-4 text-[15px] lg:px-6">
+      <div className="flex items-center gap-3 relative border-t border-cizgi bg-white px-5 py-4 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] text-[15px] lg:px-6">
         <ReceiptStatusBadge status={receipt.status} className="text-sm" />
         <span className="min-w-0 text-slate-600">
           {receipt.status === "approved"
@@ -555,12 +614,12 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-5 py-4 lg:px-6">
+    <div className="flex flex-wrap items-center gap-3 relative border-t border-cizgi bg-white px-5 py-4 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] lg:px-6">
       <input
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="Müşavir notu (opsiyonel)"
-        className="h-11 min-w-[220px] flex-1 rounded-lg border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+        className="h-11 min-w-0 basis-full flex-1 rounded-lg sm:basis-auto sm:min-w-[220px] border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
       />
       <Button
         variant="success"
