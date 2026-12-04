@@ -1435,3 +1435,56 @@ describe("karar geri alma (#23)", () => {
     assert.equal((await opet()).reconciliationStatus, "matched");
   });
 });
+
+describe("KKEG Yap: tutarı okunamayan satır / satırsız belge", () => {
+  const load = async () => {
+    const { applyFullKkeg } = await import("../src/core/journal.js");
+    const { json } = await api("GET", "/api/receipts?companyId=cmp_teknoyildiz");
+    return { applyFullKkeg, base: { ...json.receipts[0], paymentMethod: "cash", cardLast4: null, journalEntries: [] } };
+  };
+  // Core, KDV oranını okuyamadığı ve toplamları doğrulayamadığı satırı net = KDV = 0 ile döner.
+  const unreadLine = {
+    description: "OKUNAMAYAN KALEM",
+    quantity: 1,
+    netAmount: 0,
+    vatRate: null as unknown as number,
+    vatAmount: 0,
+    grossAmount: 850.5,
+    category: "other" as const,
+    isKkeg: false,
+    kkegRatio: 0,
+    reason: "",
+  };
+  const rows = (entries: Array<{ accountCode: string; debit: number; credit: number }>) =>
+    entries.map((e) => [e.accountCode, e.debit, e.credit]);
+
+  test("bilanço: net = KDV = 0 satırda 689'a brüt tutar gider, kayıt dengeli; satır verisi değişmez", async () => {
+    const { applyFullKkeg, base } = await load();
+    const r = applyFullKkeg({ ...base, lineItems: [unreadLine] }, "bilanco", []);
+    assert.deepEqual(rows(r.journalEntries), [
+      ["689.02", 850.5, 0],
+      ["100.01", 0, 850.5],
+    ]);
+    assertBalanced(r.journalEntries);
+    assert.equal(r.kkegTotal, 850.5);
+    assert.equal(r.lineItems[0].netAmount, 0);
+    assert.equal(r.lineItems[0].kkegRatio, 1);
+  });
+
+  test("işletme: satırı olmayan belgede belge toplamı DB.KKEG'ye gider", async () => {
+    const { applyFullKkeg, base } = await load();
+    const r = applyFullKkeg({ ...base, lineItems: [], grandTotal: 120 }, "isletme", []);
+    assert.deepEqual(rows(r.journalEntries), [
+      ["DB.KKEG", 120, 0],
+      ["DB.ODEME", 0, 120],
+    ]);
+    assert.equal(r.lineItems.length, 0);
+  });
+
+  test("ne satır tutarı ne belge toplamı varsa yevmiye boş kalır (tutar uydurulmaz)", async () => {
+    const { applyFullKkeg, base } = await load();
+    const r = applyFullKkeg({ ...base, lineItems: [{ ...unreadLine, grossAmount: 0 }], grandTotal: 0 }, "bilanco", []);
+    assert.deepEqual(r.journalEntries, []);
+    assert.equal(r.kkegTotal, 0);
+  });
+});

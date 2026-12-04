@@ -196,6 +196,37 @@ export function defterBeyanJournal(
 
 export const ACCOUNTANT_KKEG_FLAG = "ACCOUNTANT_KKEG_OVERRIDE";
 
+const positive = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+
+/**
+ * Tamamı KKEG olan belgede matrah/KDV ayrımı gerekmez; 689'a giden tutar belgenin brütüdür.
+ * Core KDV oranını okuyamadığı ve toplamları doğrulayamadığı satırda net = KDV = 0 döner; bu satırlarda
+ * brüt tutar, hiç satır yoksa belge toplamı esas alınır. Aksi halde yevmiye boş kalır ve aktarım 422 verir.
+ * Yalnızca yevmiye hesabı içindir; fişin satır verisi değişmez.
+ */
+function fullKkegAmountLines(receipt: ReceiptAnalysisResult, lineItems: ReceiptLineItem[]): ReceiptLineItem[] {
+  const lines = lineItems.map((l) =>
+    toKurus(l.netAmount || 0) + toKurus(l.vatAmount || 0) === 0 && positive(l.grossAmount)
+      ? { ...l, netAmount: l.grossAmount, vatAmount: 0 }
+      : l,
+  );
+  if (lines.length === 0 && positive(receipt.grandTotal)) {
+    lines.push({
+      description: "Belge toplamı",
+      quantity: 1,
+      netAmount: receipt.grandTotal,
+      vatRate: 0,
+      vatAmount: 0,
+      grossAmount: receipt.grandTotal,
+      category: "other",
+      isKkeg: true,
+      kkegRatio: 1,
+      reason: "",
+    });
+  }
+  return lines;
+}
+
 /** Müşavirin "KKEG Yap" kararı: tüm satırların matrah + KDV'si 689'a, indirim 0. */
 export function applyFullKkeg(
   receipt: ReceiptAnalysisResult,
@@ -208,14 +239,15 @@ export function applyFullKkeg(
     kkegRatio: 1,
     reason: "Mali müşavir kararıyla matrah ve KDV tamamen KKEG (689).",
   }));
-  const kkegK = lineItems.reduce((sum, l) => sum + splitLine(l).kkegK, 0);
+  const amountLines = fullKkegAmountLines(receipt, lineItems);
+  const kkegK = amountLines.reduce((sum, l) => sum + splitLine(l).kkegK, 0);
   return {
     ...receipt,
     lineItems,
     deductibleExpense: 0,
     deductibleVat: 0,
     kkegTotal: toTL(kkegK),
-    journalEntries: buildJournalEntries(ledgerType, lineItems, receipt.paymentMethod, receipt.cardLast4, companyCardLast4),
+    journalEntries: buildJournalEntries(ledgerType, amountLines, receipt.paymentMethod, receipt.cardLast4, companyCardLast4),
     flags: [
       ...receipt.flags.filter((f) => f.code !== ACCOUNTANT_KKEG_FLAG),
       {
