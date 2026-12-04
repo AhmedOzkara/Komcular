@@ -5,6 +5,7 @@ import { errorHandler, notFoundHandler } from "./http";
 import { companiesRouter } from "./routes/companies";
 import { receiptsRouter } from "./routes/receipts";
 import { reconciliationRouter } from "./routes/reconciliation";
+import { whatsappRouter } from "./routes/whatsapp";
 import { systemRouter } from "./routes/system";
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -22,7 +23,14 @@ export function createApp(): express.Express {
       origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
     }),
   );
-  app.use(express.json({ limit: "1mb" }));
+  app.use(
+    express.json({
+      limit: "1mb",
+      verify: (req, _res, buf) => {
+        (req as { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
 
   // Yüklenen fiş görselleri (/uploads/rcp_1001.jpg) ve seed örnek görseli (/assets/...)
   app.use("/uploads", express.static(config.uploadsDir, { index: false, dotfiles: "deny", maxAge: "1h" }));
@@ -32,6 +40,7 @@ export function createApp(): express.Express {
   app.use("/api/companies", companiesRouter);
   app.use("/api/receipts", receiptsRouter);
   app.use("/api", reconciliationRouter); // /api/statements/upload, /api/reconciliation
+  app.use("/api", whatsappRouter); // /api/webhook/whatsapp, /api/whatsapp/*
 
   app.use(notFoundHandler);
   app.use(errorHandler);

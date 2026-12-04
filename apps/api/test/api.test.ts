@@ -1,9 +1,11 @@
-// Uçtan uca API testi: geçici SQLite + geçici uploads klasörü, gerçek HTTP istekleri, mock core.
+// Uçtan uca API testi: geçici SQLite + geçici uploads klasörü, gerçek HTTP istekleri, mock core,
+// WhatsApp Cloud API yerine yerel sahte Graph sunucusu (gerçek mesaj ASLA gönderilmez).
 // Çalıştırma: npm test
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
-import type { Server } from "node:http";
+import http, { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -15,11 +17,74 @@ process.env.UPLOADS_DIR = path.join(tmpDir, "uploads");
 process.env.CORE_MODE = "mock";
 process.env.MOCK_LATENCY_MS = "0";
 
+// Kök .env'deki gerçek WhatsApp ayarları testlere sızmasın: hepsi burada açıkça tanımlanır
+// (dotenv zaten tanımlı değişkenleri ezmez). WHATSAPP_GRAPH_BASE_URL sahte sunucu açılınca atanır.
+const WA_TOKEN = "test_access_token";
+const WA_PHONE_ID = "1234567890";
+const WA_APP_SECRET = "test_app_secret";
+Object.assign(process.env, {
+  WHATSAPP_ACCESS_TOKEN: WA_TOKEN,
+  WHATSAPP_PHONE_NUMBER_ID: WA_PHONE_ID,
+  WHATSAPP_VERIFY_TOKEN: "test_verify_token",
+  WHATSAPP_APP_SECRET: WA_APP_SECRET,
+  WHATSAPP_GRAPH_VERSION: "v99.0",
+  WHATSAPP_GRAPH_BASE_URL: "http://127.0.0.1:9", // sahte sunucu açılana kadar erişilemez adres
+  WHATSAPP_TEST_RECIPIENT: "",
+  WHATSAPP_DEFAULT_COMPANY_ID: "",
+});
+
+/** Sahte Meta Graph API: gönderilen mesajları kaydeder, medya indirmeyi taklit eder. */
+const graph = {
+  server: null as Server | null,
+  base: "",
+  calls: [] as Array<{ method: string; path: string; auth: string; body: any }>,
+  media: new Map<string, Buffer>(),
+  failNext: false,
+  sent: () => graph.calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages")).map((c) => c.body),
+};
+
+async function startFakeGraph() {
+  graph.server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const call = { method: req.method!, path: req.url!, auth: req.headers.authorization ?? "", body: raw ? JSON.parse(raw) : null };
+      graph.calls.push(call);
+      const send = (status: number, body: unknown, type = "application/json") => {
+        res.writeHead(status, { "Content-Type": type });
+        res.end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
+      };
+      if (call.auth !== `Bearer ${WA_TOKEN}`) return send(401, { error: { message: "Invalid OAuth access token" } });
+      if (req.method === "POST" && req.url === `/v99.0/${WA_PHONE_ID}/messages`) {
+        if (graph.failNext) {
+          graph.failNext = false;
+          return send(400, { error: { message: "Recipient phone number not in allowed list" } });
+        }
+        return send(200, { messages: [{ id: `wamid.TEST${graph.calls.length}` }] });
+      }
+      const mediaInfo = req.url!.match(/^\/v99\.0\/(\w+)$/);
+      if (req.method === "GET" && mediaInfo) {
+        return send(200, { url: `${graph.base}/media/${mediaInfo[1]}`, mime_type: "image/png", file_size: 200 });
+      }
+      const mediaFile = req.url!.match(/^\/media\/(\w+)$/);
+      if (req.method === "GET" && mediaFile && graph.media.has(mediaFile[1])) {
+        return send(200, graph.media.get(mediaFile[1]), "image/png");
+      }
+      send(404, { error: { message: "not found" } });
+    });
+  });
+  graph.server.listen(0, "127.0.0.1");
+  await once(graph.server, "listening");
+  graph.base = `http://127.0.0.1:${(graph.server.address() as AddressInfo).port}`;
+  process.env.WHATSAPP_GRAPH_BASE_URL = graph.base;
+}
+
 let server: Server;
 let baseUrl = "";
 let closeDatabase: () => void;
 
 before(async () => {
+  await startFakeGraph();
   // Ortam değişkenleri ayarlandıktan SONRA yüklenmeli (config import anında okunur).
   const { createApp } = await import("../src/app.js");
   const db = await import("../src/db.js");
@@ -34,6 +99,7 @@ before(async () => {
 
 after(async () => {
   server?.close();
+  graph.server?.close();
   closeDatabase?.();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
@@ -602,5 +668,325 @@ describe("ekstre mutabakatı", () => {
     const empty = await api("GET", "/api/reconciliation?companyId=cmp_demo");
     assert.deepEqual(empty.json.transactions, []);
     assert.equal(empty.json.summary.totalTransactions, 0);
+  });
+});
+
+describe("whatsapp", () => {
+  const messagesOf = async (companyId: string) =>
+    (await api("GET", `/api/whatsapp/messages?companyId=${companyId}`)).json.messages as any[];
+  const reconciliation = async (companyId: string) =>
+    (await api("GET", `/api/reconciliation?companyId=${companyId}`)).json;
+  const txId = async (companyId: string, text: string) =>
+    (await reconciliation(companyId)).transactions.find((t: any) => t.description.includes(text)).id as string;
+
+  async function waitFor<T>(check: () => Promise<T | undefined | null | false>, timeoutMs = 3000): Promise<T> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const value = await check();
+      if (value) return value;
+      if (Date.now() > deadline) throw new Error("waitFor: süre doldu");
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  const waPayload = (from: string, message: Record<string, unknown>) => ({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        id: "WABA_ID",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { phone_number_id: WA_PHONE_ID },
+              contacts: [{ wa_id: from, profile: { name: "Test" } }],
+              messages: [{ from, timestamp: "1764870000", ...message }],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  async function postWebhook(payload: unknown, secret = WA_APP_SECRET) {
+    const body = JSON.stringify(payload);
+    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+    const res = await fetch(`${baseUrl}/api/webhook/whatsapp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hub-Signature-256": signature },
+      body,
+    });
+    return { status: res.status, json: (await res.json()) as any };
+  }
+
+  test("hazırlık: demo sıfırla + TeknoYıldız demo ekstresi", async () => {
+    await api("POST", "/api/demo/reset");
+    const up = await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    assert.equal(up.status, 200);
+    const health = await api("GET", "/api/health");
+    assert.equal(health.json.whatsappConfigured, true);
+  });
+
+  test("GET webhook doğrulaması: doğru token → challenge, yanlış → 403", async () => {
+    const ok = await fetch(
+      `${baseUrl}/api/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=test_verify_token&hub.challenge=CHALLENGE_123`,
+    );
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-type") ?? "", /^text\/plain/);
+    assert.equal(await ok.text(), "CHALLENGE_123");
+
+    const bad = await fetch(`${baseUrl}/api/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=yanlis&hub.challenge=1`);
+    assert.equal(bad.status, 403);
+    assert.equal(((await bad.json()) as any).error, true);
+    assert.equal((await fetch(`${baseUrl}/api/webhook/whatsapp?hub.challenge=1`)).status, 403);
+  });
+
+  test("GET /api/whatsapp/messages: seed fişlerinin sohbet geçmişi", async () => {
+    const messages = await messagesOf("cmp_teknoyildiz");
+    assert.equal(messages.length, 6); // WhatsApp'tan gelen 3 seed fişi × (fotoğraf + yanıt)
+    for (const m of messages) {
+      for (const key of ["id", "direction", "text", "buttons", "createdAt"]) assert.ok(key in m, key);
+      assert.match(m.id, /^msg_\d+$/);
+    }
+    const photo = messages.find((m) => m.receiptId === "rcp_1001" && m.direction === "inbound");
+    assert.equal(photo.imageUrl, "/assets/sample-receipt.svg");
+    const reply = messages.find((m) => m.receiptId === "rcp_1001" && m.direction === "outbound");
+    assert.match(reply.text, /^✅ Fişiniz \(OPET - 2\.400,00 TL\) okundu/);
+    assert.deepEqual(
+      messages.map((m) => m.createdAt),
+      [...messages.map((m) => m.createdAt)].sort(),
+      "mesajlar zaman sırasında",
+    );
+
+    assert.equal((await api("GET", "/api/whatsapp/messages")).status, 400);
+    assert.equal((await api("GET", "/api/whatsapp/messages?companyId=cmp_yok")).status, 404);
+  });
+
+  test("request-via-whatsapp: 3 hızlı yanıt butonlu mesaj Cloud API ile gönderilir", async () => {
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+    const before = graph.sent().length;
+    const { status, json } = await api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.ok, true);
+    assert.equal(json.message.text, "04.12.2026 tarihli ZARA ISTANBUL (4.850,00 TL) harcamanızın belgesi eksik. Lütfen seçiniz:");
+    assert.deepEqual(json.message.buttons, [
+      { id: `upload_receipt:${zara}`, label: "Fatura Yükle" },
+      { id: `mark_kkeg:${zara}`, label: "Şahsi Harcama / KKEG" },
+      { id: `mark_lost:${zara}`, label: "Fiş Kayıp" },
+    ]);
+    assert.equal(json.message.direction, "outbound");
+    assert.equal(json.message.transactionId, zara);
+    assert.equal(json.message.delivery, "sent");
+
+    const sent = graph.sent();
+    assert.equal(sent.length, before + 1);
+    const body = sent.at(-1);
+    assert.equal(body.to, "905551112233");
+    assert.equal(body.type, "interactive");
+    assert.equal(body.interactive.type, "button");
+    assert.deepEqual(
+      body.interactive.action.buttons.map((b: any) => [b.reply.id, b.reply.title]),
+      [
+        [`upload_receipt:${zara}`, "Fatura Yükle"],
+        [`mark_kkeg:${zara}`, "Şahsi Harcama / KKEG"],
+        [`mark_lost:${zara}`, "Fiş Kayıp"],
+      ],
+    );
+
+    const opet = await txId("cmp_teknoyildiz", "OPET");
+    assert.equal((await api("POST", `/api/reconciliation/${opet}/request-via-whatsapp`)).status, 409);
+    assert.equal((await api("POST", "/api/reconciliation/tx_99999/request-via-whatsapp")).status, 404);
+  });
+
+  test("simulate-button: KKEG / Fiş Kayıp / Fatura Yükle kararları mutabakata işlenir", async () => {
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+    const migros = await txId("cmp_teknoyildiz", "MIGROS");
+    const graphBefore = graph.sent().length;
+
+    const kkeg = await api("POST", "/api/whatsapp/simulate-button", {
+      companyId: "cmp_teknoyildiz",
+      transactionId: zara,
+      action: "mark_kkeg",
+    });
+    assert.equal(kkeg.status, 200, JSON.stringify(kkeg.json));
+    assert.equal(kkeg.json.ok, true);
+    assert.equal(kkeg.json.transaction.reconciliationStatus, "resolved_kkeg");
+    assert.match(kkeg.json.transaction.matchReason, /Şahsi Harcama \/ KKEG/);
+    const [inbound, outbound] = kkeg.json.messages;
+    assert.deepEqual([inbound.direction, inbound.text, inbound.delivery], ["inbound", "Şahsi Harcama / KKEG", "simulated"]);
+    assert.equal(outbound.direction, "outbound");
+    assert.equal(outbound.delivery, "simulated");
+    assert.match(outbound.text, /ZARA ISTANBUL \(4\.850,00 TL\).*KKEG/);
+
+    const lost = await api("POST", "/api/whatsapp/simulate-button", {
+      companyId: "cmp_teknoyildiz",
+      transactionId: migros,
+      action: "mark_lost",
+    });
+    assert.equal(lost.json.transaction.reconciliationStatus, "resolved_lost");
+
+    let summary = (await reconciliation("cmp_teknoyildiz")).summary;
+    assert.deepEqual([summary.missingReceipt, summary.resolvedKkeg, summary.resolvedLost], [0, 1, 1]);
+    const companies = (await api("GET", "/api/companies")).json.companies;
+    assert.equal(companies.find((c: any) => c.id === "cmp_teknoyildiz").counts.missingStatements, 0);
+
+    const upload = await api("POST", "/api/whatsapp/simulate-button", {
+      companyId: "cmp_teknoyildiz",
+      transactionId: zara,
+      action: "upload_receipt",
+    });
+    assert.equal(upload.json.transaction.reconciliationStatus, "missing_receipt");
+    assert.match(upload.json.messages[1].text, /fotoğrafını bu sohbete gönderiniz/);
+    summary = (await reconciliation("cmp_teknoyildiz")).summary;
+    assert.deepEqual([summary.missingReceipt, summary.resolvedKkeg, summary.resolvedLost], [1, 0, 1]);
+
+    assert.equal(graph.sent().length, graphBefore, "simülatör akışı Cloud API'ye mesaj göndermez");
+
+    const bad = (body: unknown) => api("POST", "/api/whatsapp/simulate-button", body);
+    assert.equal((await bad({ companyId: "cmp_teknoyildiz", transactionId: zara, action: "sil" })).status, 400);
+    assert.equal((await bad({ companyId: "cmp_teknoyildiz", action: "mark_kkeg" })).status, 400);
+    assert.equal((await bad({ companyId: "cmp_marmara", transactionId: zara, action: "mark_kkeg" })).status, 404);
+    const opet = await txId("cmp_teknoyildiz", "OPET");
+    assert.equal((await bad({ companyId: "cmp_teknoyildiz", transactionId: opet, action: "mark_kkeg" })).status, 409);
+  });
+
+  test("simülatörden fiş: fotoğraf + otomatik yanıt günlüğe yazılır, Cloud API'ye gitmez", async () => {
+    const graphBefore = graph.sent().length;
+    const { json: receipt } = await analyze(
+      { companyId: "cmp_teknoyildiz", source: "whatsapp_simulator" },
+      { data: uniquePng(), name: "restoran-alkol.png" },
+    );
+    const [photo, reply] = (await messagesOf("cmp_teknoyildiz")).slice(-2);
+    assert.deepEqual(
+      [photo.direction, photo.imageUrl, photo.receiptId, photo.delivery],
+      ["inbound", receipt.imageUrl, receipt.id, "simulated"],
+    );
+    assert.deepEqual(
+      [reply.direction, reply.text, reply.receiptId, reply.delivery],
+      ["outbound", receipt.whatsappAutoReply, receipt.id, "simulated"],
+    );
+    assert.equal(graph.sent().length, graphBefore);
+  });
+
+  test("web yüklemede Hatalı fiş → mükellefe otomatik WhatsApp uyarısı; uygun fişte mesaj yok", async () => {
+    const before = (await messagesOf("cmp_teknoyildiz")).length;
+    const { json: invalid } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: uniquePng(), name: "laptop-limit.png" });
+    assert.equal(invalid.status, "invalid");
+    const warning = (await messagesOf("cmp_teknoyildiz")).at(-1);
+    assert.equal(warning.text, invalid.whatsappAutoReply);
+    assert.equal(warning.delivery, "sent");
+    const body = graph.sent().at(-1);
+    assert.deepEqual([body.to, body.type], ["905551112233", "text"]);
+    assert.match(body.text.body, /12\.000,00 TL/);
+
+    await analyze({ companyId: "cmp_teknoyildiz" }, { data: uniquePng(), name: "kirtasiye.png" });
+    assert.equal((await messagesOf("cmp_teknoyildiz")).length, before + 1);
+  });
+
+  test("webhook: WhatsApp'tan gelen fotoğraf indirilir, analiz edilir ve yanıtlanır; tekrar gelen webhook işlenmez", async () => {
+    graph.media.set("MEDIA001", uniquePng());
+    const payload = waPayload("905552223344", {
+      id: "wamid.IN.IMAGE1",
+      type: "image",
+      image: { id: "MEDIA001", mime_type: "image/png", caption: "restoran" },
+    });
+    const receiptsBefore = (await api("GET", "/api/receipts?companyId=cmp_marmara")).json.receipts.length;
+
+    const res = await postWebhook(payload);
+    assert.deepEqual([res.status, res.json], [200, { ok: true }]);
+
+    const reply = await waitFor(async () =>
+      (await messagesOf("cmp_marmara")).find((m) => m.direction === "outbound" && m.delivery === "sent" && m.receiptId),
+    );
+    const receipt = (await api("GET", "/api/receipts?companyId=cmp_marmara")).json.receipts.find(
+      (r: any) => r.id === reply.receiptId,
+    );
+    assert.equal(receipt.source, "whatsapp");
+    assert.ok(receipt.lineItems.some((l: any) => l.category === "alcohol"), "açıklama mock senaryo ipucu olarak kullanıldı");
+    assert.equal(reply.text, receipt.whatsappAutoReply);
+    const photo = (await messagesOf("cmp_marmara")).find((m) => m.receiptId === receipt.id && m.direction === "inbound");
+    assert.deepEqual([photo.text, photo.imageUrl, photo.delivery], ["📷 restoran", receipt.imageUrl, "received"]);
+    const sent = graph.sent().at(-1);
+    assert.deepEqual([sent.to, sent.text.body], ["905552223344", receipt.whatsappAutoReply]);
+    assert.ok(graph.calls.some((c) => c.path === "/v99.0/MEDIA001"), "medya Graph API'den indirildi");
+
+    await postWebhook(payload); // Meta aynı webhook'u tekrar gönderir
+    await new Promise((r) => setTimeout(r, 150));
+    const receiptsAfter = (await api("GET", "/api/receipts?companyId=cmp_marmara")).json.receipts.length;
+    assert.equal(receiptsAfter, receiptsBefore + 1);
+  });
+
+  test("webhook: gerçek WhatsApp buton yanıtı mutabakata işlenir ve yanıtlanır", async () => {
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+    const res = await postWebhook(
+      waPayload("905551112233", {
+        id: "wamid.IN.BUTTON1",
+        type: "interactive",
+        interactive: { type: "button_reply", button_reply: { id: `mark_lost:${zara}`, title: "Fiş Kayıp" } },
+      }),
+    );
+    assert.equal(res.status, 200);
+    const tx = await waitFor(async () =>
+      (await reconciliation("cmp_teknoyildiz")).transactions.find(
+        (t: any) => t.id === zara && t.reconciliationStatus === "resolved_lost",
+      ),
+    );
+    assert.ok(tx);
+    const [inbound, outbound] = (await messagesOf("cmp_teknoyildiz")).slice(-2);
+    assert.deepEqual([inbound.text, inbound.delivery], ["Fiş Kayıp", "received"]);
+    assert.equal(outbound.delivery, "sent");
+    assert.match(graph.sent().at(-1).text.body, /kayıp olarak işaretlendi/);
+  });
+
+  test("webhook: yanlış imza 401; kayıtsız numara ve metin mesajı sunucuyu çökertmez", async () => {
+    const wrong = await postWebhook(waPayload("905551112233", { id: "wamid.X", type: "text", text: { body: "x" } }), "baska_secret");
+    assert.equal(wrong.status, 401);
+
+    await postWebhook(waPayload("905559990000", { id: "wamid.IN.UNKNOWN", type: "text", text: { body: "selam" } }));
+    const unknownReply = await waitFor(async () => graph.sent().find((b) => b.to === "905559990000"));
+    assert.match(unknownReply.text.body, /kayıtlı bir mükellefe ait değil/);
+
+    await postWebhook(waPayload("905553334455", { id: "wamid.IN.TEXT1", type: "text", text: { body: "Merhaba" } }));
+    const help = await waitFor(async () =>
+      (await messagesOf("cmp_bogazici")).find((m) => m.direction === "outbound" && /fotoğrafını/.test(m.text)),
+    );
+    assert.equal(help.delivery, "sent");
+    const inbound = (await messagesOf("cmp_bogazici")).find((m) => m.text === "Merhaba");
+    assert.equal(inbound.direction, "inbound");
+
+    assert.equal((await api("GET", "/api/health")).status, 200);
+  });
+
+  test("Cloud API hatası → delivery failed; token yoksa → simulated (sunucu çökmez)", async () => {
+    await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+
+    graph.failNext = true;
+    const failed = await api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+    assert.equal(failed.status, 200);
+    assert.equal(failed.json.message.delivery, "failed");
+    assert.match(failed.json.message.deliveryError, /not in allowed list/);
+
+    const { config } = await import("../src/config.js");
+    config.whatsapp.accessToken = "";
+    try {
+      assert.equal((await api("GET", "/api/health")).json.whatsappConfigured, false);
+      const graphBefore = graph.calls.length;
+      const simulated = await api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+      assert.equal(simulated.json.message.delivery, "simulated");
+      assert.equal(graph.calls.length, graphBefore);
+    } finally {
+      config.whatsapp.accessToken = WA_TOKEN;
+    }
+  });
+
+  test("demo sıfırlama sohbet geçmişini seed haline döndürür", async () => {
+    await api("POST", "/api/demo/reset");
+    for (const id of ["cmp_teknoyildiz", "cmp_marmara", "cmp_bogazici"]) {
+      const messages = await messagesOf(id);
+      assert.equal(messages.length, 6, id);
+      assert.ok(messages.every((m) => m.delivery === "simulated"));
+    }
   });
 });

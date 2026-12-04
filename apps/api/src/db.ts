@@ -12,6 +12,10 @@ import type {
   ReceiptAnalysisResult,
   ReceiptFingerprint,
   ReceiptStatus,
+  WhatsAppButton,
+  WhatsAppDelivery,
+  WhatsAppDirection,
+  WhatsAppMessage,
 } from "./types";
 
 const SCHEMA = `
@@ -65,6 +69,25 @@ CREATE TABLE IF NOT EXISTS statement_transactions (
   created_at            TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tx_company_status ON statement_transactions(company_id, reconciliation_status);
+
+-- WhatsApp simülatörü + gerçek Cloud API mesaj günlüğü (src/whatsapp.ts)
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  seq            INTEGER PRIMARY KEY,            -- msg_<seq>
+  id             TEXT NOT NULL UNIQUE,
+  company_id     TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  direction      TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+  text           TEXT NOT NULL,
+  buttons        TEXT NOT NULL DEFAULT '[]',     -- JSON [{ id, label }]
+  image_url      TEXT,
+  receipt_id     TEXT,
+  transaction_id TEXT,
+  delivery       TEXT NOT NULL CHECK (delivery IN ('simulated', 'sent', 'failed', 'received')),
+  wa_message_id  TEXT,                           -- Meta mesaj kimliği (webhook tekrarlarını elemek için)
+  delivery_error TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wa_company ON whatsapp_messages(company_id, seq);
+CREATE INDEX IF NOT EXISTS idx_wa_message_id ON whatsapp_messages(wa_message_id);
 `;
 
 /** Eski dev.db dosyalarına sonradan eklenen sütunları ekler (CREATE TABLE IF NOT EXISTS bunu yapmaz). */
@@ -161,13 +184,61 @@ export function insertReceipt(seq: number, receipt: ReceiptAnalysisResult, state
   });
 }
 
+export interface NewWhatsAppMessage {
+  companyId: string;
+  direction: WhatsAppDirection;
+  text: string;
+  buttons?: WhatsAppButton[];
+  imageUrl?: string | null;
+  receiptId?: string | null;
+  transactionId?: string | null;
+  delivery: WhatsAppDelivery;
+  waMessageId?: string | null;
+  createdAt?: string;
+}
+
+export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
+  const { next } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM whatsapp_messages").get() as {
+    next: number;
+  };
+  const message: WhatsAppMessage = {
+    id: `msg_${next}`,
+    direction: m.direction,
+    text: m.text,
+    buttons: m.buttons ?? [],
+    createdAt: m.createdAt ?? nowIso(),
+    imageUrl: m.imageUrl ?? null,
+    receiptId: m.receiptId ?? null,
+    transactionId: m.transactionId ?? null,
+    delivery: m.delivery,
+    deliveryError: null,
+  };
+  db.prepare(
+    `INSERT INTO whatsapp_messages (seq, id, company_id, direction, text, buttons, image_url, receipt_id,
+                                    transaction_id, delivery, wa_message_id, created_at)
+     VALUES (@seq, @id, @companyId, @direction, @text, @buttons, @imageUrl, @receiptId,
+             @transactionId, @delivery, @waMessageId, @createdAt)`,
+  ).run({
+    ...message,
+    seq: next,
+    companyId: m.companyId,
+    buttons: JSON.stringify(message.buttons),
+    waMessageId: m.waMessageId ?? null,
+  });
+  return message;
+}
+
 const seedHash = (key: string) => crypto.createHash("sha256").update(`seed:${key}`).digest("hex");
+
+const plusSeconds = (iso: string, seconds: number) =>
+  new Date(Date.parse(iso) + seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function seedDemoData(): void {
   const companies = new Map(SEED_COMPANIES.map((c) => [c.id, c]));
   for (const c of SEED_COMPANIES) insertCompany(c, SEED_CREATED_AT);
 
   const fingerprints = new Map<string, ReceiptFingerprint[]>();
+  const whatsappReceipts: ReceiptAnalysisResult[] = [];
   for (const s of SEED_RECEIPTS) {
     const company = companies.get(s.companyId);
     if (!company) throw new Error(`Seed fişi bilinmeyen şirkete bağlı: ${s.id}`);
@@ -187,6 +258,29 @@ function seedDemoData(): void {
     });
     companyFingerprints.push(fingerprintOf(receipt));
     fingerprints.set(company.id, companyFingerprints);
+    if (receipt.source === "whatsapp") whatsappReceipts.push(receipt);
+  }
+
+  // WhatsApp'tan gelmiş seed fişleri için sohbet geçmişi: fotoğraf + otomatik yanıt (zaman sırasıyla).
+  whatsappReceipts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const r of whatsappReceipts) {
+    insertWhatsAppMessage({
+      companyId: r.companyId,
+      direction: "inbound",
+      text: "📷 Fiş fotoğrafı",
+      imageUrl: r.imageUrl,
+      receiptId: r.id,
+      delivery: "simulated",
+      createdAt: r.createdAt,
+    });
+    insertWhatsAppMessage({
+      companyId: r.companyId,
+      direction: "outbound",
+      text: r.whatsappAutoReply,
+      receiptId: r.id,
+      delivery: "simulated",
+      createdAt: plusSeconds(r.createdAt, 5),
+    });
   }
 }
 
@@ -202,7 +296,9 @@ function clearUploads(): void {
 /** POST /api/demo/reset: tüm verileri siler, 3 hazır şirketi ve örnek fişleri yeniden yükler. */
 export function resetDemoData(): void {
   db.transaction(() => {
-    db.exec("DELETE FROM statement_transactions; DELETE FROM receipts; DELETE FROM companies;");
+    db.exec(
+      "DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM receipts; DELETE FROM companies;",
+    );
     seedDemoData();
   })();
   clearUploads();

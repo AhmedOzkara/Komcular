@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler, RequestHandler } from "express";
+import type { ErrorRequestHandler, Request, RequestHandler } from "express";
 import multer from "multer";
 
 export class HttpError extends Error {
@@ -9,6 +9,9 @@ export class HttpError extends Error {
     super(message);
   }
 }
+
+/** express.json() ham gövdeyi de saklar (WhatsApp webhook imza doğrulaması için). */
+export type RawBodyRequest = Request & { rawBody?: Buffer };
 
 export const badRequest = (message: string) => new HttpError(400, message);
 export const notFound = (message: string) => new HttpError(404, message);

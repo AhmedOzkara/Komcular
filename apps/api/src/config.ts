@@ -36,7 +36,19 @@ export const config = {
     : path.join(REPO_ROOT, "services", "core", "index.ts"),
   mockLatencyMs: Number(process.env.MOCK_LATENCY_MS ?? 700) || 0,
   museModel: process.env.MUSE_GLIMMER_MODEL || "muse-glimmer",
-  whatsappConfigured: Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID),
+  whatsapp: {
+    accessToken: process.env.WHATSAPP_ACCESS_TOKEN || "",
+    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || "",
+    verifyToken: process.env.WHATSAPP_VERIFY_TOKEN || "",
+    /** Meta App Secret: doluysa webhook isteklerinin X-Hub-Signature-256 imzası doğrulanır. */
+    appSecret: process.env.WHATSAPP_APP_SECRET || "",
+    graphBaseUrl: (process.env.WHATSAPP_GRAPH_BASE_URL || "https://graph.facebook.com").replace(/\/+$/, ""),
+    graphVersion: process.env.WHATSAPP_GRAPH_VERSION || "v23.0",
+    /** Doluysa tüm giden mesajlar bu numaraya gider (Meta test modunda yalnızca doğrulanmış numaralara mesaj atılabilir). */
+    testRecipient: (process.env.WHATSAPP_TEST_RECIPIENT || "").replace(/\D/g, ""),
+    /** Kayıtlı bir mükellefe ait olmayan numaradan gelen mesajlar bu mükellefe bağlanır (demo için). */
+    defaultCompanyId: process.env.WHATSAPP_DEFAULT_COMPANY_ID || "",
+  },
   /** Localhost her zaman serbest; deploy edilen frontend originleri virgülle eklenir ("*" = herkes). */
   corsOrigins: (process.env.CORS_ORIGINS || "")
     .split(",")
@@ -44,3 +56,7 @@ export const config = {
     .filter(Boolean),
   maxUploadBytes: 10 * 1024 * 1024,
 };
+
+/** Gerçek WhatsApp Cloud API gönderimi açık mı? Değilse mesajlar yalnızca veritabanına yazılır (simülatör). */
+export const isWhatsAppConfigured = (): boolean =>
+  Boolean(config.whatsapp.accessToken && config.whatsapp.phoneNumberId);

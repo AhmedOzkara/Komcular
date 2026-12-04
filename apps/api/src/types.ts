@@ -170,6 +170,33 @@ export interface ReconciliationResult {
   transactions: StatementTransaction[];
 }
 
+// ---- WhatsApp mesaj günlüğü & simülatör (API_CONTRACT.md §5) ----
+
+export type WhatsAppDirection = "inbound" | "outbound";
+/** simulated: yalnızca veritabanında (token yok / simülatör) · sent / failed: Cloud API sonucu · received: gelen mesaj */
+export type WhatsAppDelivery = "simulated" | "sent" | "failed" | "received";
+export type WhatsAppButtonAction = "upload_receipt" | "mark_kkeg" | "mark_lost";
+export const WHATSAPP_BUTTON_ACTIONS: readonly WhatsAppButtonAction[] = ["upload_receipt", "mark_kkeg", "mark_lost"];
+
+export interface WhatsAppButton {
+  id: string;
+  label: string;
+}
+
+export interface WhatsAppMessage {
+  id: string;
+  direction: WhatsAppDirection;
+  text: string;
+  buttons: WhatsAppButton[];
+  createdAt: string;
+  // Sözleşmeye ek alanlar:
+  imageUrl: string | null;
+  receiptId: string | null;
+  transactionId: string | null;
+  delivery: WhatsAppDelivery;
+  deliveryError: string | null;
+}
+
 // ---- Kişi 2 ↔ Kişi 3 iç fonksiyon sözleşmesi (API_CONTRACT.md §7) ----
 
 export interface CoreCompany {

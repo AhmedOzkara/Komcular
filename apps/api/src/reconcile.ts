@@ -587,6 +587,39 @@ export function reconcileCompany(companyId: string): ReconciliationResult {
   return { summary: summarize(transactions), transactions };
 }
 
+interface StoredTransactionRow extends TransactionRow {
+  company_id: string;
+  reconciliation_status: ReconciliationStatus;
+  match_score: number;
+  matched_receipt_id: string | null;
+  match_reason: string | null;
+}
+
+/** Son mutabakat sonucuyla birlikte tek bir ekstre satırı. */
+export function getStatementTransaction(txId: string): (StatementTransaction & { companyId: string }) | undefined {
+  const r = db.prepare("SELECT * FROM statement_transactions WHERE id = ?").get(txId) as StoredTransactionRow | undefined;
+  if (!r) return undefined;
+  return {
+    id: r.id,
+    companyId: r.company_id,
+    date: r.date,
+    description: r.description,
+    amount: r.amount,
+    cardLast4: r.card_last4,
+    installmentInfo: r.installment_info,
+    paymentType: r.payment_type,
+    reconciliationStatus: r.reconciliation_status,
+    matchScore: r.match_score,
+    matchedReceiptId: r.matched_receipt_id,
+    matchReason: r.match_reason ?? "",
+  };
+}
+
+/** Mükellefin WhatsApp kararı (null = kararı kaldır, normal eşleştirmeye dön). */
+export function setTransactionResolution(txId: string, resolution: ReconciliationResolution | null): void {
+  db.prepare("UPDATE statement_transactions SET resolution = ? WHERE id = ?").run(resolution, txId);
+}
+
 /** Jüri demosu için hazır ekstre: assets/demo-statements/<companyId>.csv */
 export function loadDemoStatement(companyId: string): string {
   const file = path.join(config.assetsDir, "demo-statements", `${companyId}.csv`);

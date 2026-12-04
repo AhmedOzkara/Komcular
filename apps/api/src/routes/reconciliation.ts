@@ -3,6 +3,7 @@ import multer from "multer";
 import { badRequest, notFound } from "../http";
 import { decodeCsv, loadDemoStatement, parseStatementCsv, reconcileCompany, replaceStatement } from "../reconcile";
 import { getCompanyProfile } from "../repo";
+import { requestMissingReceipt } from "../whatsapp";
 
 export const reconciliationRouter = Router();
 
@@ -44,6 +45,13 @@ reconciliationRouter.post("/statements/upload", upload.single("file"), (req, res
     skipped,
     ...result,
   });
+});
+
+// POST /api/reconciliation/:txId/request-via-whatsapp
+// Eksik belge için mükellefe 3 hızlı yanıt butonlu mesaj: Fatura Yükle / Şahsi Harcama - KKEG / Fiş Kayıp
+reconciliationRouter.post("/reconciliation/:txId/request-via-whatsapp", async (req, res) => {
+  const message = await requestMissingReceipt(req.params.txId);
+  res.json({ ok: true, message });
 });
 
 // GET /api/reconciliation?companyId=cmp_teknoyildiz

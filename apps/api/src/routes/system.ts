@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { config } from "../config";
+import { config, isWhatsAppConfigured } from "../config";
 import { activeAdapter } from "../core/adapter";
 import { resetDemoData } from "../db";
 
@@ -9,7 +9,7 @@ systemRouter.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     model: config.museModel,
-    whatsappConfigured: config.whatsappConfigured,
+    whatsappConfigured: isWhatsAppConfigured(),
     // Sözleşmeye ek, bilgi amaçlı: fiş analizinde gerçek services/core mu, mock mu kullanılıyor?
     coreAdapter: activeAdapter(),
   });
