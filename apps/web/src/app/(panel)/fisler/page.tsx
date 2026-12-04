@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { ReceiptDrawer } from "@/components/receipts/receipt-drawer";
 import { ReceiptUploader } from "@/components/receipts/receipt-uploader";
+import { useUndoDecision } from "@/components/receipts/use-undo-decision";
 import { Button, Card, EmptyState, ErrorBanner, Modal, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { searchKey } from "@/lib/company";
@@ -59,6 +60,7 @@ export default function ReceiptsPage() {
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectNote, setRejectNote] = useState("");
+  const { undo, undoMany } = useUndoDecision();
 
   const receiptsQuery = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
   const receipts = receiptsQuery.data ?? [];
@@ -138,6 +140,14 @@ export default function ReceiptsPage() {
       tone: kind === "reject" ? "info" : "success",
       title: `${receipt.merchantName} ${done}`,
       description: next ? `Sıradaki fiş açıldı: ${next.merchantName}` : "Karar bekleyen fiş kalmadı.",
+      duration: 10_000,
+      // Yanlış karar tek tıkla geri alınır; fiş yeniden açılır.
+      action: {
+        label: "Geri al",
+        onClick: async () => {
+          if (await undo(receipt)) setParams({ id: receipt.id });
+        },
+      },
     });
     if (next) setParams({ id: next.id });
   }
@@ -147,7 +157,7 @@ export default function ReceiptsPage() {
     const ids = [...checkedIds];
     if (ids.length === 0) return;
     setBulkBusy(true);
-    let ok = 0;
+    const rejected: string[] = [];
     let lastError = "";
     for (const id of ids) {
       try {
@@ -156,7 +166,7 @@ export default function ReceiptsPage() {
           overrideKkeg: false,
           accountantNote: rejectNote.trim() || "Müşavir tarafından toplu reddedildi.",
         });
-        ok++;
+        rejected.push(id);
       } catch (e) {
         lastError = errorText(e);
       }
@@ -166,11 +176,15 @@ export default function ReceiptsPage() {
     setRejectNote("");
     setChecked(new Set());
     refresh();
-    const failed = ids.length - ok;
+    const failed = ids.length - rejected.length;
     toast({
       tone: failed === 0 ? "info" : "warning",
-      title: `${ok} fiş reddedildi`,
+      title: `${rejected.length} fiş reddedildi`,
       description: failed === 0 ? "Reddedilen belgeler aktarıma girmez." : `${failed} fiş reddedilemedi: ${lastError}`,
+      ...(rejected.length > 0 && {
+        duration: 10_000,
+        action: { label: "Geri al", onClick: () => void undoMany(rejected) },
+      }),
     });
   }
 
@@ -184,6 +198,10 @@ export default function ReceiptsPage() {
         tone: res.approvedCount > 0 ? "success" : "info",
         title: res.message ?? `${res.approvedCount} ön onaylı fiş onaylandı`,
         description: res.approvedCount > 0 ? "Onaylanan belgeler aktarıma hazır." : undefined,
+        ...(res.approvedCount > 0 && {
+          duration: 10_000,
+          action: { label: "Geri al", onClick: () => void undoMany(ids) },
+        }),
       });
       setChecked(new Set());
       refresh();

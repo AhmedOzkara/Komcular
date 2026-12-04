@@ -13,6 +13,7 @@ import {
   MessageCircle,
   OctagonX,
   QrCode,
+  RotateCcw,
   Scale,
   TriangleAlert,
   UserX,
@@ -27,6 +28,7 @@ import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
 import { ReceiptPhoto } from "./receipt-photo";
+import { useUndoDecision } from "./use-undo-decision";
 
 type Decision = "approve" | "kkeg" | "reject";
 
@@ -572,8 +574,9 @@ function DecisionBar({
   onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
 }) {
   const { refresh, toast } = useApp();
+  const { undo } = useUndoDecision();
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | Decision>(null);
+  const [busy, setBusy] = useState<null | Decision | "undo">(null);
   const final = receipt.status === "approved" || receipt.status === "rejected";
   const approvalBlocked = isInvalidReceipt(receipt);
 
@@ -593,6 +596,8 @@ function DecisionBar({
       });
       if (onDecided) onDecided(receipt, kind);
       else toast({
+        duration: 10_000,
+        action: { label: "Geri al", onClick: () => void undo(receipt) },
         tone: kind === "reject" ? "info" : "success",
         title:
           kind === "approve"
@@ -608,6 +613,31 @@ function DecisionBar({
     } finally {
       setBusy(null);
     }
+  }
+
+  // Kısayollar: O onayla · K KKEG · R reddet. Yazı yazarken ya da fotoğraf görüntüleyici açıkken çalışmaz;
+  // yanlış karar bildirimdeki "Geri al" ile döner.
+  useEffect(() => {
+    if (final) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || busy !== null) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
+      const key = e.key.toLocaleLowerCase("tr-TR");
+      if (key === "o" && !approvalBlocked) void decide("approve");
+      else if (key === "k" && !approvalBlocked) void decide("kkeg");
+      else if (key === "r") void decide("reject");
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  async function undoDecision() {
+    setBusy("undo");
+    await undo(receipt);
+    setBusy(null);
   }
 
   if (final) {
@@ -626,6 +656,9 @@ function DecisionBar({
             </span>
           )}
         </span>
+        <Button variant="secondary" icon={RotateCcw} className="ml-auto" loading={busy === "undo"} disabled={busy !== null} onClick={undoDecision}>
+          Kararı geri al
+        </Button>
       </div>
     );
   }
@@ -645,6 +678,7 @@ function DecisionBar({
           size="lg"
           className="min-w-0 px-2 sm:px-5"
           icon={CircleCheck}
+          title="Onayla (O)"
           loading={busy === "approve"}
           disabled={busy !== null || approvalBlocked}
           onClick={() => decide("approve")}
@@ -658,12 +692,12 @@ function DecisionBar({
           icon={UserX}
           loading={busy === "kkeg"}
           disabled={busy !== null || approvalBlocked}
-          title={approvalBlocked ? undefined : "Belgenin tamamını KKEG (689) olarak onayla"}
+          title={approvalBlocked ? undefined : "Belgenin tamamını KKEG (689) olarak onayla (K)"}
           onClick={() => decide("kkeg")}
         >
           KKEG Yap
         </Button>
-        <Button variant="danger" size="lg" className="min-w-0 px-2 sm:px-5" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
+        <Button variant="danger" size="lg" className="min-w-0 px-2 sm:px-5" title="Reddet (R)" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
           Reddet
         </Button>
       </div>
