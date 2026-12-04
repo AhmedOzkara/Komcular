@@ -12,6 +12,7 @@ import {
   Loader2,
   OctagonX,
   ShieldCheck,
+  TriangleAlert,
   UserRound,
   UserX,
   type LucideIcon,
@@ -26,12 +27,13 @@ import type { ReceiptStatus, ReconciliationStatus } from "@/lib/types";
 type ButtonVariant = "primary" | "secondary" | "success" | "danger" | "warning" | "ghost";
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-brand-800 text-white hover:bg-brand-900 focus-visible:ring-brand-400 shadow-sm",
-  secondary: "bg-white text-slate-800 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 focus-visible:ring-brand-400",
-  success: "bg-emerald-700 text-white hover:bg-emerald-800 focus-visible:ring-emerald-400 shadow-sm",
-  danger: "bg-white text-red-700 ring-1 ring-inset ring-red-300 hover:bg-red-50 focus-visible:ring-red-400",
-  warning: "bg-orange-600 text-white hover:bg-orange-700 focus-visible:ring-orange-400 shadow-sm",
-  ghost: "text-slate-700 hover:bg-slate-100 focus-visible:ring-brand-400",
+  // Paletten: ana = lacivert-950, durum butonları *-dolgu; odak halkası globals.css'te (:focus-visible).
+  primary: "bg-lacivert-950 text-white hover:bg-lacivert-800",
+  secondary: "bg-white text-lacivert-950 ring-1 ring-inset ring-gri-500 hover:bg-gri-50",
+  success: "bg-basari-dolgu text-white hover:bg-basari-yazi",
+  danger: "bg-white text-hata-yazi ring-1 ring-inset ring-hata-cizgi hover:bg-hata-zemin",
+  warning: "bg-uyari-dolgu text-white hover:bg-uyari-yazi",
+  ghost: "text-gri-700 hover:bg-gri-100",
 };
 
 const BUTTON_SIZES = {
@@ -62,7 +64,7 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,
@@ -143,7 +145,7 @@ export function ReconStatusBadge({ status }: { status: ReconciliationStatus }) {
 // ---------------------------------------------------------------------------
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("rounded-xl border border-slate-200 bg-white shadow-sm", className)}>{children}</section>;
+  return <section className={cn("rounded-xl border border-gri-200 bg-white", className)}>{children}</section>;
 }
 
 export function CardHeader({
@@ -163,9 +165,7 @@ export function CardHeader({
     <div className={cn("flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4", className)}>
       <div className="flex min-w-0 items-start gap-3">
         {Icon && (
-          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-brand-50 text-brand-800">
-            <Icon className="size-5" aria-hidden />
-          </span>
+          <Icon className="mt-1 size-5 shrink-0 text-gri-500" aria-hidden />
         )}
         <div className="min-w-0">
           <h2 className="text-lg font-bold text-slate-900">{title}</h2>
@@ -225,6 +225,19 @@ export function EmptyState({
       <h3 className="mt-4 text-lg font-bold text-slate-900">{title}</h3>
       {description && <p className="mt-1 max-w-md text-[15px] text-slate-600">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+/** Sakin (sarı) bilgi kutusu — ör. backend ucu henüz hazır değilken. */
+export function NoticeBanner({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900" role="status">
+      <TriangleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
+      <div>
+        <p className="font-semibold">{title}</p>
+        {children && <div className="mt-0.5 text-sm text-amber-800">{children}</div>}
+      </div>
     </div>
   );
 }

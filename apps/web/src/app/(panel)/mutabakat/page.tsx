@@ -133,7 +133,7 @@ export default function ReconciliationPage() {
   return (
     <>
       <PageHeader
-        title="Ekstre Mutabakatı"
+        title="Ekstre Kontrolü"
         description="Banka / kredi kartı ekstresi fişlerle otomatik eşleşir: ±3 gün provizyon kayması, taksitli harcamalar, nakit (100) ve şahsi kart (331) ayrımı."
         actions={statementActions}
       />
@@ -242,7 +242,7 @@ export default function ReconciliationPage() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[1100px] text-[15px]">
-                  <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+                  <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                     <tr>
                       <th className="px-5 py-3">Tarih</th>
                       <th className="px-3 py-3">Açıklama</th>
@@ -282,7 +282,14 @@ export default function ReconciliationPage() {
                                 href={`/fisler?id=${encodeURIComponent(tx.matchedReceiptId)}`}
                                 className="mt-1 block font-semibold text-brand-700 hover:underline"
                               >
-                                → {receipt ? `${receipt.merchantName} · ${formatTL(receipt.grandTotal)}` : tx.matchedReceiptId}
+                                →{" "}
+                                {receipt ? (
+                                  <>
+                                    {receipt.merchantName} · <span className="tabular">{formatTL(receipt.grandTotal)}</span>
+                                  </>
+                                ) : (
+                                  tx.matchedReceiptId
+                                )}
                               </Link>
                             )}
                           </td>

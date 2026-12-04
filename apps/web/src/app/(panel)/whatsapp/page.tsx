@@ -23,7 +23,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { MockScenarioSelect, validateImage } from "@/components/receipts/receipt-uploader";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, ReceiptStatusBadge } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, ReceiptStatusBadge } from "@/components/ui";
 import { API_URL, USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
 import { cn, formatDate, formatTL, formatTime } from "@/lib/format";
@@ -59,11 +59,16 @@ export default function WhatsappPage() {
   const [asking, setAsking] = useState<string | null>(null);
   const [awaitingTx, setAwaitingTx] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<ReceiptAnalysisResult | null>(null);
+  // Backend'de mesaj ucu yokken simülatör konuşmasını yerelde tutar (yalnızca bu sekmede).
+  const [localLog, setLocalLog] = useState<{ companyId: string; message: WhatsappMessage }[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<string | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
 
-  const messages = messagesQuery.data ?? [];
+  const logMissing = messagesQuery.missing;
+  const messages = logMissing
+    ? localLog.filter((l) => l.companyId === companyId).map((l) => l.message)
+    : (messagesQuery.data ?? []);
   const transactions = reconQuery.data?.transactions ?? [];
   const txById = new Map(transactions.map((t) => [t.id, t]));
   const missing = transactions.filter((t) => t.reconciliationStatus === "missing_receipt");
@@ -107,6 +112,14 @@ export default function WhatsappPage() {
       const receipt = await api.analyzeReceipt({ companyId, file, source: "whatsapp_simulator", mockScenario: scenario });
       setLastReceipt(receipt);
       setAwaitingTx(null);
+      if (logMissing) {
+        const now = Date.now();
+        setLocalLog((prev) => [
+          ...prev,
+          { companyId, message: { id: `local_in_${now}`, direction: "inbound", text: `📷 Fiş fotoğrafı gönderildi (${file.name})`, createdAt: new Date(now).toISOString() } },
+          { companyId, message: { id: `local_out_${now}`, direction: "outbound", text: receipt.whatsappAutoReply, createdAt: new Date(now + 1).toISOString() } },
+        ]);
+      }
       toast({
         tone: receipt.status === "invalid" ? "error" : receipt.status === "needs_review" ? "warning" : "success",
         title: `Mükellef fişi işlendi: ${RECEIPT_STATUS[receipt.status]?.label ?? receipt.status}`,
@@ -170,7 +183,7 @@ export default function WhatsappPage() {
     <>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">WhatsApp Canlı Simülatör & Log</h1>
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">WhatsApp</h1>
           <p className="mt-1 max-w-3xl text-[15px] text-slate-600">
             Telefon görünümü <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ıdır: fiş fotoğrafı gönderin, otomatik uyarıları ve 3 hızlı
             yanıt butonunu deneyin.
@@ -181,7 +194,15 @@ export default function WhatsappPage() {
         </Badge>
       </div>
 
-      {messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />}
+      {logMissing ? (
+        <NoticeBanner title="Mesaj günlüğü backend'de henüz hazır değil">
+          Fiş fotoğrafı gönderme çalışır; otomatik yanıt bu sekmede yerel olarak gösterilir. “WhatsApp&apos;tan Sor” ve hızlı yanıt butonları için
+          backend&apos;e <code className="font-mono">GET /api/whatsapp/messages</code>, <code className="font-mono">request-via-whatsapp</code> ve{" "}
+          <code className="font-mono">simulate-button</code> uçları eklenmeli.
+        </NoticeBanner>
+      ) : (
+        messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
         {/* ---------------- Telefon ---------------- */}
@@ -341,10 +362,10 @@ export default function WhatsappPage() {
               <EmptyState
                 icon={FileX}
                 title="Ekstre yüklenmedi"
-                description="Eksik belgeleri görmek için önce Ekstre Mutabakatı ekranından demo ekstreyi yükleyin."
+                description="Eksik belgeleri görmek için önce Ekstre Kontrolü ekranından demo ekstreyi yükleyin."
                 action={
                   <Link href="/mutabakat" className="font-semibold text-brand-700 hover:underline">
-                    Ekstre Mutabakatı’na git →
+                    Ekstre Kontrolü’ne git →
                   </Link>
                 }
               />
@@ -374,7 +395,9 @@ export default function WhatsappPage() {
             <CardHeader
               icon={ScrollText}
               title="Mesaj Günlüğü"
-              description="GET /api/whatsapp/messages · en yeni üstte · 3 sn'de bir yenilenir"
+              description={
+                logMissing ? "Yerel günlük (backend ucu yok) · en yeni üstte" : "GET /api/whatsapp/messages · en yeni üstte · 3 sn'de bir yenilenir"
+              }
               actions={<Badge tone="neutral">{messages.length} mesaj</Badge>}
             />
             {messages.length === 0 ? (
@@ -382,7 +405,7 @@ export default function WhatsappPage() {
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-[15px]">
-                  <thead className="sticky top-0 bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+                  <thead className="sticky top-0 bg-slate-50 text-left text-sm font-semibold text-slate-600">
                     <tr>
                       <th className="px-5 py-2.5">Saat</th>
                       <th className="px-3 py-2.5">Yön</th>

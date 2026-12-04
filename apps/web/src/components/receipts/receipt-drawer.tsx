@@ -237,7 +237,7 @@ function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
       <SectionTitle icon={BookOpenCheck}>Satır Bazlı Kalemler</SectionTitle>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-[15px]">
-          <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
             <tr>
               <th className="px-4 py-2.5">Kalem</th>
               <th className="px-3 py-2.5 text-right">Miktar</th>
@@ -390,7 +390,7 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-[15px]">
-            <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+            <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
               <tr>
                 <th className="px-4 py-2.5">Hesap</th>
                 <th className="px-3 py-2.5">Hesap adı</th>
@@ -525,10 +525,15 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
     return (
       <div className="flex items-center gap-3 border-t border-slate-200 bg-white px-5 py-4 text-[15px] lg:px-6">
         <ReceiptStatusBadge status={receipt.status} className="text-sm" />
-        <span className="text-slate-600">
+        <span className="min-w-0 text-slate-600">
           {receipt.status === "approved"
             ? "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."
             : "Mali müşavir bu belgeyi reddetti; aktarıma dahil edilmez."}
+          {receipt.accountantNote && (
+            <span className="mt-0.5 block text-sm text-slate-500">
+              Not: “{receipt.accountantNote}”{receipt.decidedAt && ` · ${formatDateTime(receipt.decidedAt)}`}
+            </span>
+          )}
         </span>
       </div>
     );

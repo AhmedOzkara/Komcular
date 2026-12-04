@@ -97,7 +97,7 @@ export default function ReceiptsPage() {
   return (
     <>
       <PageHeader
-        title="Fiş & Fatura Havuzu"
+        title="Fişler ve Faturalar"
         description="Muse Glimmer satır bazlı okur, deterministik 2026 vergi motoru sınıflandırır. Son onay mali müşavirdedir (VUK Mük. Md. 227)."
         actions={
           <Button size="lg" variant="success" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
@@ -156,7 +156,7 @@ export default function ReceiptsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-3">Tarih</th>
                   <th className="px-3 py-3">Satıcı / Belge</th>
