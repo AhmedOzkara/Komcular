@@ -383,3 +383,44 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     }
   });
 });
+
+// services/core QR çözücüsünün bağımlılıkları (`services/core` içinde npm install) kurulu değilse core
+// QR'ı sessizce atlayıp Muse'a gider; bu durumda QR testi anlamsız olduğundan atlanır.
+const HAS_QR_DEPS = fs.existsSync(path.resolve(__dirname, "../../../services/core/node_modules/jsqr"));
+const EARSIV_QR_PNG = path.join(__dirname, "fixtures", "earsiv-qr.png");
+
+describe("gerçek core: e-Arşiv karekod ve eksik alanlar", { skip: !HAS_CORE && "services/core yok" }, () => {
+  test(
+    "e-Arşiv karekodlu görsel → Muse'a 0 çağrı, fatura bilgileri karekoddan",
+    { skip: !HAS_QR_DEPS && "services/core QR bağımlılıkları kurulu değil (services/core içinde npm install)" },
+    async () => {
+      // Sentetik GİB karekodu: satıcı VKN 1850098765, alıcı TeknoYıldız, %20 KDV, 1.000 + 200 = 1.200 TL.
+      const callsBefore = muse.calls.length;
+      const queuedBefore = muse.queue.length;
+      const r = await analyze("cmp_teknoyildiz", fs.readFileSync(EARSIV_QR_PNG));
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.equal(muse.calls.length - callsBefore, 0, "karekoddan okunan faturada Muse çağrılmamalı");
+      assert.equal(muse.queue.length, queuedBefore);
+      assert.equal(r.json.documentType, "e_arsiv");
+      assert.equal(r.json.receiptNo, "QRT2026000000042");
+      assert.equal(r.json.merchantVkn, "1850098765");
+      assert.equal(r.json.receiptDate, "2026-12-03");
+      assert.equal(r.json.grandTotal, 1200);
+      assert.equal(r.json.vatTotal, 200);
+    },
+  );
+
+  test("Muse KDV oranı / miktar için null dönerse yanıtta vatRate 0, quantity 1 olur", async () => {
+    muse.reply(
+      opetFuel({
+        receiptNo: "0911",
+        lineItems: [{ description: "MOTORIN", quantity: null, grossAmount: 1800, vatRate: null, category: "fuel", isAlcoholOrPersonal: false }],
+      }),
+    );
+    const r = await analyze("cmp_teknoyildiz");
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.lineItems.length, 1);
+    assert.equal(r.json.lineItems[0].vatRate, 0);
+    assert.equal(r.json.lineItems[0].quantity, 1);
+  });
+});
