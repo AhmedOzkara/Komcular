@@ -1,0 +1,190 @@
+// API_CONTRACT.md ile birebir uyumlu tipler. Alan adlarını değiştirmeyin.
+
+export type LedgerType = "bilanco" | "isletme";
+export type VehicleType = "binek" | "ticari";
+export type DocumentType = "okc_fisi" | "e_arsiv" | "fatura" | "unknown";
+export type PaymentMethod =
+  | "cash"
+  | "company_card"
+  | "personal_card"
+  | "bank_transfer"
+  | "unknown";
+
+export type ReceiptStatus =
+  | "pre_approved"
+  | "needs_review"
+  | "invalid"
+  | "approved"
+  | "rejected";
+
+export type ReconciliationStatus =
+  | "matched"
+  | "possible_match"
+  | "missing_receipt"
+  | "personal_card_331"
+  | "cash_100"
+  | "resolved_kkeg"
+  | "resolved_lost";
+
+export type ReceiptSource = "web_upload" | "whatsapp" | "whatsapp_simulator";
+
+export type LineCategory =
+  | "fuel"
+  | "food"
+  | "alcohol"
+  | "office_supply"
+  | "electronics"
+  | "transport"
+  | "personal"
+  | "other";
+
+export type FlagSeverity = "info" | "warning" | "error";
+
+export interface Vehicle {
+  plate: string;
+  vehicleType: VehicleType;
+}
+
+export interface CompanyCounts {
+  preApproved: number;
+  needsReview: number;
+  invalid: number;
+  approved: number;
+  missingStatements: number;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  vkn: string;
+  naceCode: string;
+  naceDescription: string;
+  ledgerType: LedgerType;
+  whatsappPhone: string;
+  companyCardLast4: string[];
+  vehicles: Vehicle[];
+  kdvClosingPercent: number;
+  counts: CompanyCounts;
+}
+
+export interface LineItem {
+  description: string;
+  quantity: number;
+  netAmount: number;
+  vatRate: number;
+  vatAmount: number;
+  grossAmount: number;
+  category: LineCategory | string;
+  isKkeg: boolean;
+  kkegRatio: number;
+  reason: string;
+}
+
+export interface ReceiptFlag {
+  code: string;
+  severity: FlagSeverity | string;
+  message: string;
+}
+
+export interface JournalEntry {
+  accountCode: string;
+  accountName: string;
+  debit: number;
+  credit: number;
+}
+
+export interface ReceiptAnalysisResult {
+  id: string;
+  companyId: string;
+  source: ReceiptSource | string;
+  imageUrl: string;
+  imageHash: string;
+  status: ReceiptStatus;
+  documentType: DocumentType;
+  merchantName: string;
+  merchantVkn: string;
+  receiptNo: string;
+  receiptDate: string;
+  plateDetected: string | null;
+  paymentMethod: PaymentMethod;
+  cardLast4: string | null;
+  readabilityScore: number;
+  currency: string;
+  subtotal: number;
+  vatTotal: number;
+  grandTotal: number;
+  deductibleExpense: number;
+  deductibleVat: number;
+  kkegTotal: number;
+  lineItems: LineItem[];
+  flags: ReceiptFlag[];
+  aiExplanation: string;
+  journalEntries: JournalEntry[];
+  whatsappAutoReply: string;
+  createdAt: string;
+}
+
+export interface ReceiptDecisionRequest {
+  decision: "approved" | "rejected";
+  overrideKkeg: boolean;
+  accountantNote: string;
+}
+
+export interface ReconciliationTransaction {
+  id: string;
+  date: string;
+  description: string;
+  amount: number;
+  cardLast4: string | null;
+  installmentInfo: string | null;
+  reconciliationStatus: ReconciliationStatus;
+  matchScore: number;
+  matchedReceiptId: string | null;
+  matchReason: string;
+}
+
+export interface ReconciliationSummary {
+  totalTransactions: number;
+  matched: number;
+  possibleMatch: number;
+  missingReceipt: number;
+  personalCard331: number;
+}
+
+export interface ReconciliationResult {
+  summary: ReconciliationSummary;
+  transactions: ReconciliationTransaction[];
+}
+
+export interface WhatsappButton {
+  id: string;
+  label: string;
+}
+
+export interface WhatsappMessage {
+  id: string;
+  direction: "inbound" | "outbound";
+  text: string;
+  buttons?: WhatsappButton[];
+  createdAt: string;
+}
+
+export type WhatsappAction = "upload_receipt" | "mark_kkeg" | "mark_lost";
+
+export type ExportFormat = "luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv";
+
+export interface HealthResponse {
+  status: string;
+  model: string;
+  whatsappConfigured: boolean;
+}
+
+export interface OkResponse {
+  ok: boolean;
+  message?: string;
+}
+
+export interface ExportedFile {
+  filename: string;
+  blob: Blob;
+}
