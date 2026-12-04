@@ -1,17 +1,20 @@
 "use client";
 
-import { CheckCheck, Inbox, MessageCircle } from "lucide-react";
+import { CheckCheck, Inbox, MessageCircle, Upload } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { ReceiptDrawer } from "@/components/receipts/receipt-drawer";
 import { ReceiptUploader } from "@/components/receipts/receipt-uploader";
-import { Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorBanner, Modal, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { DOCUMENT_LABEL, RECEIPT_STATUS, labelOf } from "@/lib/labels";
 import type { ReceiptAnalysisResult, ReceiptFlag, ReceiptStatus } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
+
+/** Onaylanınca sıradaki açılacak fişler: müşavirin karar vermesi gerekenler. */
+const PENDING: ReceiptStatus[] = ["pre_approved", "needs_review"];
 
 type Filter = "all" | Extract<ReceiptStatus, "pre_approved" | "needs_review" | "invalid" | "approved">;
 
@@ -39,16 +42,22 @@ export default function ReceiptsPage() {
   const statusParam = searchParams.get("status") as Filter | null;
   const filter: Filter = FILTERS.some((f) => f.key === statusParam) ? (statusParam as Filter) : "all";
   const selectedId = searchParams.get("id");
+  const uploadOpen = searchParams.get("yukle") === "1";
 
   const [lastAnalyzed, setLastAnalyzed] = useState<ReceiptAnalysisResult | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
 
   const receiptsQuery = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
   const receipts = receiptsQuery.data ?? [];
 
   const setParams = useCallback(
-    (next: { status?: Filter; id?: string | null }) => {
+    (next: { status?: Filter; id?: string | null; upload?: boolean }) => {
       const params = new URLSearchParams(searchParams.toString());
+      if (next.upload !== undefined) {
+        if (next.upload) params.set("yukle", "1");
+        else params.delete("yukle");
+      }
       if (next.status !== undefined) {
         if (next.status === "all") params.delete("status");
         else params.set("status", next.status);
@@ -64,6 +73,7 @@ export default function ReceiptsPage() {
   );
 
   const closeDrawer = useCallback(() => setParams({ id: null }), [setParams]);
+  const closeUpload = useCallback(() => setParams({ upload: false }), [setParams]);
 
   if (!company) return null;
 
@@ -78,6 +88,26 @@ export default function ReceiptsPage() {
   const selected =
     receipts.find((r) => r.id === selectedId) ??
     (lastAnalyzed && lastAnalyzed.id === selectedId && lastAnalyzed.companyId === company.id ? lastAnalyzed : null);
+
+  // Fişten fişe geçiş: görünen listedeki sıra.
+  const index = selected ? visible.findIndex((r) => r.id === selected.id) : -1;
+  const goTo = (offset: number) => {
+    if (index < 0 || visible.length < 2) return;
+    setParams({ id: visible[(index + offset + visible.length) % visible.length].id });
+  };
+
+  /** Karar verildi: sıradaki bekleyen fişi aç; kalmadıysa haber ver. */
+  function handleDecided(receipt: ReceiptAnalysisResult, kind: "approve" | "kkeg" | "reject") {
+    const order = index >= 0 ? [...visible.slice(index + 1), ...visible.slice(0, index)] : visible;
+    const next = order.find((r) => r.id !== receipt.id && PENDING.includes(r.status));
+    const done = kind === "approve" ? "onaylandı" : kind === "kkeg" ? "KKEG olarak onaylandı" : "reddedildi";
+    toast({
+      tone: kind === "reject" ? "info" : "success",
+      title: `${receipt.merchantName} ${done}`,
+      description: next ? `Sıradaki fiş açıldı: ${next.merchantName}` : "Karar bekleyen fiş kalmadı.",
+    });
+    if (next) setParams({ id: next.id });
+  }
 
   async function approveAll() {
     const ids = receipts.filter((r) => r.status === "pre_approved").map((r) => r.id);
@@ -100,21 +130,33 @@ export default function ReceiptsPage() {
         title="Fişler ve Faturalar"
         description="DefterdarAI gelen fişleri kontrol eder; son onay sizdedir."
         actions={
-          <Button size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
-            Sorunsuzların hepsini onayla ({counts.pre_approved})
-          </Button>
+          <>
+            <Button variant="secondary" size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={approveAll}>
+              Sorunsuzların hepsini onayla ({counts.pre_approved})
+            </Button>
+            <Button size="lg" icon={Upload} onClick={() => setParams({ upload: true })}>
+              Fiş yükle
+            </Button>
+          </>
         }
       />
 
-      <Card className="mb-5">
-        <CardHeader title="Yeni fiş yükle" />
+      <Modal
+        open={uploadOpen}
+        onClose={closeUpload}
+        dismissable={!uploadBusy}
+        icon={Upload}
+        title="Fiş yükle"
+        description={`${company.name} için fiş veya fatura fotoğrafı`}
+      >
         <ReceiptUploader
+          onBusyChange={setUploadBusy}
           onAnalyzed={(r) => {
             setLastAnalyzed(r);
-            setParams({ id: r.id, status: "all" });
+            setParams({ id: r.id, status: "all", upload: false });
           }}
         />
-      </Card>
+      </Modal>
 
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4" role="tablist" aria-label="Durum filtresi">
@@ -151,12 +193,13 @@ export default function ReceiptsPage() {
           <EmptyState
             icon={Inbox}
             title={filter === "all" ? "Henüz belge yok" : `"${RECEIPT_STATUS[filter as ReceiptStatus]?.label}" durumunda belge yok`}
-            description="Yukarıdan fiş yükleyin ya da WhatsApp ekranından mükellef olarak fotoğraf gönderin."
+            description="“Fiş yükle” düğmesiyle fotoğraf yükleyin ya da WhatsApp ekranından mükellef olarak gönderin."
+            action={filter === "all" ? <Button icon={Upload} onClick={() => setParams({ upload: true })}>Fiş yükle</Button> : undefined}
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+              <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
                   <th className="px-5 py-3">Tarih</th>
                   <th className="px-3 py-3">Satıcı</th>
@@ -218,7 +261,17 @@ export default function ReceiptsPage() {
         <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">Ayrıntıları görmek için bir satıra tıklayın.</p>
       </Card>
 
-      {selected && <ReceiptDrawer receipt={selected} company={company} onClose={closeDrawer} />}
+      {selected && (
+        <ReceiptDrawer
+          receipt={selected}
+          company={company}
+          onClose={closeDrawer}
+          position={index >= 0 ? { index, total: visible.length } : undefined}
+          onPrev={() => goTo(-1)}
+          onNext={() => goTo(1)}
+          onDecided={handleDecided}
+        />
+      )}
     </>
   );
 }

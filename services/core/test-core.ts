@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { CoreAnalyzeInput, ReceiptAnalysisResult } from "./index.ts";
+import { extractReceiptWithMuseGlimmer, type MuseUsage } from "./museGlimmerClient.ts";
 
 const input: CoreAnalyzeInput = {
   imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+/sAAAAASUVORK5CYII=",
@@ -58,6 +59,7 @@ function stubMuse(context: TestContext, receipt: unknown, retry = false) {
   let calls = 0;
   const requests = context.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, _options?: RequestInit) => {
     const call = calls++;
+    if (typeof receipt === "function") return receipt(call);
     if (receipt instanceof Response) return receipt;
     if (retry && call === 1) return new Response(null, { status: 202, headers: { "NVCF-REQID": "test-request" } });
     const content = retry && call === 0 ? "{invalid JSON" : `\`\`\`json\n${JSON.stringify(receipt)}\n\`\`\``;
@@ -93,6 +95,7 @@ test("normal fiş: satır okuma, JSON yeniden denemesi, nakit ve ön onay", asyn
   assert.equal(pollOptions.signal, requests.mock.calls[1].arguments[1]?.signal);
   const payload = JSON.parse(String(options.body));
   assert.equal(payload.model, "meta/muse-glimmer-30b");
+  assert.equal(payload.temperature, 0);
   assert.equal(payload.messages[1].content[1].image_url.url, `data:image/png;base64,${input.imageBase64}`);
   assert.equal(result.status, "pre_approved");
   assert.equal(result.hasNonFiscalNotice, false);
@@ -270,12 +273,12 @@ test("şahıs işletmesi: 11 haneli satıcı TCKN'si mükerrer kontrolde kullan�
   assert.equal((await analyze()).merchantVkn, "");
 });
 
-test("OpenRouter HTTP hatası: kısa sağlayıcı mesajı gösterilir, anahtar gizlenir", async (context) => {
+test("OpenRouter 400 hatası: kısa sağlayıcı mesajı gösterilir, tekrar denenmez ve anahtar gizlenir", async (context) => {
   const calls = stubMuse(context, Response.json({
-    error: { message: `Rate limit exceeded for local-test-token.\nRetry later. ${"x".repeat(300)}` },
-  }, { status: 429 }));
+    error: { message: `Invalid input for local-test-token.\nCheck the request. ${"x".repeat(300)}` },
+  }, { status: 400 }));
   await assert.rejects(analyze(), (error: Error) => {
-    assert.match(error.message, /HTTP 429.*Rate limit exceeded for \[GİZLİ\]. Retry later\./);
+    assert.match(error.message, /HTTP 400.*Invalid input for \[GİZLİ\]. Check the request\./);
     assert.doesNotMatch(error.message, /local-test-token|\n/);
     assert.ok(error.message.length < 290);
     return true;
@@ -286,4 +289,56 @@ test("OpenRouter HTTP hatası: kısa sağlayıcı mesajı gösterilir, anahtar g
 test("NVIDIA HTTP hatası: hata ayrıntısı HTTP durumuyla gösterilir", async (context) => {
   stubMuse(context, Response.json({ detail: "Function not found" }, { status: 404 }));
   await assert.rejects(analyze(), /HTTP 404.*Function not found/);
+});
+
+test("Muse 429 sonrasında aynı istek ve zaman sınırıyla başarılı olur", async (context) => {
+  const calls = stubMuse(context, (call: number) => call === 0
+    ? new Response(null, { status: 429, headers: { "Retry-After": "0" } })
+    : Response.json({ choices: [{ message: { content: JSON.stringify(normal) } }] }));
+  assert.equal((await analyze()).status, "pre_approved");
+  assert.equal(calls.mock.callCount(), 2);
+  const options = calls.mock.calls.map(({ arguments: args }) => args[1]);
+  assert.equal(options[0]?.body, options[1]?.body);
+  assert.ok(options[0]?.signal);
+  assert.equal(options[0].signal, options[1]?.signal);
+});
+
+test("Muse üç 503 sonrasında sağlayıcı ayrıntısını içeren hata döner", async (context) => {
+  const retryAfter = new Date(Date.now() - 1000).toUTCString();
+  const calls = stubMuse(context, () => Response.json({ detail: "Service temporarily unavailable" }, {
+    status: 503, headers: { "Retry-After": retryAfter },
+  }));
+  await assert.rejects(analyze(), /HTTP 503.*Service temporarily unavailable/);
+  assert.equal(calls.mock.callCount(), 3);
+});
+
+test("NVIDIA bekleyen isteğin geçici sorgu hatasından sonra aynı iş sorgulanır", async (context) => {
+  const calls = stubMuse(context, (call: number) => {
+    if (call === 0) return new Response(null, { status: 202, headers: { "NVCF-REQID": "same-job" } });
+    if (call === 1) return new Response(null, { status: 503, headers: { "Retry-After": "0" } });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(normal) } }] });
+  });
+  assert.equal((await analyze()).status, "pre_approved");
+  assert.deepEqual(calls.mock.calls.map(({ arguments: args }) => args[1]?.method), ["POST", "GET", "GET"]);
+  assert.equal(String(calls.mock.calls[2].arguments[0]), String(calls.mock.calls[1].arguments[0]));
+});
+
+test("Retry-After 25 saniyelik istek süresini aşarsa yeni çağrı yapılmaz", async (context) => {
+  const calls = stubMuse(context, () => new Response(null, { status: 502, headers: { "Retry-After": "60" } }));
+  await assert.rejects(analyze(), /HTTP 502.*25 saniye/);
+  assert.equal(calls.mock.callCount(), 1);
+});
+
+test("Muse kullanım bilgisi her tamamlanan yanıtta ölçülür ve fiş JSON'una eklenmez", async (context) => {
+  const calls = stubMuse(context, (call: number) => Response.json({
+    choices: [{ message: { content: call === 0 ? "{broken" : JSON.stringify(normal) } }],
+    usage: call === 0 ? { prompt_tokens: 101, completion_tokens: 15 } : { prompt_tokens: 101, completion_tokens: 89 },
+  }));
+  const measured: MuseUsage[] = [];
+  const receipt = await extractReceiptWithMuseGlimmer(input, (usage) => measured.push(usage));
+  assert.equal(calls.mock.callCount(), 2);
+  assert.equal(receipt.grandTotal, 120);
+  assert.ok(!("usage" in receipt));
+  assert.deepEqual(measured.map(({ promptTokens, completionTokens }) => [promptTokens, completionTokens]), [[101, 15], [101, 89]]);
+  assert.ok(measured.every(({ latencyMs }) => latencyMs >= 0));
 });
