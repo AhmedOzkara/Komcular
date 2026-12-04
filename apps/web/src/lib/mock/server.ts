@@ -4,6 +4,7 @@
  * saklanır (sekme yenilense de demo bozulmaz); "Demo Sıfırla" seed'e döndürür.
  */
 import { formatAmount, formatDate } from "@/lib/format";
+import { INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
 import type {
   Company,
   ExportFormat,
@@ -325,7 +326,7 @@ function buildExport(
   includePreApproved: boolean,
 ): { filename: string; content: string; mime: string } {
   const selected = receipts
-    .filter((r) => r.status === "approved" || (includePreApproved && r.status === "pre_approved"))
+    .filter((r) => !isInvalidReceipt(r) && (r.status === "approved" || (includePreApproved && r.status === "pre_approved")))
     .sort((a, b) => a.receiptDate.localeCompare(b.receiptDate));
   if (selected.length === 0) {
     throw new MockHttpError(
@@ -522,7 +523,11 @@ export const mockServer = {
         const cs = s.byCompany[company.id];
         const idx = cs.receipts.findIndex((r) => r.id === id);
         if (idx >= 0) {
-          cs.receipts[idx] = applyDecision(cs.receipts[idx], company.ledgerType, req);
+          const receipt = cs.receipts[idx];
+          if (req.decision === "approved" && isInvalidReceipt(receipt)) {
+            throw new MockHttpError(INVALID_RECEIPT_APPROVAL_MESSAGE, 409);
+          }
+          cs.receipts[idx] = applyDecision(receipt, company.ledgerType, req);
           save();
           return cs.receipts[idx];
         }
@@ -535,7 +540,7 @@ export const mockServer = {
       const cs = companyState(companyId);
       let approvedCount = 0;
       cs.receipts = cs.receipts.map((r) => {
-        if (!receiptIds.includes(r.id) || r.status !== "pre_approved") return r;
+        if (!receiptIds.includes(r.id) || r.status !== "pre_approved" || isInvalidReceipt(r)) return r;
         approvedCount++;
         return { ...r, status: "approved" as const };
       });
