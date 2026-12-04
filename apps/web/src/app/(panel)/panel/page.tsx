@@ -1,17 +1,18 @@
 "use client";
 
-import { ArrowRight, Building2, CalendarCheck, Eye, FileX, Inbox, ListTodo, OctagonX, ReceiptText, ShieldCheck, Upload, Users, type LucideIcon } from "lucide-react";
+import { ArrowRight, Building2, CalendarCheck, Eye, FileX, Inbox, ListTodo, OctagonX, ReceiptText, ShieldCheck, Upload, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useApp } from "@/components/app-provider";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
+import { KDV_DUE_DATE, daysUntil, openWork } from "@/lib/company";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { LEDGER_LABEL, TONE_CLASSES, TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
 import type { Company } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 export default function DashboardPage() {
-  const { company, companies, setCompanyId, version } = useApp();
+  const { company, version } = useApp();
   const receipts = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
 
   if (!company) {
@@ -80,14 +81,15 @@ export default function DashboardPage() {
         <CompanyCard company={company} />
       </div>
 
-      {companies.length > 1 && <PortfolioCard companies={companies} activeId={company.id} onSelect={setCompanyId} />}
     </>
   );
 }
 
 function ClosingCard({ company }: { company: Company }) {
   const pct = Math.max(0, Math.min(100, company.kdvClosingPercent));
-  const open = company.counts.preApproved + company.counts.needsReview + company.counts.invalid + company.counts.missingStatements;
+  const open = openWork(company);
+  // AppProvider yalnızca tarayıcıda render eder; bugünün tarihi güvenle okunur.
+  const daysLeft = daysUntil(KDV_DUE_DATE);
   return (
     <Card className="flex flex-col">
       <CardHeader icon={CalendarCheck} title="Bu ayın KDV işleri" description="Aralık 2026 dönemi" />
@@ -112,11 +114,16 @@ function ClosingCard({ company }: { company: Company }) {
           {[
             ["Onaylanan", String(company.counts.approved)],
             ["Bekleyen iş", String(open)],
-            ["Son gün", "28.01.2027"],
+            ["Son gün", formatDate(KDV_DUE_DATE)],
           ].map(([k, v]) => (
             <div key={k} className="px-4 py-3">
               <dt className="text-[13px] font-medium text-gri-600">{k}</dt>
               <dd className="mt-0.5 text-lg font-bold text-lacivert-950 tabular">{v}</dd>
+              {k === "Son gün" && (
+                <p className={cn("text-[13px] font-medium", daysLeft <= 7 ? "text-hata-yazi" : "text-gri-600")}>
+                  {daysLeft > 0 ? `${daysLeft} gün kaldı` : daysLeft === 0 ? "Bugün son gün" : "Süre geçti"}
+                </p>
+              )}
             </div>
           ))}
         </dl>
@@ -202,7 +209,15 @@ function CompanyCard({ company }: { company: Company }) {
   ];
   return (
     <Card>
-      <CardHeader icon={Building2} title="Mükellef bilgisi" />
+      <CardHeader
+        icon={Building2}
+        title="Mükellef bilgisi"
+        actions={
+          <Link href="/mukellefler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
+            Tüm mükellefler <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        }
+      />
       <dl className="divide-y divide-gri-100">
         {facts.map(([k, v]) => (
           <div key={k} className="grid grid-cols-[110px_1fr] gap-3 px-5 py-3 text-[15px]">
@@ -211,61 +226,6 @@ function CompanyCard({ company }: { company: Company }) {
           </div>
         ))}
       </dl>
-    </Card>
-  );
-}
-
-function PortfolioCard({
-  companies,
-  activeId,
-  onSelect,
-}: {
-  companies: Company[];
-  activeId: string;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <Card className="mt-6">
-      <CardHeader icon={Users} title="Tüm mükellefler" description="Geçiş yapmak için satıra tıklayın" />
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-[15px]">
-          <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
-            <tr>
-              <th className="px-5 py-2.5">Mükellef</th>
-              <th className="px-3 py-2.5">KDV işleri</th>
-              <th className="px-5 py-2.5 text-right">Bekleyen iş</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gri-100">
-            {companies.map((c) => {
-              const open = c.counts.preApproved + c.counts.needsReview + c.counts.invalid + c.counts.missingStatements;
-              return (
-                <tr
-                  key={c.id}
-                  onClick={() => onSelect(c.id)}
-                  className={cn("cursor-pointer hover:bg-gri-50", c.id === activeId && "bg-lacivert-50")}
-                >
-                  <td className="px-5 py-3">
-                    <button type="button" className="text-left font-semibold text-lacivert-950 hover:underline" onClick={() => onSelect(c.id)}>
-                      {c.name}
-                    </button>
-                    <p className="text-sm text-gri-600">{LEDGER_LABEL[c.ledgerType]}</p>
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-2 w-32 rounded-full bg-gri-100">
-                        <div className="h-2 rounded-full bg-lacivert-600" style={{ width: `${Math.min(100, c.kdvClosingPercent)}%` }} />
-                      </div>
-                      <span className="font-semibold tabular">%{c.kdvClosingPercent}</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3 text-right font-semibold tabular">{open}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
     </Card>
   );
 }

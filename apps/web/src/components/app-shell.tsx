@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowLeftRight, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, Search, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { API_URL, USE_MOCK, api, errorText } from "@/lib/api";
 import { PRODUCT_TAGLINE } from "@/lib/config";
 import { cn } from "@/lib/format";
 import { LEDGER_LABEL } from "@/lib/labels";
 import { useApp } from "./app-provider";
+import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
 import { Button, ErrorBanner, Spinner } from "./ui";
 
@@ -20,6 +21,7 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
+  { href: "/mukellefler", label: "Mükellefler", icon: Users },
   { href: "/panel", label: "Genel Bakış", icon: LayoutDashboard },
   {
     href: "/fisler",
@@ -38,12 +40,33 @@ function isActive(pathname: string, href: string) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { companiesError, companiesLoading, companies, refresh } = useApp();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Ctrl+K / ⌘K: her sayfadan hızlı arama.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLocaleLowerCase("en") === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div className="flex min-h-screen bg-zemin">
+      <a
+        href="#icerik"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2.5 focus:font-semibold focus:text-lacivert-950 focus:shadow-kart-ust"
+      >
+        İçeriğe atla
+      </a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
+        <Topbar onSearch={() => setPaletteOpen(true)} />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} links={NAV.map(({ href, label, icon }) => ({ href, label, icon }))} />
+        <main id="icerik" tabIndex={-1} className="odak-kapsayici mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
           {companiesError && <ErrorBanner message={`Mükellefler yüklenemedi: ${companiesError}`} onRetry={refresh} />}
           {companiesLoading && companies.length === 0 ? <Spinner label="Mükellefler yükleniyor…" /> : children}
         </main>
@@ -129,7 +152,7 @@ function ConnectionStatus({ className }: { className?: string }) {
   );
 }
 
-function Topbar() {
+function Topbar({ onSearch }: { onSearch: () => void }) {
   const pathname = usePathname();
   const { companies, company, setCompanyId, refresh, toast } = useApp();
   const [resetting, setResetting] = useState(false);
@@ -169,6 +192,17 @@ function Topbar() {
           </select>
           {company && <span className="hidden text-sm text-gri-600 md:inline">{LEDGER_LABEL[company.ledgerType]}</span>}
         </label>
+
+        <button
+          type="button"
+          onClick={onSearch}
+          className="flex h-10 items-center gap-2 rounded-lg border border-gri-300 bg-white px-3 text-[15px] text-gri-600 shadow-kart hover:border-gri-400 hover:text-lacivert-950"
+          aria-label="Hızlı arama (Ctrl K)"
+        >
+          <Search className="size-4" aria-hidden />
+          <span className="hidden md:inline">Ara</span>
+          <kbd className="hidden rounded border border-gri-200 bg-gri-50 px-1.5 text-xs font-medium text-gri-600 md:inline">Ctrl K</kbd>
+        </button>
 
         <Button
           variant="ghost"

@@ -217,9 +217,7 @@ export default function ReconciliationPage() {
                       <th className="px-3 py-3 text-right">Tutar</th>
                       <th className="px-3 py-3">Durum</th>
                       <th className="px-3 py-3">Açıklama</th>
-                      <th className="px-5 py-3 text-right">
-                        <span className="sr-only">İşlem</span>
-                      </th>
+                      <th className="px-5 py-3 text-right" aria-label="İşlem" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
