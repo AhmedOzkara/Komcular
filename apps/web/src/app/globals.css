@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
+
+  /* Kurumsal lacivert */
+  --color-brand-50: #eef3fb;
+  --color-brand-100: #d9e4f5;
+  --color-brand-200: #b4c8ea;
+  --color-brand-300: #86a3d9;
+  --color-brand-400: #5a7ec5;
+  --color-brand-500: #3a5fae;
+  --color-brand-600: #2b4a91;
+  --color-brand-700: #233c76;
+  --color-brand-800: #1c2f5c;
+  --color-brand-900: #142246;
+  --color-brand-950: #0b1530;
+
+  /* WhatsApp simülatörü */
+  --color-wa-header: #075e54;
+  --color-wa-green: #25d366;
+  --color-wa-out: #d9fdd3;
+  --color-wa-bg: #efeae2;
+
+  /* %70/%30 dağılım çubuğu (dataviz validator: PASS) */
+  --color-split-expense: #257de0;
+  --color-split-vat: #00b894;
+  --color-split-kkeg: #f47230;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  @apply bg-slate-50 font-sans text-slate-900 antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Termal fiş kenarı */
+.receipt-paper {
+  --tooth: 8px;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--tooth) 51% repeat-x;
+}
+
+.wa-wallpaper {
+  background-color: var(--color-wa-bg);
+  background-image: radial-gradient(rgba(0, 0, 0, 0.035) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer-in {
+  animation: drawer-in 180ms ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-toast-in {
+  animation: toast-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-drawer-in,
+  .animate-toast-in {
+    animation: none;
+  }
+}
