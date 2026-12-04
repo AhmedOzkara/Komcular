@@ -176,7 +176,7 @@ export const api = {
   },
 
   /** POST /api/receipts/bulk-approve */
-  bulkApprove(companyId: string, receiptIds: string[]): Promise<OkResponse> {
+  bulkApprove(companyId: string, receiptIds: string[]): Promise<OkResponse & { approvedCount: number }> {
     if (USE_MOCK) return wrapMock(mockServer.bulkApprove(companyId, receiptIds));
     return request("/api/receipts/bulk-approve", jsonBody("POST", { companyId, receiptIds }));
   },

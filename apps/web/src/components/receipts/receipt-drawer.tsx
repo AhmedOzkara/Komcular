@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatTL, round2 } from "@/lib/format";
 import { CATEGORY_LABEL, DOCUMENT_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
+import { INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
 import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
@@ -574,10 +575,10 @@ function DecisionBar({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<null | Decision>(null);
   const final = receipt.status === "approved" || receipt.status === "rejected";
-  const isInvalid = receipt.status === "invalid";
-  const isDuplicate = receipt.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
+  const approvalBlocked = isInvalidReceipt(receipt);
 
   async function decide(kind: Decision) {
+    if (kind !== "reject" && approvalBlocked) return;
     setBusy(kind);
     const defaults = {
       approve: "Müşavir tarafından kontrol edilip onaylandı.",
@@ -614,9 +615,11 @@ function DecisionBar({
       <div className="flex items-center gap-3 relative border-t border-cizgi bg-white px-5 py-4 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] text-[15px] lg:px-6">
         <ReceiptStatusBadge status={receipt.status} className="text-sm" />
         <span className="min-w-0 text-slate-600">
-          {receipt.status === "approved"
-            ? "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."
-            : "Mali müşavir bu belgeyi reddetti; aktarıma dahil edilmez."}
+          {receipt.status === "rejected"
+            ? "Mali müşavir bu belgeyi reddetti."
+            : approvalBlocked
+              ? "İlk analizi hatalı olan belge aktarım dışında tutulur."
+              : "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."}
           {receipt.accountantNote && (
             <span className="mt-0.5 block text-sm text-slate-500">
               Not: “{receipt.accountantNote}”{receipt.decidedAt && ` · ${formatDateTime(receipt.decidedAt)}`}
@@ -643,8 +646,7 @@ function DecisionBar({
           className="min-w-0 px-2 sm:px-5"
           icon={CircleCheck}
           loading={busy === "approve"}
-          disabled={busy !== null || isInvalid}
-          title={isInvalid ? "Hatalı belge onaylanamaz; mükelleften düzeltilmiş belge bekleniyor." : undefined}
+          disabled={busy !== null || approvalBlocked}
           onClick={() => decide("approve")}
         >
           Onayla
@@ -655,8 +657,8 @@ function DecisionBar({
           className="min-w-0 px-2 sm:px-5"
           icon={UserX}
           loading={busy === "kkeg"}
-          disabled={busy !== null || isDuplicate}
-          title={isDuplicate ? "Mükerrer belge KKEG yapılamaz; reddedin." : "Belgenin tamamını KKEG (689) olarak onayla"}
+          disabled={busy !== null || approvalBlocked}
+          title={approvalBlocked ? undefined : "Belgenin tamamını KKEG (689) olarak onayla"}
           onClick={() => decide("kkeg")}
         >
           KKEG Yap
@@ -665,6 +667,7 @@ function DecisionBar({
           Reddet
         </Button>
       </div>
+      {approvalBlocked && <p className="basis-full text-sm text-slate-600">{INVALID_RECEIPT_APPROVAL_MESSAGE}</p>}
     </div>
   );
 }

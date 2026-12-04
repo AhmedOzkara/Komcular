@@ -11,6 +11,7 @@ import { api, errorText } from "@/lib/api";
 import { searchKey } from "@/lib/company";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { DOCUMENT_LABEL, RECEIPT_STATUS, labelOf } from "@/lib/labels";
+import { canBulkApproveReceipt } from "@/lib/receipt-approval";
 import type { ReceiptAnalysisResult, ReceiptFlag, ReceiptStatus } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
@@ -98,7 +99,8 @@ export default function ReceiptsPage() {
       return sort.dir === "asc" ? diff : -diff;
     });
   // Toplu onay yalnızca görünen Ön Onaylı fişler için.
-  const selectable = visible.filter((r) => r.status === "pre_approved");
+  const approvable = receipts.filter(canBulkApproveReceipt);
+  const selectable = visible.filter(canBulkApproveReceipt);
   const checkedIds = selectable.filter((r) => checked.has(r.id)).map((r) => r.id);
   const allChecked = selectable.length > 0 && checkedIds.length === selectable.length;
   const toggleCheck = (id: string) =>
@@ -135,12 +137,16 @@ export default function ReceiptsPage() {
   }
 
   async function approveAll(only?: string[]) {
-    const ids = only ?? receipts.filter((r) => r.status === "pre_approved").map((r) => r.id);
+    const ids = only ?? approvable.map((r) => r.id);
     if (ids.length === 0 || !company) return;
     setBulkBusy(true);
     try {
       const res = await api.bulkApprove(company.id, ids);
-      toast({ tone: "success", title: res.message ?? `${ids.length} ön onaylı fiş onaylandı`, description: "Belgeler aktarıma hazır." });
+      toast({
+        tone: res.approvedCount > 0 ? "success" : "info",
+        title: res.message ?? `${res.approvedCount} ön onaylı fiş onaylandı`,
+        description: res.approvedCount > 0 ? "Onaylanan belgeler aktarıma hazır." : undefined,
+      });
       setChecked(new Set());
       refresh();
     } catch (e) {
@@ -157,8 +163,8 @@ export default function ReceiptsPage() {
         description="DefterdarAI gelen fişleri kontrol eder; son onay sizdedir."
         actions={
           <>
-            <Button variant="secondary" size="lg" icon={CheckCheck} loading={bulkBusy} disabled={counts.pre_approved === 0} onClick={() => approveAll()}>
-              Sorunsuzların hepsini onayla ({counts.pre_approved})
+            <Button variant="secondary" size="lg" icon={CheckCheck} loading={bulkBusy} disabled={approvable.length === 0} onClick={() => approveAll()}>
+              Sorunsuzların hepsini onayla ({approvable.length})
             </Button>
             <Button size="lg" icon={Upload} onClick={() => setParams({ upload: true })}>
               Fiş yükle
@@ -293,11 +299,11 @@ export default function ReceiptsPage() {
                       <input
                         type="checkbox"
                         className="size-4 accent-lacivert-700 disabled:opacity-30"
-                        checked={checked.has(r.id) && r.status === "pre_approved"}
-                        disabled={r.status !== "pre_approved"}
+                        checked={checked.has(r.id) && canBulkApproveReceipt(r)}
+                        disabled={!canBulkApproveReceipt(r)}
                         onChange={() => toggleCheck(r.id)}
                         aria-label={`${r.merchantName} fişini seç`}
-                        title={r.status === "pre_approved" ? undefined : "Yalnızca Ön Onaylı fişler toplu onaylanabilir"}
+                        title={canBulkApproveReceipt(r) ? undefined : "Yalnızca geçerli Ön Onaylı fişler toplu onaylanabilir"}
                       />
                     </td>
                     <td className="whitespace-nowrap px-3 py-3.5 tabular">{formatDate(r.receiptDate)}</td>
