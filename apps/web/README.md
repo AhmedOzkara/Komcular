@@ -1,4 +1,4 @@
-# apps/web — Defterdar AI (Kişi 1)
+# apps/web — DefterdarAI (Kişi 1)
 
 Next.js 16 (App Router) + TypeScript + Tailwind CSS 4 + lucide-react.
 

@@ -10,7 +10,7 @@ import type {
 
 export type Tone = "brand" | "good" | "warning" | "serious" | "critical" | "neutral" | "violet";
 
-// Paletin durum renkleri (Defterdar AI tasarım sistemi). Her rozet ikon + yazı ile gelir.
+// Paletin durum renkleri (DefterdarAI tasarım sistemi). Her rozet ikon + yazı ile gelir.
 export const TONE_CLASSES: Record<Tone, string> = {
   brand: "bg-bilgi-zemin text-bilgi-yazi ring-bilgi-cizgi",
   good: "bg-basari-zemin text-basari-yazi ring-basari-cizgi",
