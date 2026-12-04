@@ -89,15 +89,17 @@ function parseReceipt(content: unknown): ExtractedReceipt {
   const cleaned = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
   const receipt = jsonObject(JSON.parse(cleaned));
   const readabilityScore = nullableNumber(receipt.readabilityScore);
-  if (!Array.isArray(receipt.lineItems) || readabilityScore === null || readabilityScore < 0 || readabilityScore > 100) {
+  if (!Array.isArray(receipt.lineItems) || typeof receipt.hasNonFiscalNotice !== "boolean" ||
+      readabilityScore === null || readabilityScore < 0 || readabilityScore > 100) {
     throw new Error("Fiş JSON yapısı geçersiz.");
   }
   const merchantVkn = nullableText(receipt.merchantVkn)?.replace(/\s/g, "");
   const cardLast4 = nullableText(receipt.cardLast4);
   return {
     documentType: enumValue(receipt.documentType, documentTypes),
+    hasNonFiscalNotice: receipt.hasNonFiscalNotice,
     merchantName: nullableText(receipt.merchantName),
-    merchantVkn: merchantVkn && /^\d{10}$/.test(merchantVkn) ? merchantVkn : null,
+    merchantVkn: merchantVkn && /^\d{10,11}$/.test(merchantVkn) ? merchantVkn : null,
     receiptNo: nullableText(receipt.receiptNo),
     receiptDate: nullableText(receipt.receiptDate),
     plateDetected: nullableText(receipt.plateDetected),
@@ -111,6 +113,33 @@ function parseReceipt(content: unknown): ExtractedReceipt {
     naceFit: enumValue(receipt.naceFit, ["fit", "suspicious", "mismatch"] as const),
     shortTurkishExplanation: nullableText(receipt.shortTurkishExplanation) ?? "",
   };
+}
+
+function shortProviderError(body: string, key: string) {
+  let message = body.trim();
+  try {
+    const payload = JSON.parse(message) as {
+      error?: string | { message?: unknown };
+      message?: unknown;
+      detail?: unknown;
+      title?: unknown;
+    } | string | null;
+    if (typeof payload === "string") {
+      message = payload;
+    } else {
+      const error = typeof payload?.error === "string" ? payload.error : payload?.error?.message;
+      const detail = Array.isArray(payload?.detail) ? payload.detail[0]?.msg : payload?.detail;
+      message = [error, payload?.message, detail, payload?.title]
+        .find((value): value is string => typeof value === "string" && value.trim().length > 0) ?? "";
+    }
+  } catch {
+    // Ignore gateway HTML and incomplete structured bodies.
+    if (/^[<{\[]/.test(message)) return "";
+  }
+  const sanitized = message.replaceAll(key, "[GİZLİ]")
+    .replace(/data:image\/[^\s,;]+;base64,[A-Za-z0-9+/=]+/gi, "[GÖRSEL]")
+    .replace(/\s+/g, " ").trim();
+  return sanitized.length > 240 ? `${sanitized.slice(0, 239)}…` : sanitized;
 }
 
 async function waitForCompletion(response: Response, nvidia: boolean, authorization: string, signal: AbortSignal) {
@@ -161,8 +190,8 @@ export async function extractReceiptWithMuseGlimmer(input: CoreAnalyzeInput): Pr
       });
       const response = await waitForCompletion(submitted, nvidia, authorization, signal);
       if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Muse Glimmer HTTP ${response.status} hatası.`);
+        const detail = shortProviderError(await response.text().catch(() => ""), key);
+        throw new Error(`Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`);
       }
       try {
         const completion = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> } | null;

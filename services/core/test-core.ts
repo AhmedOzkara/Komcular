@@ -24,6 +24,7 @@ const input: CoreAnalyzeInput = {
 
 const normal = {
   documentType: "okc_fisi",
+  hasNonFiscalNotice: false,
   merchantName: "Örnek Satıcı",
   merchantVkn: "6440012345",
   receiptNo: "0042",
@@ -57,6 +58,7 @@ function stubMuse(context: TestContext, receipt: unknown, retry = false) {
   let calls = 0;
   const requests = context.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, _options?: RequestInit) => {
     const call = calls++;
+    if (receipt instanceof Response) return receipt;
     if (retry && call === 1) return new Response(null, { status: 202, headers: { "NVCF-REQID": "test-request" } });
     const content = retry && call === 0 ? "{invalid JSON" : `\`\`\`json\n${JSON.stringify(receipt)}\n\`\`\``;
     return Response.json({ choices: [{ message: { content } }] });
@@ -93,9 +95,11 @@ test("normal fiş: satır okuma, JSON yeniden denemesi, nakit ve ön onay", asyn
   assert.equal(payload.model, "meta/muse-glimmer-30b");
   assert.equal(payload.messages[1].content[1].image_url.url, `data:image/png;base64,${input.imageBase64}`);
   assert.equal(result.status, "pre_approved");
+  assert.equal(result.hasNonFiscalNotice, false);
+  assert.equal(result.merchantVkn, "6440012345");
   assert.equal(result.subtotal, 100);
   assert.equal(result.lineItems[0].vatAmount, 20);
-  assertJournal(result, [["770", 100, 0], ["191.20", 20, 0], ["100", 0, 120]]);
+  assertJournal(result, [["770.03", 100, 0], ["191.20", 20, 0], ["100", 0, 120]]);
 });
 
 test("binek: plaka eşleşmesi, matrah ve KDV %70/%30, ticari kart", async (context) => {
@@ -149,7 +153,7 @@ test("alkollü restoran: satır bazlı KKEG, şahsi kart ve Defter-Beyan", async
     [false, 0, 10], [true, 1, 10],
   ]);
   assert.ok(result.flags.some((flag) => flag.code === "LINE_ITEM_KKEG_SPLIT"));
-  assertJournal(result, [["770", 100, 0], ["191.10", 10, 0], ["689.02", 60, 0], ["331", 0, 170]]);
+  assertJournal(result, [["770.02", 100, 0], ["191.10", 10, 0], ["689.02", 60, 0], ["331", 0, 170]]);
   const isletme = await analyze({ ...input, company: { ...input.company, ledgerType: "isletme" } });
   assert.deepEqual(isletme.journalEntries, []);
   assert.deepEqual(isletme.defterBeyanEntries, [
@@ -192,7 +196,7 @@ test("VUK: 12.000 TL sınırı, fatura istisnası, demirbaş ve tutar doğrulama
   receipt.lineItems = [line("Malzeme", 11999, 20, "office_supply")];
   const tolerated = await analyze();
   assert.equal(tolerated.status, "pre_approved");
-  assertJournal(tolerated, [["770", 10000, 0], ["191.20", 2000, 0], ["100", 0, 12000]]);
+  assertJournal(tolerated, [["770.03", 10000, 0], ["191.20", 2000, 0], ["100", 0, 12000]]);
   receipt.lineItems = [line("Malzeme", 11998.99, 20, "office_supply")];
   const mismatch = await analyze();
   assert.equal(mismatch.status, "needs_review");
@@ -213,4 +217,73 @@ test("mükerrer: görüntü özeti veya VKN, tarih, fiş no ve toplam eşleşmes
     assert.deepEqual(result.journalEntries, []);
   }
   assert.equal(requests.mock.callCount(), 1);
+});
+
+test("mali değeri olmayan belge: hata, WhatsApp düzeltmesi ve boş muhasebe taslağı", async (context) => {
+  const receipt = { ...normal, hasNonFiscalNotice: true, receiptDate: null };
+  stubMuse(context, receipt);
+
+  const result = await analyze();
+  assert.equal(result.hasNonFiscalNotice, true);
+  assert.equal(result.status, "invalid");
+  assert.deepEqual(result.flags.map(({ code, severity }) => [code, severity]), [["NON_FISCAL_DOCUMENT", "error"]]);
+  assert.match(result.whatsappAutoReply, /mali değeri yoktur/i);
+  assert.match(result.whatsappAutoReply, /fatura/i);
+  assert.deepEqual(result.journalEntries, []);
+  assert.deepEqual([result.deductibleExpense, result.deductibleVat, result.kkegTotal], [0, 0, 0]);
+
+  const operatingLedger = await analyze({ ...input, company: { ...input.company, ledgerType: "isletme" } });
+  assert.deepEqual(operatingLedger.defterBeyanEntries, []);
+});
+
+test("Bilanço: gider satırları kategoriye göre TDHP alt hesaplarında toplanır", async (context) => {
+  stubMuse(context, {
+    ...normal, documentType: "fatura", subtotal: 700, vatTotal: 140, grandTotal: 840,
+    lineItems: [
+      line("Çeşitli malzeme", 120, 20, "other"), line("Elektronik ekipman", 120, 20, "electronics"),
+      line("Bilet", 120, 20, "transport"), line("Dosya", 120, 20, "office_supply"),
+      line("Yemek", 120, 20, "food"), line("Yakıt", 120, 20, "fuel"), line("Kalem", 120, 20, "office_supply"),
+    ],
+  });
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assertJournal(result, [
+    ["770.01", 100, 0], ["770.02", 100, 0], ["770.03", 200, 0], ["770.04", 100, 0],
+    ["770.05", 100, 0], ["770.99", 100, 0], ["191.20", 140, 0], ["100", 0, 840],
+  ]);
+  assert.deepEqual(result.journalEntries.slice(0, 6).map(({ accountName }) => accountName), [
+    "Akaryakıt", "Yemek ve Temsil", "Kırtasiye ve Ofis", "Ulaşım", "Demirbaş ve Ekipman", "Diğer Giderler",
+  ]);
+});
+
+test("şahıs işletmesi: 11 haneli satıcı TCKN'si mükerrer kontrolde kullanılır", async (context) => {
+  const receipt = { ...normal, merchantVkn: "12345678901" };
+  stubMuse(context, receipt);
+  assert.equal((await analyze()).merchantVkn, "12345678901");
+  const duplicate = await analyze({ ...input, existingFingerprints: [{
+    receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: receipt.merchantVkn,
+    receiptNo: receipt.receiptNo, receiptDate: receipt.receiptDate, grandTotal: receipt.grandTotal,
+  }] });
+  assert.equal(duplicate.flags[0].code, "DUPLICATE_RECEIPT");
+
+  receipt.merchantVkn = "123456789012";
+  assert.equal((await analyze()).merchantVkn, "");
+});
+
+test("OpenRouter HTTP hatası: kısa sağlayıcı mesajı gösterilir, anahtar gizlenir", async (context) => {
+  const calls = stubMuse(context, Response.json({
+    error: { message: `Rate limit exceeded for local-test-token.\nRetry later. ${"x".repeat(300)}` },
+  }, { status: 429 }));
+  await assert.rejects(analyze(), (error: Error) => {
+    assert.match(error.message, /HTTP 429.*Rate limit exceeded for \[GİZLİ\]. Retry later\./);
+    assert.doesNotMatch(error.message, /local-test-token|\n/);
+    assert.ok(error.message.length < 290);
+    return true;
+  });
+  assert.equal(calls.mock.callCount(), 1);
+});
+
+test("NVIDIA HTTP hatası: hata ayrıntısı HTTP durumuyla gösterilir", async (context) => {
+  stubMuse(context, Response.json({ detail: "Function not found" }, { status: 404 }));
+  await assert.rejects(analyze(), /HTTP 404.*Function not found/);
 });
