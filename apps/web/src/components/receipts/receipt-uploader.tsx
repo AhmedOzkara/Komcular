@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ImageUp, ScanLine, X } from "lucide-react";
+import { Camera, ChevronDown, ImageUp, ScanLine, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { MOCK_SCENARIOS, USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
 import { cn } from "@/lib/format";
@@ -37,9 +37,36 @@ export function MockScenarioSelect({
   compact?: boolean;
 }) {
   const { health } = useApp();
-  if (!USE_MOCK) {
+  const content = <MockScenarioContent value={value} onChange={onChange} disabled={disabled} compact={compact} showRealHint={!USE_MOCK && health?.coreAdapter === "mock"} />;
+  if (!USE_MOCK && health?.coreAdapter !== "mock") return null;
+  return (
+    <details className="group rounded-lg border border-gri-200 bg-gri-50">
+      <summary className={cn("flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-semibold text-gri-700 hover:text-lacivert-950 [&::-webkit-details-marker]:hidden", compact ? "text-xs" : "text-sm")}>
+        <span className="flex items-center gap-1.5">
+          <SlidersHorizontal className="size-4" aria-hidden /> Demo ayarları
+        </span>
+        <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="border-t border-gri-200 p-3">{content}</div>
+    </details>
+  );
+}
+
+function MockScenarioContent({
+  value,
+  onChange,
+  disabled,
+  compact,
+  showRealHint,
+}: {
+  value: MockScenarioKey;
+  onChange: (v: MockScenarioKey) => void;
+  disabled?: boolean;
+  compact?: boolean;
+  showRealHint: boolean;
+}) {
+  if (showRealHint) {
     // Gerçek API ama backend'in core adaptörü mock: senaryoyu dosya adından seçer.
-    if (health?.coreAdapter !== "mock") return null;
     return (
       <p className={cn("rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900", compact ? "text-xs" : "text-sm")}>
         <strong>Backend mock core:</strong> görsel okunmaz, senaryo dosya adından seçilir. Örnek:{" "}
@@ -51,13 +78,14 @@ export function MockScenarioSelect({
   }
   return (
     <label className={cn("flex flex-col gap-1", compact ? "text-xs" : "text-sm")}>
-      <span className="font-semibold text-slate-700">Örnek senaryo (demo: fotoğraf gerçekten okunmaz)</span>
+      <span className="font-semibold text-gri-700">Örnek senaryo</span>
+      <span className="text-gri-600">Demo modunda fotoğraf gerçekten okunmaz; sonuç bu senaryoya göre üretilir.</span>
       <select
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as MockScenarioKey)}
         className={cn(
-          "rounded-lg border border-gri-500 bg-white px-2 font-medium text-lacivert-950",
+          "w-full min-w-0 rounded-lg border border-gri-300 bg-white px-2 font-medium text-lacivert-950",
           compact ? "h-9 text-sm" : "h-10 text-[15px]",
         )}
       >
@@ -71,7 +99,13 @@ export function MockScenarioSelect({
   );
 }
 
-export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptAnalysisResult) => void }) {
+export function ReceiptUploader({
+  onAnalyzed,
+  onBusyChange,
+}: {
+  onAnalyzed: (receipt: ReceiptAnalysisResult) => void;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const { companyId, company, refresh, toast } = useApp();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -119,6 +153,7 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
   async function analyze() {
     if (!file || !companyId || analyzing) return;
     setAnalyzing(true);
+    onBusyChange?.(true);
     setStep(0);
     const timer = window.setInterval(() => setStep((s) => Math.min(s + 1, ANALYSIS_STEPS.length - 1)), 650);
     try {
@@ -137,11 +172,12 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
     } finally {
       window.clearInterval(timer);
       setAnalyzing(false);
+      onBusyChange?.(false);
     }
   }
 
   return (
-    <div className="grid gap-4 p-5 lg:grid-cols-[1fr_320px]">
+    <div className="grid grid-cols-1 gap-4 p-5">
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -197,7 +233,7 @@ export function ReceiptUploader({ onAnalyzed }: { onAnalyzed: (receipt: ReceiptA
         />
       </div>
 
-      <div className="flex flex-col justify-between gap-3">
+      <div className="flex flex-col gap-3">
         <MockScenarioSelect value={scenario} onChange={setScenario} disabled={analyzing} />
         <div className="space-y-2">
           <Button size="lg" className="w-full" icon={ScanLine} loading={analyzing} disabled={!file} onClick={analyze}>

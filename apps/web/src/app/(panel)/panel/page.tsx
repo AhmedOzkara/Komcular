@@ -1,17 +1,18 @@
 "use client";
 
-import { ArrowRight, Eye, FileX, OctagonX, ReceiptText, ShieldCheck, Upload, type LucideIcon } from "lucide-react";
+import { ArrowRight, Building2, CalendarCheck, Eye, FileX, Inbox, ListTodo, OctagonX, ReceiptText, ShieldCheck, Upload, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useApp } from "@/components/app-provider";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
+import { KDV_DUE_DATE, daysUntil, openWork } from "@/lib/company";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { LEDGER_LABEL, TONE_CLASSES, TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
-import type { Company } from "@/lib/types";
+import type { Company, ReceiptAnalysisResult } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 export default function DashboardPage() {
-  const { company, companies, setCompanyId, version } = useApp();
+  const { company, version } = useApp();
   const receipts = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
 
   if (!company) {
@@ -19,6 +20,7 @@ export default function DashboardPage() {
   }
 
   const recent = (receipts.data ?? []).slice(0, 5);
+  const reading = readingSummary(receipts.data ?? []);
 
   return (
     <>
@@ -27,23 +29,25 @@ export default function DashboardPage() {
         description={`${company.name} · Aralık 2026 KDV dönemi`}
         actions={
           <Link
-            href="/fisler"
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-lacivert-950 px-5 text-[15px] font-semibold text-white hover:bg-lacivert-800"
+            href="/fisler?yukle=1"
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-lacivert-950 px-5 text-[15px] font-semibold text-white shadow-kart hover:bg-lacivert-800"
           >
             <Upload className="size-4" aria-hidden /> Fiş yükle
           </Link>
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <ClosingCard company={company} />
         <TodoCard company={company} />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr]">
         <Card>
           <CardHeader
+            icon={Inbox}
             title="Son gelen belgeler"
+            description={reading}
             actions={
               <Link href="/fisler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
                 Tümü <ArrowRight className="size-4" aria-hidden />
@@ -79,34 +83,64 @@ export default function DashboardPage() {
         <CompanyCard company={company} />
       </div>
 
-      {companies.length > 1 && <PortfolioCard companies={companies} activeId={company.id} onSelect={setCompanyId} />}
     </>
   );
 }
 
+/** "9 belge okundu · 2 tanesi karekoddan" — karekodla okunanlarda yapay zekâ kullanılmaz. */
+function readingSummary(list: ReceiptAnalysisResult[]): string | undefined {
+  if (list.length === 0) return undefined;
+  const qr = list.filter((r) => r.extractionMethod === "qr").length;
+  const tokens = list.reduce((sum, r) => sum + (r.aiUsage ? r.aiUsage.promptTokens + r.aiUsage.completionTokens : 0), 0);
+  const parts = [`${list.length} belge okundu`];
+  if (qr > 0) parts.push(`${qr} tanesi karekoddan, yapay zekâsız`);
+  if (tokens > 0) parts.push(`yapay zekâ: ${tokens.toLocaleString("tr-TR")} token`);
+  return parts.join(" · ");
+}
+
 function ClosingCard({ company }: { company: Company }) {
   const pct = Math.max(0, Math.min(100, company.kdvClosingPercent));
-  const open = company.counts.preApproved + company.counts.needsReview + company.counts.invalid + company.counts.missingStatements;
+  const open = openWork(company);
+  // AppProvider yalnızca tarayıcıda render eder; bugünün tarihi güvenle okunur.
+  const daysLeft = daysUntil(KDV_DUE_DATE);
   return (
-    <Card className="flex flex-col p-6">
-      <p className="text-[15px] font-semibold text-gri-600">Bu ayın KDV işleri</p>
-      <p className="mt-2 text-6xl font-bold tracking-tight text-lacivert-950 tabular">%{pct}</p>
-      <p className="mt-1 text-[15px] text-gri-700">tamamlandı</p>
-      <div
-        className="mt-5 h-3 w-full rounded-full bg-gri-100"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        aria-label="KDV kapanış oranı"
-      >
-        <div className="h-3 rounded-full bg-lacivert-600 transition-[width] duration-500" style={{ width: `${pct}%` }} />
+    <Card className="flex flex-col">
+      <CardHeader icon={CalendarCheck} title="Bu ayın KDV işleri" description="Aralık 2026 dönemi" />
+      <div className="flex flex-1 flex-col p-5">
+        <div className="flex flex-1 flex-col justify-center py-2">
+          <div className="flex items-baseline gap-2">
+            <p className="text-6xl font-bold tracking-tight text-lacivert-950 tabular">%{pct}</p>
+            <p className="text-[15px] font-medium text-gri-600">tamamlandı</p>
+          </div>
+          <div
+            className="mt-4 h-2.5 w-full rounded-full bg-gri-100 ring-1 ring-inset ring-gri-200"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-label="KDV kapanış oranı"
+          >
+            <div className="h-2.5 rounded-full bg-lacivert-600 transition-[width] duration-500" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+        <dl className="mt-5 grid grid-cols-3 divide-x divide-gri-200 rounded-lg bg-gri-50 ring-1 ring-inset ring-gri-200">
+          {[
+            ["Onaylanan", String(company.counts.approved)],
+            ["Bekleyen iş", String(open)],
+            ["Son gün", formatDate(KDV_DUE_DATE)],
+          ].map(([k, v]) => (
+            <div key={k} className="px-4 py-3">
+              <dt className="text-[13px] font-medium text-gri-600">{k}</dt>
+              <dd className="mt-0.5 text-lg font-bold text-lacivert-950 tabular">{v}</dd>
+              {k === "Son gün" && (
+                <p className={cn("text-[13px] font-medium", daysLeft <= 7 ? "text-hata-yazi" : "text-gri-600")}>
+                  {daysLeft > 0 ? `${daysLeft} gün kaldı` : daysLeft === 0 ? "Bugün son gün" : "Süre geçti"}
+                </p>
+              )}
+            </div>
+          ))}
+        </dl>
       </div>
-      <p className="mt-4 text-[15px] text-gri-700">
-        <strong className="text-lacivert-950 tabular">{company.counts.approved}</strong> belge onaylandı ·{" "}
-        <strong className="text-lacivert-950 tabular">{open}</strong> iş bekliyor
-      </p>
-      <p className="mt-auto pt-4 text-sm text-gri-600">Beyanname son günü: 28.01.2027</p>
     </Card>
   );
 }
@@ -148,7 +182,7 @@ function TodoCard({ company }: { company: Company }) {
   ];
   return (
     <Card>
-      <CardHeader title="Sırada ne var?" />
+      <CardHeader icon={ListTodo} title="Sırada ne var?" description="Tıklayınca ilgili listeye gider" />
       <ul className="divide-y divide-gri-100">
         {rows.map((r) => (
           <li key={r.label}>
@@ -188,7 +222,15 @@ function CompanyCard({ company }: { company: Company }) {
   ];
   return (
     <Card>
-      <CardHeader title="Mükellef bilgisi" />
+      <CardHeader
+        icon={Building2}
+        title="Mükellef bilgisi"
+        actions={
+          <Link href="/mukellefler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
+            Tüm mükellefler <ArrowRight className="size-4" aria-hidden />
+          </Link>
+        }
+      />
       <dl className="divide-y divide-gri-100">
         {facts.map(([k, v]) => (
           <div key={k} className="grid grid-cols-[110px_1fr] gap-3 px-5 py-3 text-[15px]">
@@ -197,61 +239,6 @@ function CompanyCard({ company }: { company: Company }) {
           </div>
         ))}
       </dl>
-    </Card>
-  );
-}
-
-function PortfolioCard({
-  companies,
-  activeId,
-  onSelect,
-}: {
-  companies: Company[];
-  activeId: string;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <Card className="mt-6">
-      <CardHeader title="Tüm mükellefler" description="Geçiş yapmak için satıra tıklayın" />
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-[15px]">
-          <thead className="bg-gri-50 text-left text-sm font-semibold text-gri-600">
-            <tr>
-              <th className="px-5 py-2.5">Mükellef</th>
-              <th className="px-3 py-2.5">KDV işleri</th>
-              <th className="px-5 py-2.5 text-right">Bekleyen iş</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gri-100">
-            {companies.map((c) => {
-              const open = c.counts.preApproved + c.counts.needsReview + c.counts.invalid + c.counts.missingStatements;
-              return (
-                <tr
-                  key={c.id}
-                  onClick={() => onSelect(c.id)}
-                  className={cn("cursor-pointer hover:bg-gri-50", c.id === activeId && "bg-lacivert-50")}
-                >
-                  <td className="px-5 py-3">
-                    <button type="button" className="text-left font-semibold text-lacivert-950 hover:underline" onClick={() => onSelect(c.id)}>
-                      {c.name}
-                    </button>
-                    <p className="text-sm text-gri-600">{LEDGER_LABEL[c.ledgerType]}</p>
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-2 w-32 rounded-full bg-gri-100">
-                        <div className="h-2 rounded-full bg-lacivert-600" style={{ width: `${Math.min(100, c.kdvClosingPercent)}%` }} />
-                      </div>
-                      <span className="font-semibold tabular">%{c.kdvClosingPercent}</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3 text-right font-semibold tabular">{open}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
     </Card>
   );
 }

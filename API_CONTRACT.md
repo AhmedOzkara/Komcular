@@ -151,6 +151,15 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 }
 ```
 
+**İsteğe bağlı ek alanlar** (#15 ile ekip onaylı; eski istemciler kırılmaz):
+```ts
+// Fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan (#10).
+extractionMethod?: "qr" | "ai" | "qr+ai";
+// Yapay zekâ kullanım bilgisi (#16). Karekoddan okunduysa null.
+aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
+```
+Bu alanları `services/core` üretir. `apps/api` bunları olduğu gibi saklar ve `GET /api/receipts` yanıtında da döner.
+
 ### `GET /api/receipts?companyId=cmp_teknoyildiz&status=all`
 Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
 
@@ -169,6 +178,15 @@ Seçili ön onaylı fişleri tek tıkla onaylar:
 ```json
 { "companyId": "cmp_teknoyildiz", "receiptIds": ["rcp_1001", "rcp_1002"] }
 ```
+
+### `POST /api/receipts/:id/undo-decision`
+Müşavirin son kararını (onay / KKEG / ret) geri alır; fiş karardan önceki durumuna döner. İstek gövdesi yoktur.
+- `status` karardan önceki duruma döner (`pre_approved` / `needs_review` / `invalid`).
+- `accountantNote` ve `decidedAt` alanları `null` olur.
+- `overrideKkeg: true` yevmiyeyi değiştirdiyse önceki yevmiye geri gelir.
+- Art arda verilen kararlarda (ör. onay, sonra ret) fiş, ilk karardan önceki haline döner.
+
+Yanıt: güncel `ReceiptAnalysisResult`. Karar verilmemiş fişte `409` (`"Bu fişte geri alınacak bir karar yok."`), olmayan fişte `404`.
 
 ---
 
@@ -250,6 +268,17 @@ Web arayüzündeki canlı WhatsApp Simülatörü / Mesaj Günlüğü için sohbe
     }
   ]
 }
+```
+
+**Mesaj nesnesinin isteğe bağlı ek alanları** (#15 ile ekip onaylı):
+```ts
+imageUrl?: string | null;      // gelen fiş fotoğrafının göreli yolu (ör. "/uploads/rcp_1024.jpg")
+receiptId?: string | null;     // mesajın ilgili olduğu fiş
+transactionId?: string | null; // mesajın ilgili olduğu ekstre satırı (eksik belge talebi)
+delivery?: "sent" | "simulated" | "failed" | "received";
+// sent: WhatsApp Cloud API ile gönderildi · simulated: token yok veya simülatör, gerçek mesaj gitmedi
+// failed: Cloud API hata verdi (bkz. deliveryError) · received: mükelleften gerçek WhatsApp ile geldi
+deliveryError?: string | null;
 ```
 
 ### `POST /api/whatsapp/simulate-button`

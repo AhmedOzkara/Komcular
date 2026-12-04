@@ -175,8 +175,14 @@ export const api = {
     return request(`/api/receipts/${encodeURIComponent(id)}/decision`, jsonBody("PATCH", decision));
   },
 
+  /** POST /api/receipts/:id/undo-decision — kararı geri alır (#23). Backend'de yoksa ApiError.endpointMissing. */
+  undoDecision(id: string): Promise<ReceiptAnalysisResult> {
+    if (USE_MOCK) return wrapMock(mockServer.undoDecision(id));
+    return request(`/api/receipts/${encodeURIComponent(id)}/undo-decision`, { method: "POST" });
+  },
+
   /** POST /api/receipts/bulk-approve */
-  bulkApprove(companyId: string, receiptIds: string[]): Promise<OkResponse> {
+  bulkApprove(companyId: string, receiptIds: string[]): Promise<OkResponse & { approvedCount: number }> {
     if (USE_MOCK) return wrapMock(mockServer.bulkApprove(companyId, receiptIds));
     return request("/api/receipts/bulk-approve", jsonBody("POST", { companyId, receiptIds }));
   },

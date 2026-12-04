@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   Camera,
   CheckCheck,
+  CircleAlert,
   FileX,
   Image as ImageIcon,
   Lock,
@@ -23,7 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { MockScenarioSelect, validateImage } from "@/components/receipts/receipt-uploader";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
-import { USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
+import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
 import { cn, formatDate, formatTL, formatTime } from "@/lib/format";
 import { RECEIPT_STATUS } from "@/lib/labels";
@@ -200,7 +201,7 @@ export default function WhatsappPage() {
         messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
         {/* ---------------- Telefon ---------------- */}
         <div>
           <div className="mx-auto w-full max-w-[410px] rounded-[46px] bg-slate-900 p-3 shadow-2xl ring-1 ring-slate-700">
@@ -333,7 +334,7 @@ export default function WhatsappPage() {
             <MockScenarioSelect value={scenario} onChange={setScenario} disabled={sending} compact />
           </div>
           {lastReceipt && lastReceipt.companyId === company.id && (
-            <div className="mx-auto mt-3 flex max-w-[410px] items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+            <div className="mx-auto mt-3 flex max-w-[410px] items-center justify-between gap-3 rounded-xl border border-cizgi bg-white shadow-kart p-3 shadow-sm">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{lastReceipt.merchantName}</p>
                 <p className="text-xs text-slate-500">{formatTL(lastReceipt.grandTotal)}</p>
@@ -399,7 +400,7 @@ export default function WhatsappPage() {
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-[15px]">
-                  <thead className="sticky top-0 bg-slate-50 text-left text-sm font-semibold text-slate-600">
+                  <thead className="sticky top-0 border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                     <tr>
                       <th className="px-5 py-2.5">Saat</th>
                       <th className="px-3 py-2.5">Yön</th>
@@ -414,6 +415,11 @@ export default function WhatsappPage() {
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           {m.direction === "inbound" ? <Badge tone="good">Gelen</Badge> : <Badge tone="brand">Giden</Badge>}
+                          {m.delivery === "failed" && (
+                            <Badge tone="critical" className="ml-1" title={m.deliveryError ?? undefined}>
+                              Gönderilemedi
+                            </Badge>
+                          )}
                         </td>
                         <td className="px-5 py-2.5 align-top text-sm text-slate-800">
                           {m.text}
@@ -450,6 +456,7 @@ function ChatMessage({
 }) {
   const inbound = message.direction === "inbound";
   const isPhoto = inbound && message.text.startsWith("📷");
+  const photoSrc = isPhoto ? resolveImageUrl(message.imageUrl) : null;
   return (
     <>
       {showDate && (
@@ -465,7 +472,10 @@ function ChatMessage({
               inbound ? "rounded-tr-none bg-wa-out" : "rounded-tl-none bg-white",
             )}
           >
-            {isPhoto && (
+            {photoSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element -- backend'den gelen dış adres
+              <img src={photoSrc} alt="Gönderilen fiş" className="mb-1 max-h-56 w-48 rounded-md bg-white object-contain" />
+            ) : isPhoto && (
               <div className="mb-1 grid h-28 w-48 place-items-center rounded-md bg-slate-300/60 text-slate-600">
                 <ImageIcon className="size-8" aria-hidden />
               </div>
@@ -475,6 +485,12 @@ function ChatMessage({
               {formatTime(message.createdAt)}
               {inbound && <CheckCheck className="size-3.5 text-sky-500" aria-hidden />}
             </p>
+            {message.delivery === "failed" && (
+              <p className="mt-1 flex items-center gap-1 text-[12px] font-medium text-hata-yazi" title={message.deliveryError ?? undefined}>
+                <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+                Gönderilemedi{message.deliveryError ? `: ${message.deliveryError}` : ""}
+              </p>
+            )}
           </div>
           {message.buttons && message.buttons.length > 0 && (
             <div className="mt-1 space-y-1">

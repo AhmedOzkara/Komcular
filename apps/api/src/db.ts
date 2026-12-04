@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS receipts (
   original_data   TEXT NOT NULL,                 -- AI/motorun ilk çıktısı (KKEG kararı geri alınabilsin)
   accountant_note TEXT,
   decided_at      TEXT,
+  pre_decision    TEXT,                          -- ilk karardan önceki { status, data } (geri alma için)
   created_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_receipts_company_status ON receipts(company_id, status);
@@ -102,6 +103,7 @@ function openDatabase(): Database.Database {
   conn.pragma("journal_mode = WAL");
   conn.pragma("foreign_keys = ON");
   conn.exec(SCHEMA);
+  ensureColumn(conn, "receipts", "pre_decision", "TEXT");
   ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
   return conn;
 }
@@ -194,6 +196,7 @@ export interface NewWhatsAppMessage {
   transactionId?: string | null;
   delivery: WhatsAppDelivery;
   waMessageId?: string | null;
+  deliveryError?: string | null;
   createdAt?: string;
 }
 
@@ -211,13 +214,13 @@ export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
     receiptId: m.receiptId ?? null,
     transactionId: m.transactionId ?? null,
     delivery: m.delivery,
-    deliveryError: null,
+    deliveryError: m.deliveryError ?? null,
   };
   db.prepare(
     `INSERT INTO whatsapp_messages (seq, id, company_id, direction, text, buttons, image_url, receipt_id,
-                                    transaction_id, delivery, wa_message_id, created_at)
+                                    transaction_id, delivery, wa_message_id, delivery_error, created_at)
      VALUES (@seq, @id, @companyId, @direction, @text, @buttons, @imageUrl, @receiptId,
-             @transactionId, @delivery, @waMessageId, @createdAt)`,
+             @transactionId, @delivery, @waMessageId, @deliveryError, @createdAt)`,
   ).run({
     ...message,
     seq: next,

@@ -1,15 +1,17 @@
 "use client";
 
-import { ArrowLeftRight, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, Search, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { API_URL, USE_MOCK, api, errorText } from "@/lib/api";
 import { PRODUCT_TAGLINE } from "@/lib/config";
 import { cn } from "@/lib/format";
 import { LEDGER_LABEL } from "@/lib/labels";
 import { useApp } from "./app-provider";
+import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
+import { NewReceiptWatcher } from "./new-receipt-watcher";
 import { Button, ErrorBanner, Spinner } from "./ui";
 
 interface NavItem {
@@ -20,6 +22,7 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
+  { href: "/mukellefler", label: "Mükellefler", icon: Users },
   { href: "/panel", label: "Genel Bakış", icon: LayoutDashboard },
   {
     href: "/fisler",
@@ -38,12 +41,34 @@ function isActive(pathname: string, href: string) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { companiesError, companiesLoading, companies, refresh } = useApp();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Ctrl+K / ⌘K: her sayfadan hızlı arama.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLocaleLowerCase("en") === "k") {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
-    <div className="flex min-h-screen bg-gri-50">
+    <div className="flex min-h-screen bg-zemin">
+      <a
+        href="#icerik"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2.5 focus:font-semibold focus:text-lacivert-950 focus:shadow-kart-ust"
+      >
+        İçeriğe atla
+      </a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
+        <Topbar onSearch={() => setPaletteOpen(true)} />
+        <NewReceiptWatcher />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} links={NAV.map(({ href, label, icon }) => ({ href, label, icon }))} />
+        <main id="icerik" tabIndex={-1} className="odak-kapsayici mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
           {companiesError && <ErrorBanner message={`Mükellefler yüklenemedi: ${companiesError}`} onRetry={refresh} />}
           {companiesLoading && companies.length === 0 ? <Spinner label="Mükellefler yükleniyor…" /> : children}
         </main>
@@ -76,7 +101,9 @@ function Sidebar() {
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] font-medium transition-colors",
-                active ? "bg-white text-lacivert-950" : "text-gri-300 hover:bg-white/10 hover:text-white",
+                active
+                  ? "bg-white/[0.12] font-semibold text-white shadow-[inset_3px_0_0_0_#fff]"
+                  : "text-gri-300 hover:bg-white/[0.06] hover:text-white",
               )}
             >
               <item.icon className="size-5 shrink-0" aria-hidden />
@@ -85,7 +112,7 @@ function Sidebar() {
                 <span
                   className={cn(
                     "min-w-6 rounded-full px-2 py-0.5 text-center text-xs font-bold tabular",
-                    active ? "bg-lacivert-950 text-white" : "bg-white/15 text-white",
+                    active ? "bg-white text-lacivert-950" : "bg-white/15 text-white",
                   )}
                   aria-label={`${count} bekleyen iş`}
                 >
@@ -127,7 +154,7 @@ function ConnectionStatus({ className }: { className?: string }) {
   );
 }
 
-function Topbar() {
+function Topbar({ onSearch }: { onSearch: () => void }) {
   const pathname = usePathname();
   const { companies, company, setCompanyId, refresh, toast } = useApp();
   const [resetting, setResetting] = useState(false);
@@ -146,7 +173,7 @@ function Topbar() {
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-gri-200 bg-white/95 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-cizgi bg-white/90 shadow-kart backdrop-blur">
       <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-4 py-3 sm:px-6 lg:px-10">
         <Link href="/" className="lg:hidden" aria-label="Giriş ekranı">
           <LogoMark size={32} />
@@ -156,7 +183,7 @@ function Topbar() {
           <select
             value={company?.id ?? ""}
             onChange={(e) => setCompanyId(e.target.value)}
-            className="h-10 min-w-0 max-w-md flex-1 rounded-lg border border-gri-500 bg-white px-3 text-[15px] font-semibold text-lacivert-950"
+            className="h-10 min-w-0 max-w-md flex-1 rounded-lg border border-gri-300 bg-white px-3 text-[15px] font-semibold text-lacivert-950 shadow-kart hover:border-gri-400"
             aria-label="Mükellef seçimi"
           >
             {companies.map((c) => (
@@ -167,6 +194,17 @@ function Topbar() {
           </select>
           {company && <span className="hidden text-sm text-gri-600 md:inline">{LEDGER_LABEL[company.ledgerType]}</span>}
         </label>
+
+        <button
+          type="button"
+          onClick={onSearch}
+          className="flex h-10 items-center gap-2 rounded-lg border border-gri-300 bg-white px-3 text-[15px] text-gri-600 shadow-kart hover:border-gri-400 hover:text-lacivert-950"
+          aria-label="Hızlı arama (Ctrl K)"
+        >
+          <Search className="size-4" aria-hidden />
+          <span className="hidden md:inline">Ara</span>
+          <kbd className="hidden rounded border border-gri-200 bg-gri-50 px-1.5 text-xs font-medium text-gri-600 md:inline">Ctrl K</kbd>
+        </button>
 
         <Button
           variant="ghost"

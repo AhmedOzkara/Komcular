@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { config } from "../config";
 import type { CoreAnalyzeInput, ReceiptAnalysisResult, ReceiptStatus } from "../types";
 import { defterBeyanJournal, type CoreDefterBeyanEntry } from "./journal";
+import { ConcurrencyLimiter } from "./limiter";
 import { analyzeReceiptMock } from "./mockCore";
 
 type CoreAnalyzeFn = (input: CoreAnalyzeInput) => Promise<ReceiptAnalysisResult>;
@@ -42,9 +43,22 @@ export async function initCoreAdapter(): Promise<AdapterKind> {
 
 export const activeAdapter = (): AdapterKind => activeKind;
 
+/** Web yükleme ve WhatsApp webhook'u aynı sınırlayıcıyı paylaşır (tek giriş noktası: analyzeReceipt). */
+export const museLimiter = new ConcurrencyLimiter(config.museMaxConcurrency, config.museQueueTimeoutMs);
+
 export async function analyzeReceipt(input: CoreAnalyzeInput, fileName?: string): Promise<ReceiptAnalysisResult> {
-  const result = coreFn ? await coreFn(input) : await analyzeReceiptMock(input, fileName);
+  const result = coreFn ? await callCore(coreFn, input) : await analyzeReceiptMock(input, fileName);
   return sanitize(result, input);
+}
+
+/**
+ * Mükerrer kontrolü sıradan ÖNCE: aynı görsel bu mükellefe daha önce yüklendiyse core, Muse'u çağırmadan
+ * mükerrer sonucu döner; bu istek sırada beklemez. Diğer tüm analizler eşzamanlılık sınırından geçer.
+ */
+function callCore(fn: CoreAnalyzeFn, input: CoreAnalyzeInput): Promise<ReceiptAnalysisResult> {
+  const hash = input.imageHash.trim().toLowerCase(); // core'daki findImageDuplicate ile aynı karşılaştırma
+  const sameImage = hash !== "" && input.existingFingerprints.some((f) => f.imageHash.trim().toLowerCase() === hash);
+  return sameImage ? fn(input) : museLimiter.run(() => fn(input));
 }
 
 const AI_STATUSES = new Set<ReceiptStatus>(["pre_approved", "needs_review", "invalid"]);

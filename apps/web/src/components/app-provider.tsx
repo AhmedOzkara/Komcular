@@ -14,6 +14,10 @@ interface Toast {
   tone: ToastTone;
   title: string;
   description?: string;
+  /** Ekranda kalma süresi (ms); varsayılan 5 sn. */
+  duration?: number;
+  /** Bildirimdeki düğme (ör. "Fişlere git"). Basınca bildirim kapanır. */
+  action?: { label: string; onClick: () => void };
 }
 
 interface AppContextValue {
@@ -65,7 +69,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toast = useCallback((t: Omit<Toast, "id">) => {
     const id = ++toastSeq.current;
     setToasts((list) => [...list.slice(-3), { ...t, id }]);
-    window.setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), 5000);
+    window.setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), t.duration ?? 5000);
   }, []);
 
   const value: AppContextValue = {
@@ -99,7 +103,8 @@ const TOAST_STYLE: Record<ToastTone, { icon: typeof Info; className: string }> =
 
 function ToastViewport({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="pointer-events-none fixed bottom-5 right-5 z-[70] flex w-[min(420px,calc(100vw-2.5rem))] flex-col gap-2" aria-live="polite">
+    // Fiş panelinin karar çubuğunu örtmesin diye çubuğun üstünde durur (telefonda çubuk iki satır).
+    <div className="pointer-events-none fixed bottom-40 right-5 z-[70] sm:bottom-24 flex w-[min(420px,calc(100vw-2.5rem))] flex-col gap-2" aria-live="polite">
       {toasts.map((t) => {
         const style = TOAST_STYLE[t.tone];
         const Icon = style.icon;
@@ -112,6 +117,18 @@ function ToastViewport({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id:
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-900">{t.title}</p>
               {t.description && <p className="mt-0.5 text-sm text-slate-600">{t.description}</p>}
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.action?.onClick();
+                    onDismiss(t.id);
+                  }}
+                  className="mt-2 text-sm font-semibold text-lacivert-700 hover:underline"
+                >
+                  {t.action.label} →
+                </button>
+              )}
             </div>
             <button
               type="button"

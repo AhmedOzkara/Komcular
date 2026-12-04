@@ -175,7 +175,7 @@ export default function ReconciliationPage() {
         </Card>
       ) : (
         <>
-          <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
+          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
             {TILES.map((t) => {
               const active = filter === t.key;
               const n = count(t.key);
@@ -204,22 +204,20 @@ export default function ReconciliationPage() {
           </div>
 
           <Card>
-            <CardHeader title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
+            <CardHeader icon={Landmark} title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
             {visible.length === 0 ? (
               <EmptyState icon={FileSpreadsheet} title="Bu filtrede işlem yok" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[860px] text-[15px]">
-                  <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+                  <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                     <tr>
                       <th className="px-5 py-3">Tarih</th>
                       <th className="px-3 py-3">Harcama</th>
                       <th className="px-3 py-3 text-right">Tutar</th>
                       <th className="px-3 py-3">Durum</th>
                       <th className="px-3 py-3">Açıklama</th>
-                      <th className="px-5 py-3 text-right">
-                        <span className="sr-only">İşlem</span>
-                      </th>
+                      <th className="px-5 py-3 text-right" aria-label="İşlem" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
