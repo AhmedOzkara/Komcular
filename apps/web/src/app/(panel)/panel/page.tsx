@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { KDV_DUE_DATE, daysUntil, openWork } from "@/lib/company";
 import { cn, formatDate, formatTL } from "@/lib/format";
 import { LEDGER_LABEL, TONE_CLASSES, TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
-import type { Company } from "@/lib/types";
+import type { Company, ReceiptAnalysisResult } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 export default function DashboardPage() {
@@ -20,6 +20,7 @@ export default function DashboardPage() {
   }
 
   const recent = (receipts.data ?? []).slice(0, 5);
+  const reading = readingSummary(receipts.data ?? []);
 
   return (
     <>
@@ -46,6 +47,7 @@ export default function DashboardPage() {
           <CardHeader
             icon={Inbox}
             title="Son gelen belgeler"
+            description={reading}
             actions={
               <Link href="/fisler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
                 Tümü <ArrowRight className="size-4" aria-hidden />
@@ -83,6 +85,17 @@ export default function DashboardPage() {
 
     </>
   );
+}
+
+/** "9 belge okundu · 2 tanesi karekoddan" — karekodla okunanlarda yapay zekâ kullanılmaz. */
+function readingSummary(list: ReceiptAnalysisResult[]): string | undefined {
+  if (list.length === 0) return undefined;
+  const qr = list.filter((r) => r.extractionMethod === "qr").length;
+  const tokens = list.reduce((sum, r) => sum + (r.aiUsage ? r.aiUsage.promptTokens + r.aiUsage.completionTokens : 0), 0);
+  const parts = [`${list.length} belge okundu`];
+  if (qr > 0) parts.push(`${qr} tanesi karekoddan, yapay zekâsız`);
+  if (tokens > 0) parts.push(`yapay zekâ: ${tokens.toLocaleString("tr-TR")} token`);
+  return parts.join(" · ");
 }
 
 function ClosingCard({ company }: { company: Company }) {

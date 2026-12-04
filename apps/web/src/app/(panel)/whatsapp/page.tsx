@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   Camera,
   CheckCheck,
+  CircleAlert,
   FileX,
   Image as ImageIcon,
   Lock,
@@ -414,6 +415,11 @@ export default function WhatsappPage() {
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           {m.direction === "inbound" ? <Badge tone="good">Gelen</Badge> : <Badge tone="brand">Giden</Badge>}
+                          {m.delivery === "failed" && (
+                            <Badge tone="critical" className="ml-1" title={m.deliveryError ?? undefined}>
+                              Gönderilemedi
+                            </Badge>
+                          )}
                         </td>
                         <td className="px-5 py-2.5 align-top text-sm text-slate-800">
                           {m.text}
@@ -479,6 +485,12 @@ function ChatMessage({
               {formatTime(message.createdAt)}
               {inbound && <CheckCheck className="size-3.5 text-sky-500" aria-hidden />}
             </p>
+            {message.delivery === "failed" && (
+              <p className="mt-1 flex items-center gap-1 text-[12px] font-medium text-hata-yazi" title={message.deliveryError ?? undefined}>
+                <CircleAlert className="size-3.5 shrink-0" aria-hidden />
+                Gönderilemedi{message.deliveryError ? `: ${message.deliveryError}` : ""}
+              </p>
+            )}
           </div>
           {message.buttons && message.buttons.length > 0 && (
             <div className="mt-1 space-y-1">

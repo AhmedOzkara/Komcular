@@ -12,6 +12,7 @@ import {
   Info,
   MessageCircle,
   OctagonX,
+  QrCode,
   Scale,
   TriangleAlert,
   UserX,
@@ -117,6 +118,7 @@ function DrawerHeader({
           {labelOf(DOCUMENT_LABEL, receipt.documentType)} · No {receipt.receiptNo || "—"} · {formatDate(receipt.receiptDate)} ·{" "}
           <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
         </p>
+        <ExtractionBadge receipt={receipt} />
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {position && (
@@ -144,6 +146,18 @@ function DrawerHeader({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Fiş karekoddan okunduysa bunu söyler; yapay zekâ ile okunanlarda rozet yok. */
+function ExtractionBadge({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const method = receipt.extractionMethod;
+  if (method !== "qr" && method !== "qr+ai") return null;
+  return (
+    <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-bilgi-zemin px-2 py-1 text-[13px] font-medium text-bilgi-yazi ring-1 ring-inset ring-bilgi-cizgi">
+      <QrCode className="size-4" aria-hidden />
+      {method === "qr" ? "Karekoddan okundu · yapay zekâ kullanılmadı" : "Tutarlar karekoddan, kalemler yapay zekâdan"}
+    </p>
   );
 }
 
