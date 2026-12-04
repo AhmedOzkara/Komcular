@@ -200,7 +200,7 @@ export default function WhatsappPage() {
         messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
         {/* ---------------- Telefon ---------------- */}
         <div>
           <div className="mx-auto w-full max-w-[410px] rounded-[46px] bg-slate-900 p-3 shadow-2xl ring-1 ring-slate-700">
