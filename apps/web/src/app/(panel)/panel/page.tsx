@@ -27,7 +27,7 @@ export default function DashboardPage() {
         description={`${company.name} · Aralık 2026 KDV dönemi`}
         actions={
           <Link
-            href="/fisler"
+            href="/fisler?yukle=1"
             className="inline-flex h-11 items-center gap-2 rounded-lg bg-lacivert-950 px-5 text-[15px] font-semibold text-white shadow-kart hover:bg-lacivert-800"
           >
             <Upload className="size-4" aria-hidden /> Fiş yükle
@@ -35,12 +35,12 @@ export default function DashboardPage() {
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <ClosingCard company={company} />
         <TodoCard company={company} />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr]">
         <Card>
           <CardHeader
             icon={Inbox}

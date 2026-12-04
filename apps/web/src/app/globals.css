@@ -186,3 +186,8 @@ body {
   outline: 2px solid var(--color-lacivert-500);
   outline-offset: 2px;
 }
+
+/* Odak programla taşınan kapsayıcılar (pencere paneli) halka göstermez; içindeki öğeler gösterir. */
+.odak-kapsayici:focus-visible {
+  outline: none;
+}

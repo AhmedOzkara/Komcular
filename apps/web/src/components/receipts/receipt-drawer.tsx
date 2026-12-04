@@ -6,6 +6,8 @@ import {
   Bot,
   Car,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
   Info,
   MessageCircle,
@@ -24,28 +26,48 @@ import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
 import { ReceiptPhoto } from "./receipt-photo";
 
+type Decision = "approve" | "kkeg" | "reject";
+
 export function ReceiptDrawer({
   receipt,
   company,
   onClose,
+  position,
+  onPrev,
+  onNext,
+  onDecided,
 }: {
   receipt: ReceiptAnalysisResult;
   company: Company;
   onClose: () => void;
+  /** Listede kaçıncı fiş (0 tabanlı) ve toplam; verilirse Önceki/Sonraki gösterilir. */
+  position?: { index: number; total: number };
+  onPrev?: () => void;
+  onNext?: () => void;
+  /** Karar kaydedilince çağrılır (sıradaki fişe geçmek için). Verilmezse panel kendi bildirimini gösterir. */
+  onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
 }) {
+  const canNavigate = !!position && position.total > 1;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return onClose();
+      const target = e.target as HTMLElement | null;
+      const typing = target?.closest("input, textarea, select, [contenteditable=true]");
+      if (typing || !canNavigate || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowLeft") onPrev?.();
+      if (e.key === "ArrowRight") onNext?.();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrev, onNext, canNavigate]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`${receipt.merchantName} fiş incelemesi`}>
       <button type="button" className="absolute inset-0 bg-slate-950/45" onClick={onClose} aria-label="Paneli kapat" />
       <div className="animate-drawer-in relative flex h-full w-full max-w-[1320px] flex-col bg-zemin shadow-2xl">
-        <DrawerHeader receipt={receipt} onClose={onClose} />
+        <DrawerHeader receipt={receipt} onClose={onClose} position={canNavigate ? position : undefined} onPrev={onPrev} onNext={onNext} />
         <div className="flex-1 overflow-y-auto">
-          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
+          <div className="grid grid-cols-1 gap-6 p-4 sm:p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
             <div className="space-y-4">
               <ReceiptPhoto key={receipt.id} receipt={receipt} />
               <MetaList receipt={receipt} company={company} />
@@ -64,13 +86,26 @@ export function ReceiptDrawer({
             </div>
           </div>
         </div>
-        <DecisionBar key={receipt.id} receipt={receipt} />
+        <DecisionBar key={receipt.id} receipt={receipt} onDecided={onDecided} />
       </div>
     </div>
   );
 }
 
-function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; onClose: () => void }) {
+function DrawerHeader({
+  receipt,
+  onClose,
+  position,
+  onPrev,
+  onNext,
+}: {
+  receipt: ReceiptAnalysisResult;
+  onClose: () => void;
+  position?: { index: number; total: number };
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const navBtn = "grid size-9 place-items-center rounded-lg text-gri-700 ring-1 ring-inset ring-gri-200 hover:bg-gri-50 hover:text-lacivert-950";
   return (
     <div className="relative z-10 flex items-start justify-between gap-4 border-b border-cizgi bg-white px-5 py-4 shadow-kart lg:px-6">
       <div className="min-w-0">
@@ -83,14 +118,31 @@ function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; on
           <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
         </p>
       </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-        aria-label="Kapat"
-      >
-        <X className="size-6" />
-      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {position && (
+          <div className="flex items-center gap-1.5" aria-label="Fişler arasında gezinme">
+            <button type="button" onClick={onPrev} className={navBtn} aria-label="Önceki fiş" title="Önceki fiş (←)">
+              <ChevronLeft className="size-5" aria-hidden />
+            </button>
+            <span className="hidden min-w-12 text-center text-sm font-medium text-gri-600 tabular sm:inline">
+              {position.index + 1} / {position.total}
+            </span>
+            <button type="button" onClick={onNext} className={navBtn} aria-label="Sonraki fiş" title="Sonraki fiş (→)">
+              <ChevronRight className="size-5" aria-hidden />
+            </button>
+            <span className="mx-1 h-6 w-px bg-gri-200" aria-hidden />
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-2 text-gri-600 hover:bg-gri-100 hover:text-lacivert-950"
+          aria-label="Kapat"
+          title="Kapat (Esc)"
+        >
+          <X className="size-6" aria-hidden />
+        </button>
+      </div>
     </div>
   );
 }
@@ -357,7 +409,7 @@ function SplitSummary({ receipt }: { receipt: ReceiptAnalysisResult }) {
                   />
                 ))}
             </div>
-            <dl className="mt-4 grid gap-3 sm:grid-cols-4">
+            <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
               {parts.map((p) => (
                 <div key={p.key} className="rounded-lg bg-slate-50 px-3 py-2.5">
                   <dt className="flex items-center gap-2 text-[13px] text-slate-600">
@@ -497,15 +549,21 @@ function WhatsappPreview({ text }: { text: string }) {
   );
 }
 
-function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
+function DecisionBar({
+  receipt,
+  onDecided,
+}: {
+  receipt: ReceiptAnalysisResult;
+  onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
+}) {
   const { refresh, toast } = useApp();
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | "approve" | "kkeg" | "reject">(null);
+  const [busy, setBusy] = useState<null | Decision>(null);
   const final = receipt.status === "approved" || receipt.status === "rejected";
   const isInvalid = receipt.status === "invalid";
   const isDuplicate = receipt.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
 
-  async function decide(kind: "approve" | "kkeg" | "reject") {
+  async function decide(kind: Decision) {
     setBusy(kind);
     const defaults = {
       approve: "Müşavir tarafından kontrol edilip onaylandı.",
@@ -518,7 +576,8 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
         overrideKkeg: kind === "kkeg",
         accountantNote: note.trim() || defaults[kind],
       });
-      toast({
+      if (onDecided) onDecided(receipt, kind);
+      else toast({
         tone: kind === "reject" ? "info" : "success",
         title:
           kind === "approve"
@@ -560,7 +619,7 @@ function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="Müşavir notu (opsiyonel)"
-        className="h-11 min-w-[220px] flex-1 rounded-lg border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+        className="h-11 min-w-0 basis-full flex-1 rounded-lg sm:basis-auto sm:min-w-[220px] border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
       />
       <Button
         variant="success"

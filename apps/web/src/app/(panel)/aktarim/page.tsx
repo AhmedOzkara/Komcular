@@ -59,7 +59,7 @@ export default function ExportPage() {
 
       {receiptsQuery.error && <ErrorBanner message={receiptsQuery.error} onRetry={receiptsQuery.reload} />}
 
-      <div className="mb-6 grid gap-6 lg:grid-cols-[1fr_1.6fr]">
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.6fr]">
         <Card>
           <CardHeader icon={ListChecks} title="1. Hangi belgeler aktarılacak?" />
           <div className="space-y-4 p-5">
@@ -110,7 +110,7 @@ export default function ExportPage() {
 
         <Card>
           <CardHeader icon={MonitorDown} title="2. Programınızı seçin" description={bilanco ? "Muhasebe kaydı (yevmiye) dosyası iner." : "Defter-Beyan gider özeti dosyası iner."} />
-          <ul className="grid gap-3 p-5 sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
             {EXPORT_FORMATS.map((f) => (
               <li key={f.format}>
                 <button

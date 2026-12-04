@@ -175,7 +175,7 @@ export default function ReconciliationPage() {
         </Card>
       ) : (
         <>
-          <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
+          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
             {TILES.map((t) => {
               const active = filter === t.key;
               const n = count(t.key);
