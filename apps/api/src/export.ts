@@ -284,5 +284,5 @@ export function buildExport(
   options: { includePreApproved: boolean },
 ): ExportFile {
   const statuses: ReceiptStatus[] = options.includePreApproved ? ["approved", "pre_approved"] : ["approved"];
-  return renderExport(company, format, listReceipts({ companyId: company.id, statuses }));
+  return renderExport(company, format, listReceipts({ companyId: company.id, statuses, excludeOriginallyInvalid: true }));
 }
