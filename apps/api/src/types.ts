@@ -1,0 +1,153 @@
+// API_CONTRACT.md ile birebir aynı tipler.
+// Alan adlarını değiştirmeden önce 3 kişinin ortak onayı gerekir.
+
+export type LedgerType = "bilanco" | "isletme";
+export type VehicleType = "binek" | "ticari";
+export type DocumentType = "okc_fisi" | "e_arsiv" | "fatura" | "unknown";
+export type PaymentMethod = "cash" | "company_card" | "personal_card" | "bank_transfer" | "unknown";
+export type ReceiptStatus = "pre_approved" | "needs_review" | "invalid" | "approved" | "rejected";
+export type ReceiptSource = "web_upload" | "whatsapp" | "whatsapp_simulator";
+export type LineCategory =
+  | "fuel"
+  | "food"
+  | "alcohol"
+  | "office_supply"
+  | "electronics"
+  | "transport"
+  | "personal"
+  | "other";
+export type FlagSeverity = "info" | "warning" | "error";
+
+export const LEDGER_TYPES: readonly LedgerType[] = ["bilanco", "isletme"];
+export const VEHICLE_TYPES: readonly VehicleType[] = ["binek", "ticari"];
+export const RECEIPT_STATUSES: readonly ReceiptStatus[] = [
+  "pre_approved",
+  "needs_review",
+  "invalid",
+  "approved",
+  "rejected",
+];
+export const RECEIPT_SOURCES: readonly ReceiptSource[] = ["web_upload", "whatsapp", "whatsapp_simulator"];
+
+export interface Vehicle {
+  plate: string;
+  vehicleType: VehicleType;
+}
+
+export interface CompanyCounts {
+  preApproved: number;
+  needsReview: number;
+  invalid: number;
+  approved: number;
+  missingStatements: number;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  vkn: string;
+  naceCode: string;
+  naceDescription: string;
+  ledgerType: LedgerType;
+  whatsappPhone: string | null;
+  companyCardLast4: string[];
+  vehicles: Vehicle[];
+  kdvClosingPercent: number;
+  counts: CompanyCounts;
+}
+
+/** Veritabanında saklanan mükellef bilgisi (dashboard özetleri hariç). */
+export type CompanyProfile = Omit<Company, "kdvClosingPercent" | "counts">;
+
+export interface ReceiptLineItem {
+  description: string;
+  quantity: number;
+  netAmount: number;
+  vatRate: number;
+  vatAmount: number;
+  grossAmount: number;
+  category: LineCategory;
+  isKkeg: boolean;
+  kkegRatio: number;
+  reason: string;
+}
+
+export interface ReceiptFlag {
+  code: string;
+  severity: FlagSeverity;
+  message: string;
+}
+
+export interface JournalEntry {
+  accountCode: string;
+  accountName: string;
+  debit: number;
+  credit: number;
+}
+
+export interface ReceiptAnalysisResult {
+  id: string;
+  companyId: string;
+  source: ReceiptSource;
+  imageUrl: string;
+  imageHash: string;
+  status: ReceiptStatus;
+  documentType: DocumentType;
+  merchantName: string | null;
+  merchantVkn: string | null;
+  receiptNo: string | null;
+  receiptDate: string | null;
+  plateDetected: string | null;
+  paymentMethod: PaymentMethod;
+  cardLast4: string | null;
+  readabilityScore: number;
+  currency: string;
+  subtotal: number;
+  vatTotal: number;
+  grandTotal: number;
+  deductibleExpense: number;
+  deductibleVat: number;
+  kkegTotal: number;
+  lineItems: ReceiptLineItem[];
+  flags: ReceiptFlag[];
+  aiExplanation: string;
+  journalEntries: JournalEntry[];
+  whatsappAutoReply: string;
+  createdAt: string;
+}
+
+/** API'nin döndürdüğü fiş: sözleşmedeki alanlar + müşavir kararı için eklenen iki alan. */
+export interface StoredReceipt extends ReceiptAnalysisResult {
+  accountantNote: string | null;
+  decidedAt: string | null;
+}
+
+// ---- Kişi 2 ↔ Kişi 3 iç fonksiyon sözleşmesi (API_CONTRACT.md §7) ----
+
+export interface CoreCompany {
+  id: string;
+  name: string;
+  vkn: string;
+  naceCode: string;
+  naceDescription: string;
+  ledgerType: LedgerType;
+  companyCardLast4: string[];
+  vehicles: Vehicle[];
+}
+
+export interface ReceiptFingerprint {
+  receiptId: string;
+  imageHash: string;
+  merchantVkn: string;
+  receiptDate: string;
+  receiptNo: string;
+  grandTotal: number;
+}
+
+export interface CoreAnalyzeInput {
+  imageBase64: string;
+  mimeType: string;
+  imageHash: string;
+  company: CoreCompany;
+  existingFingerprints: ReceiptFingerprint[];
+}

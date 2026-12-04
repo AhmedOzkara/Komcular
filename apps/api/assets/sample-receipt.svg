@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="560" viewBox="0 0 360 560" role="img" aria-label="Örnek fiş görseli">
+  <rect width="360" height="560" fill="#eef2f7"/>
+  <path d="M40 30h280v470l-20 14-20-14-20 14-20-14-20 14-20-14-20 14-20-14-20 14-20-14-20 14-20-14-20 14-20-14-20 14z" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="180" y="78" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#0f2a4a" text-anchor="middle">ÖRNEK FİŞ</text>
+  <text x="180" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#64748b" text-anchor="middle">Demo seed kaydı — gerçek görsel yok</text>
+  <g stroke="#cbd5e1" stroke-width="10" stroke-linecap="round">
+    <line x1="70" y1="150" x2="230" y2="150"/>
+    <line x1="70" y1="185" x2="200" y2="185"/>
+    <line x1="70" y1="220" x2="250" y2="220"/>
+    <line x1="70" y1="255" x2="180" y2="255"/>
+    <line x1="70" y1="290" x2="220" y2="290"/>
+  </g>
+  <line x1="60" y1="340" x2="300" y2="340" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="70" y="380" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f2a4a">TOPLAM</text>
+  <rect x="200" y="364" width="90" height="22" rx="4" fill="#cbd5e1"/>
+  <text x="180" y="450" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#94a3b8" text-anchor="middle">Muse Glimmer ile satır bazlı okunur</text>
+</svg>

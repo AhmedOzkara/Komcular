@@ -1,0 +1,37 @@
+import cors from "cors";
+import express from "express";
+import { config } from "./config";
+import { errorHandler, notFoundHandler } from "./http";
+import { companiesRouter } from "./routes/companies";
+import { receiptsRouter } from "./routes/receipts";
+import { systemRouter } from "./routes/system";
+
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+function isAllowedOrigin(origin: string): boolean {
+  return LOCAL_ORIGIN.test(origin) || config.corsOrigins.includes("*") || config.corsOrigins.includes(origin);
+}
+
+export function createApp(): express.Express {
+  const app = express();
+  app.disable("x-powered-by");
+
+  app.use(
+    cors({
+      origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
+    }),
+  );
+  app.use(express.json({ limit: "1mb" }));
+
+  // Yüklenen fiş görselleri (/uploads/rcp_1001.jpg) ve seed örnek görseli (/assets/...)
+  app.use("/uploads", express.static(config.uploadsDir, { index: false, dotfiles: "deny", maxAge: "1h" }));
+  app.use("/assets", express.static(config.assetsDir, { index: false, maxAge: "1h" }));
+
+  app.use("/api", systemRouter);
+  app.use("/api/companies", companiesRouter);
+  app.use("/api/receipts", receiptsRouter);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

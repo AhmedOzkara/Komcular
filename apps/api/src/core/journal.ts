@@ -1,0 +1,182 @@
+// Deterministik TDHP / Defter-Beyan yevmiye üretimi. Tüm hesaplar kuruş (tam sayı) üzerinden yapılır;
+// böylece Borç = Alacak kuruşu kuruşuna tutar. (Muse Glimmer'a asla matematik yaptırılmaz.)
+import type {
+  JournalEntry,
+  LedgerType,
+  LineCategory,
+  PaymentMethod,
+  ReceiptAnalysisResult,
+  ReceiptLineItem,
+} from "../types";
+
+export const toKurus = (tl: number): number => Math.round(tl * 100);
+export const toTL = (kurus: number): number => kurus / 100;
+
+const trNumber = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** 2400 → "2.400,00 TL" */
+export const formatTL = (amount: number): string => `${trNumber.format(amount)} TL`;
+
+export function splitLine(line: Pick<ReceiptLineItem, "netAmount" | "vatAmount" | "kkegRatio">) {
+  const netK = toKurus(line.netAmount);
+  const vatK = toKurus(line.vatAmount);
+  const ratio = Math.min(Math.max(line.kkegRatio || 0, 0), 1);
+  const kkegNetK = Math.round(netK * ratio);
+  const kkegVatK = Math.round(vatK * ratio);
+  return {
+    netK,
+    vatK,
+    deductibleNetK: netK - kkegNetK,
+    deductibleVatK: vatK - kkegVatK,
+    kkegK: kkegNetK + kkegVatK,
+  };
+}
+
+const EXPENSE_ACCOUNTS: Record<LineCategory, { code: string; label: string }> = {
+  fuel: { code: "770.01", label: "Akaryakıt" },
+  food: { code: "770.02", label: "Yemek / Gıda" },
+  office_supply: { code: "770.03", label: "Kırtasiye / Sarf Malzemesi" },
+  electronics: { code: "770.04", label: "Küçük Demirbaş / Elektronik" },
+  transport: { code: "770.05", label: "Ulaşım / Yol" },
+  alcohol: { code: "770.99", label: "Diğer" },
+  personal: { code: "770.99", label: "Diğer" },
+  other: { code: "770.99", label: "Diğer" },
+};
+
+export interface PaymentAccount {
+  code: string;
+  name: string;
+  label: string;
+}
+
+/** Nakit → 100, Havale → 102, Ticari kart → 309, Şahsi / şirkete kayıtsız kart → 331. */
+export function paymentAccount(
+  method: PaymentMethod,
+  cardLast4: string | null,
+  companyCardLast4: string[],
+): PaymentAccount {
+  const masked = cardLast4 ? `****${cardLast4}` : "";
+  switch (method) {
+    case "cash":
+      return { code: "100.01", name: "Kasa", label: "Nakit" };
+    case "bank_transfer":
+      return { code: "102.01", name: "Bankalar", label: "Banka Havale / Debit" };
+    case "company_card":
+      if (cardLast4 && companyCardLast4.includes(cardLast4)) {
+        return { code: "309.01", name: `Ticari Kredi Kartları (${masked})`, label: `Ticari Kart ${masked}` };
+      }
+      return {
+        code: "331.01",
+        name: `Ortaklara Borçlar (Şirkete kayıtlı olmayan kart${masked ? ` ${masked}` : ""})`,
+        label: `Kayıtsız Kart ${masked}`.trim(),
+      };
+    case "personal_card":
+      return {
+        code: "331.01",
+        name: `Ortaklara Borçlar (Şahsi Kart${masked ? ` ${masked}` : ""})`,
+        label: `Şahsi Kart ${masked}`.trim(),
+      };
+    default:
+      return { code: "100.01", name: "Kasa (Ödeme şekli belirsiz)", label: "Belirsiz" };
+  }
+}
+
+const vatAccountCode = (rate: number) => `191.${String(Math.round(rate)).padStart(2, "0")}`;
+
+/**
+ * Bilanço: 770 / 191 / 689 (Borç) = 100 / 102 / 309 / 331 (Alacak).
+ * İşletme: Defter-Beyan gider özeti (DB.* kodları), yine Borç = Alacak dengeli.
+ */
+export function buildJournalEntries(
+  ledgerType: LedgerType,
+  lineItems: ReceiptLineItem[],
+  method: PaymentMethod,
+  cardLast4: string | null,
+  companyCardLast4: string[],
+): JournalEntry[] {
+  const debits = new Map<string, { name: string; amountK: number }>();
+  const addDebit = (code: string, name: string, amountK: number) => {
+    if (amountK <= 0) return;
+    const current = debits.get(code);
+    if (current) current.amountK += amountK;
+    else debits.set(code, { name, amountK });
+  };
+
+  let totalK = 0;
+  for (const line of lineItems) {
+    const s = splitLine(line);
+    totalK += s.netK + s.vatK;
+    const expense = EXPENSE_ACCOUNTS[line.category] ?? EXPENSE_ACCOUNTS.other;
+    const fullKkeg = line.kkegRatio >= 1;
+
+    if (ledgerType === "bilanco") {
+      addDebit(expense.code, `Genel Yönetim Giderleri - ${expense.label}`, s.deductibleNetK);
+      addDebit(vatAccountCode(line.vatRate), `İndirilecek KDV (%${line.vatRate})`, s.deductibleVatK);
+      if (fullKkeg) addDebit("689.02", "KKEG (Satır Bazlı Matrah + KDV)", s.kkegK);
+      else addDebit("689.01", "KKEG (Binek Araç %30 Matrah + KDV)", s.kkegK);
+    } else {
+      addDebit(`DB.GIDER.${expense.code.slice(4)}`, `Defter-Beyan Gider - ${expense.label}`, s.deductibleNetK);
+      addDebit(
+        `DB.KDV.${String(Math.round(line.vatRate)).padStart(2, "0")}`,
+        `Defter-Beyan İndirilecek KDV (%${line.vatRate})`,
+        s.deductibleVatK,
+      );
+      addDebit("DB.KKEG", "Defter-Beyan Gider Yazılamayan Tutar (KKEG)", s.kkegK);
+    }
+  }
+
+  if (totalK <= 0) return [];
+
+  const entries: JournalEntry[] = [...debits].map(([accountCode, d]) => ({
+    accountCode,
+    accountName: d.name,
+    debit: toTL(d.amountK),
+    credit: 0,
+  }));
+
+  const payment = paymentAccount(method, cardLast4, companyCardLast4);
+  entries.push(
+    ledgerType === "bilanco"
+      ? { accountCode: payment.code, accountName: payment.name, debit: 0, credit: toTL(totalK) }
+      : { accountCode: "DB.ODEME", accountName: `Defter-Beyan Ödeme - ${payment.label}`, debit: 0, credit: toTL(totalK) },
+  );
+  return entries;
+}
+
+export const ACCOUNTANT_KKEG_FLAG = "ACCOUNTANT_KKEG_OVERRIDE";
+
+/** Müşavirin "KKEG Yap" kararı: tüm satırların matrah + KDV'si 689'a, indirim 0. */
+export function applyFullKkeg(
+  receipt: ReceiptAnalysisResult,
+  ledgerType: LedgerType,
+  companyCardLast4: string[],
+): ReceiptAnalysisResult {
+  const lineItems = receipt.lineItems.map((l) => ({
+    ...l,
+    isKkeg: true,
+    kkegRatio: 1,
+    reason: "Mali müşavir kararıyla matrah ve KDV tamamen KKEG (689).",
+  }));
+  const kkegK = lineItems.reduce((sum, l) => sum + splitLine(l).kkegK, 0);
+  return {
+    ...receipt,
+    lineItems,
+    deductibleExpense: 0,
+    deductibleVat: 0,
+    kkegTotal: toTL(kkegK),
+    journalEntries: buildJournalEntries(ledgerType, lineItems, receipt.paymentMethod, receipt.cardLast4, companyCardLast4),
+    flags: [
+      ...receipt.flags.filter((f) => f.code !== ACCOUNTANT_KKEG_FLAG),
+      {
+        code: ACCOUNTANT_KKEG_FLAG,
+        severity: "info",
+        message: "Mali müşavir kararıyla belgenin tamamı KKEG (689) olarak işlendi.",
+      },
+    ],
+  };
+}
+
+export function isBalanced(entries: JournalEntry[]): boolean {
+  const debitK = entries.reduce((sum, e) => sum + toKurus(e.debit), 0);
+  const creditK = entries.reduce((sum, e) => sum + toKurus(e.credit), 0);
+  return debitK === creditK;
+}

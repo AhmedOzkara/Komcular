@@ -1,0 +1,209 @@
+// SQLite bağlantısı, şema, seed ve demo sıfırlama.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { config } from "./config";
+import { evaluateDraft } from "./core/mockTaxEngine";
+import { SEED_COMPANIES, SEED_CREATED_AT, SEED_IMAGE_URL, SEED_RECEIPTS } from "./seedData";
+import type {
+  CompanyProfile,
+  CoreCompany,
+  ReceiptAnalysisResult,
+  ReceiptFingerprint,
+  ReceiptStatus,
+} from "./types";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS companies (
+  id                 TEXT PRIMARY KEY,
+  name               TEXT NOT NULL,
+  vkn                TEXT NOT NULL UNIQUE,
+  nace_code          TEXT NOT NULL,
+  nace_description   TEXT NOT NULL,
+  ledger_type        TEXT NOT NULL CHECK (ledger_type IN ('bilanco', 'isletme')),
+  whatsapp_phone     TEXT,
+  company_card_last4 TEXT NOT NULL DEFAULT '[]',  -- JSON string[]
+  vehicles           TEXT NOT NULL DEFAULT '[]',  -- JSON Vehicle[]
+  created_at         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+  seq             INTEGER PRIMARY KEY,           -- rcp_<seq>
+  id              TEXT NOT NULL UNIQUE,
+  company_id      TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  status          TEXT NOT NULL CHECK (status IN ('pre_approved', 'needs_review', 'invalid', 'approved', 'rejected')),
+  image_hash      TEXT NOT NULL,
+  merchant_vkn    TEXT,
+  receipt_date    TEXT,
+  receipt_no      TEXT,
+  grand_total     REAL NOT NULL DEFAULT 0,
+  data            TEXT NOT NULL,                 -- güncel ReceiptAnalysisResult (JSON)
+  original_data   TEXT NOT NULL,                 -- AI/motorun ilk çıktısı (KKEG kararı geri alınabilsin)
+  accountant_note TEXT,
+  decided_at      TEXT,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_receipts_company_status ON receipts(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_receipts_company_hash ON receipts(company_id, image_hash);
+
+-- Ekstre mutabakatı (src/reconcile.ts) için; dashboard "missingStatements" sayacı buradan okunur.
+CREATE TABLE IF NOT EXISTS statement_transactions (
+  id                    TEXT PRIMARY KEY,
+  company_id            TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  date                  TEXT NOT NULL,
+  description           TEXT NOT NULL,
+  amount                REAL NOT NULL,
+  card_last4            TEXT,
+  installment_info      TEXT,
+  payment_type          TEXT,
+  reconciliation_status TEXT NOT NULL,
+  match_score           INTEGER NOT NULL DEFAULT 0,
+  matched_receipt_id    TEXT,
+  match_reason          TEXT,
+  created_at            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tx_company_status ON statement_transactions(company_id, reconciliation_status);
+`;
+
+function openDatabase(): Database.Database {
+  if (config.dbPath !== ":memory:") fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  const conn = new Database(config.dbPath);
+  conn.pragma("journal_mode = WAL");
+  conn.pragma("foreign_keys = ON");
+  conn.exec(SCHEMA);
+  return conn;
+}
+
+export const db = openDatabase();
+
+export function closeDatabase(): void {
+  if (db.open) db.close();
+}
+
+/** Saniye hassasiyetinde ISO zaman damgası: 2026-12-04T20:15:00Z */
+export const nowIso = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
+export function toCoreCompany(c: CompanyProfile): CoreCompany {
+  return {
+    id: c.id,
+    name: c.name,
+    vkn: c.vkn,
+    naceCode: c.naceCode,
+    naceDescription: c.naceDescription,
+    ledgerType: c.ledgerType,
+    companyCardLast4: c.companyCardLast4,
+    vehicles: c.vehicles,
+  };
+}
+
+export function fingerprintOf(r: ReceiptAnalysisResult): ReceiptFingerprint {
+  return {
+    receiptId: r.id,
+    imageHash: r.imageHash,
+    merchantVkn: r.merchantVkn ?? "",
+    receiptDate: r.receiptDate ?? "",
+    receiptNo: r.receiptNo ?? "",
+    grandTotal: r.grandTotal,
+  };
+}
+
+export function insertCompany(c: CompanyProfile, createdAt: string = nowIso()): void {
+  db.prepare(
+    `INSERT INTO companies (id, name, vkn, nace_code, nace_description, ledger_type, whatsapp_phone,
+                            company_card_last4, vehicles, created_at)
+     VALUES (@id, @name, @vkn, @naceCode, @naceDescription, @ledgerType, @whatsappPhone,
+             @companyCardLast4, @vehicles, @createdAt)`,
+  ).run({
+    ...c,
+    companyCardLast4: JSON.stringify(c.companyCardLast4),
+    vehicles: JSON.stringify(c.vehicles),
+    createdAt,
+  });
+}
+
+export interface ReceiptDecisionState {
+  status: ReceiptStatus;
+  accountantNote: string | null;
+  decidedAt: string | null;
+}
+
+/** `receipt.id` mutlaka `rcp_<seq>` olmalı. `data` ve `original_data` aynı analizle başlar. */
+export function insertReceipt(seq: number, receipt: ReceiptAnalysisResult, state: ReceiptDecisionState): void {
+  const json = JSON.stringify(receipt);
+  db.prepare(
+    `INSERT INTO receipts (seq, id, company_id, status, image_hash, merchant_vkn, receipt_date, receipt_no,
+                           grand_total, data, original_data, accountant_note, decided_at, created_at)
+     VALUES (@seq, @id, @companyId, @status, @imageHash, @merchantVkn, @receiptDate, @receiptNo,
+             @grandTotal, @data, @data, @accountantNote, @decidedAt, @createdAt)`,
+  ).run({
+    seq,
+    id: receipt.id,
+    companyId: receipt.companyId,
+    status: state.status,
+    imageHash: receipt.imageHash,
+    merchantVkn: receipt.merchantVkn,
+    receiptDate: receipt.receiptDate,
+    receiptNo: receipt.receiptNo,
+    grandTotal: receipt.grandTotal,
+    data: json,
+    accountantNote: state.accountantNote,
+    decidedAt: state.decidedAt,
+    createdAt: receipt.createdAt,
+  });
+}
+
+const seedHash = (key: string) => crypto.createHash("sha256").update(`seed:${key}`).digest("hex");
+
+function seedDemoData(): void {
+  const companies = new Map(SEED_COMPANIES.map((c) => [c.id, c]));
+  for (const c of SEED_COMPANIES) insertCompany(c, SEED_CREATED_AT);
+
+  const fingerprints = new Map<string, ReceiptFingerprint[]>();
+  for (const s of SEED_RECEIPTS) {
+    const company = companies.get(s.companyId);
+    if (!company) throw new Error(`Seed fişi bilinmeyen şirkete bağlı: ${s.id}`);
+    const companyFingerprints = fingerprints.get(company.id) ?? [];
+    const analysis = evaluateDraft(s.draft, toCoreCompany(company), seedHash(s.sameImageAs ?? s.id), companyFingerprints);
+    const receipt: ReceiptAnalysisResult = {
+      ...analysis,
+      id: s.id,
+      source: s.source,
+      imageUrl: SEED_IMAGE_URL,
+      createdAt: s.createdAt,
+    };
+    insertReceipt(Number(s.id.slice("rcp_".length)), receipt, {
+      status: s.decision?.status ?? analysis.status,
+      accountantNote: s.decision?.note ?? null,
+      decidedAt: s.decision?.decidedAt ?? null,
+    });
+    companyFingerprints.push(fingerprintOf(receipt));
+    fingerprints.set(company.id, companyFingerprints);
+  }
+}
+
+const UPLOADED_FILE = /^rcp_\d+\.(jpg|png|webp)$/;
+
+function clearUploads(): void {
+  if (!fs.existsSync(config.uploadsDir)) return;
+  for (const name of fs.readdirSync(config.uploadsDir)) {
+    if (UPLOADED_FILE.test(name)) fs.rmSync(path.join(config.uploadsDir, name), { force: true });
+  }
+}
+
+/** POST /api/demo/reset: tüm verileri siler, 3 hazır şirketi ve örnek fişleri yeniden yükler. */
+export function resetDemoData(): void {
+  db.transaction(() => {
+    db.exec("DELETE FROM statement_transactions; DELETE FROM receipts; DELETE FROM companies;");
+    seedDemoData();
+  })();
+  clearUploads();
+}
+
+/** Sunucu açılışında: veritabanı boşsa seed yükler. */
+export function ensureSeeded(): boolean {
+  const { n } = db.prepare("SELECT COUNT(*) AS n FROM companies").get() as { n: number };
+  if (n > 0) return false;
+  db.transaction(seedDemoData)();
+  return true;
+}
