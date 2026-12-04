@@ -1,0 +1,306 @@
+# API & Veri Sözleşmesi (Single Source of Truth)
+
+> **KURAL:** Bu dosyadaki URL, HTTP metodu veya JSON alan adları 3 kişinin ortak onayı olmadan değiştirilemez.
+> Frontend (`apps/web`) ilk aşamada buradaki birebir JSON yapılarıyla `NEXT_PUBLIC_USE_MOCK=true` modunda çalışır.
+
+Base URL (Local): `http://localhost:4000`
+
+---
+
+## 0. Ortak Enum ve Sabitler
+
+- **Defter Türü (`ledgerType`):** `"bilanco" | "isletme"`
+- **Araç Türü (`vehicleType`):** `"binek" | "ticari"`
+- **Belge Türü (`documentType`):** `"okc_fisi" | "e_arsiv" | "fatura" | "unknown"`
+- **Ödeme Şekli (`paymentMethod`):** `"cash" | "company_card" | "personal_card" | "bank_transfer" | "unknown"`
+- **Fiş Durumu (`status`):**
+  - `"pre_approved"` → Ön Onaylı (VUK Mük. Md. 227: düşük riskli, müşavir onayı bekler)
+  - `"needs_review"` → İnceleme Bekliyor (KKEG şüphesi, kayıtsız plaka, NACE uyumsuzluğu, matematik uyuşmazlığı)
+  - `"invalid"` → Hatalı (bulanık, 12.000 TL üstü ÖKC fişi, mükerrer belge)
+  - `"approved"` → Mali Müşavir Onayladı (Aktarıma hazır)
+  - `"rejected"` → Mali Müşavir Reddetti
+- **Mutabakat Durumu (`reconciliationStatus`):**
+  - `"matched"` → Otomatik Mutabık
+  - `"possible_match"` → Olası Eşleşme (Müşavir Onayı)
+  - `"missing_receipt"` → Eksik Belge (Ekstrede var, fiş yok)
+  - `"personal_card_331"` → Şahsi Kart / 331 Ortaklara Borçlar
+  - `"cash_100"` → Nakit Ödeme (Ekstre aranmaz)
+  - `"resolved_kkeg"` → Mükellef WhatsApp'tan "Şahsi Harcama / KKEG" seçti
+  - `"resolved_lost"` → Mükellef WhatsApp'tan "Fiş Kayıp" seçti
+
+---
+
+## 1. Sağlık Kontrolü ve Demo Sıfırlama
+
+### `GET /api/health`
+```json
+{
+  "status": "ok",
+  "model": "muse-glimmer",
+  "whatsappConfigured": false
+}
+```
+
+### `POST /api/demo/reset`
+Jüri demosundan önce veritabanını 3 hazır şirket ve temiz örnek kayıtlarla sıfırlar.
+```json
+{ "ok": true, "message": "Demo veritabanı sıfırlandı." }
+```
+
+---
+
+## 2. Mükellefler (Şirketler) ve Dashboard Özeti
+
+### `GET /api/companies`
+```json
+{
+  "companies": [
+    {
+      "id": "cmp_teknoyildiz",
+      "name": "TeknoYıldız Yazılım Ltd. Şti.",
+      "vkn": "8360123456",
+      "naceCode": "62.01",
+      "naceDescription": "Bilgisayar Programlama",
+      "ledgerType": "bilanco",
+      "whatsappPhone": "+905551112233",
+      "companyCardLast4": ["4821"],
+      "vehicles": [
+        { "plate": "34 TKN 01", "vehicleType": "binek" }
+      ],
+      "kdvClosingPercent": 78,
+      "counts": {
+        "preApproved": 6,
+        "needsReview": 2,
+        "invalid": 1,
+        "approved": 5,
+        "missingStatements": 2
+      }
+    }
+  ]
+}
+```
+
+### `POST /api/companies` (Yeni mükellef veya plaka/NACE ekleme)
+Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPhone`, `companyCardLast4[]`, `vehicles[]`
+
+---
+
+## 3. Fiş / Fatura Analizi ve Yönetimi
+
+### `POST /api/receipts/analyze`
+**Content-Type:** `multipart/form-data`
+- `companyId` (string, zorunlu)
+- `file` (image file: jpg/png/webp, zorunlu)
+- `source` (`"web_upload" | "whatsapp" | "whatsapp_simulator"`, opsiyonel)
+
+**Response (`200 OK`):**
+```json
+{
+  "id": "rcp_1001",
+  "companyId": "cmp_teknoyildiz",
+  "source": "whatsapp",
+  "imageUrl": "/uploads/rcp_1001.jpg",
+  "imageHash": "sha256_ornek_hash",
+  "status": "pre_approved",
+  "documentType": "okc_fisi",
+  "merchantName": "OPET PETROLCULUK A.S.",
+  "merchantVkn": "6440012345",
+  "receiptNo": "0042",
+  "receiptDate": "2026-12-03",
+  "plateDetected": "34 TKN 01",
+  "paymentMethod": "company_card",
+  "cardLast4": "4821",
+  "readabilityScore": 94,
+  "currency": "TRY",
+  "subtotal": 2000.00,
+  "vatTotal": 400.00,
+  "grandTotal": 2400.00,
+  "deductibleExpense": 1400.00,
+  "deductibleVat": 280.00,
+  "kkegTotal": 720.00,
+  "lineItems": [
+    {
+      "description": "MOTORIN ULTRAMAX",
+      "quantity": 1,
+      "netAmount": 2000.00,
+      "vatRate": 20,
+      "vatAmount": 400.00,
+      "grossAmount": 2400.00,
+      "category": "fuel",
+      "isKkeg": false,
+      "kkegRatio": 0.30,
+      "reason": "Kayıtlı binek araç (34 TKN 01): %70 gider/KDV, %30 KKEG (KDVK Md. 30/d)."
+    }
+  ],
+  "flags": [
+    {
+      "code": "VEHICLE_70_30_SPLIT",
+      "severity": "info",
+      "message": "Kayıtlı binek araç plakası (34 TKN 01) eşleşti. Matrah ve KDV %70-%30 bölündü."
+    }
+  ],
+  "aiExplanation": "Akaryakıt gideri şirket faaliyetine uygun ve kayıtlı binek araç plakasıyla eşleşti. VUK Mük. Md. 227 gereği ön onaylı havuza alındı.",
+  "journalEntries": [
+    { "accountCode": "770.01", "accountName": "Genel Yönetim Giderleri - Akaryakıt", "debit": 1400.00, "credit": 0 },
+    { "accountCode": "191.20", "accountName": "İndirilecek KDV (%20)", "debit": 280.00, "credit": 0 },
+    { "accountCode": "689.01", "accountName": "KKEG (Binek Araç %30 Matrah + KDV)", "debit": 720.00, "credit": 0 },
+    { "accountCode": "309.01", "accountName": "Ticari Kredi Kartları (****4821)", "debit": 0, "credit": 2400.00 }
+  ],
+  "whatsappAutoReply": "✅ Fişiniz (OPET - 2.400,00 TL) okundu. Kayıtlı binek aracınız için %70 gider / %30 KKEG ayrılarak mali müşavirinizin ön onay havuzuna iletildi.",
+  "createdAt": "2026-12-04T20:15:00Z"
+}
+```
+
+### `GET /api/receipts?companyId=cmp_teknoyildiz&status=all`
+Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
+
+### `PATCH /api/receipts/:id/decision`
+Mali müşavirin tek tık onayı / KKEG kararı / reddi:
+```json
+{
+  "decision": "approved",
+  "overrideKkeg": false,
+  "accountantNote": "Müşavir tarafından kontrol edilip onaylandı."
+}
+```
+
+### `POST /api/receipts/bulk-approve`
+Seçili ön onaylı fişleri tek tıkla onaylar:
+```json
+{ "companyId": "cmp_teknoyildiz", "receiptIds": ["rcp_1001", "rcp_1002"] }
+```
+
+---
+
+## 4. Banka & Kredi Kartı Ekstre Mutabakatı
+
+### `POST /api/statements/upload`
+**Content-Type:** `multipart/form-data` (`companyId`, `file` CSV) VEYA JSON (`{ "companyId": "...", "useDemoStatement": true }`)
+
+**Beklenen CSV Sütunları:**
+`date,description,amount,cardLast4,installmentInfo,paymentType`
+Örnek satır: `2026-12-05,OPET ISTANBUL 142,2400.00,4821,,company_card`
+Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_card`
+
+### `GET /api/reconciliation?companyId=cmp_teknoyildiz`
+```json
+{
+  "summary": {
+    "totalTransactions": 8,
+    "matched": 4,
+    "possibleMatch": 1,
+    "missingReceipt": 2,
+    "personalCard331": 1
+  },
+  "transactions": [
+    {
+      "id": "tx_501",
+      "date": "2026-12-05",
+      "description": "OPET ISTANBUL 142",
+      "amount": 2400.00,
+      "cardLast4": "4821",
+      "installmentInfo": null,
+      "reconciliationStatus": "matched",
+      "matchScore": 95,
+      "matchedReceiptId": "rcp_1001",
+      "matchReason": "Tutar birebir (2.400 TL), tarih +2 gün provizyon kayması, satıcı eşleşti."
+    },
+    {
+      "id": "tx_502",
+      "date": "2026-12-04",
+      "description": "ZARA ISTANBUL",
+      "amount": 4850.00,
+      "cardLast4": "4821",
+      "installmentInfo": null,
+      "reconciliationStatus": "missing_receipt",
+      "matchScore": 0,
+      "matchedReceiptId": null,
+      "matchReason": "Ekstrede harcama var ancak eşleşen fiş/fatura bulunamadı."
+    }
+  ]
+}
+```
+
+### `POST /api/reconciliation/:txId/request-via-whatsapp`
+Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönderir:
+- Butonlar: `["Fatura Yükle", "Şahsi Harcama / KKEG", "Fiş Kayıp"]`
+
+---
+
+## 5. WhatsApp Business Webhook & Dahili Simülatör
+
+### `GET /api/webhook/whatsapp` & `POST /api/webhook/whatsapp`
+Meta WhatsApp Cloud API resmi webhook doğrulama ve gelen mesaj/fotoğraf/buton işleyicisi.
+
+### `GET /api/whatsapp/messages?companyId=cmp_teknoyildiz`
+Web arayüzündeki canlı WhatsApp Simülatörü / Mesaj Günlüğü için sohbet geçmişini döner:
+```json
+{
+  "messages": [
+    {
+      "id": "msg_1",
+      "direction": "outbound",
+      "text": "04.12.2026 tarihli ZARA ISTANBUL (4.850,00 TL) harcamanızın belgesi eksik. Lütfen seçiniz:",
+      "buttons": [
+        { "id": "upload_receipt:tx_502", "label": "Fatura Yükle" },
+        { "id": "mark_kkeg:tx_502", "label": "Şahsi Harcama / KKEG" },
+        { "id": "mark_lost:tx_502", "label": "Fiş Kayıp" }
+      ],
+      "createdAt": "2026-12-04T21:00:00Z"
+    }
+  ]
+}
+```
+
+### `POST /api/whatsapp/simulate-button`
+Mükellef (gerçek WhatsApp veya web simülatöründen) hızlı yanıt butonuna bastığında:
+```json
+{
+  "companyId": "cmp_teknoyildiz",
+  "transactionId": "tx_502",
+  "action": "mark_kkeg"
+}
+```
+(`action`: `"upload_receipt" | "mark_kkeg" | "mark_lost"`)
+
+---
+
+## 6. Muhasebe Programı Aktarımı (Luca / Logo / Mikro / Zirve)
+
+### `GET /api/export?companyId=cmp_teknoyildiz&format=luca_csv`
+- `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv"`
+- Sadece `status === "approved"` (veya `includePreApproved=true`) fişlerin TDHP yevmiye satırlarını indirilebilir dosya (`Content-Disposition: attachment`) olarak döner.
+
+---
+
+## 7. Kişi 2 (`apps/api`) ↔ Kişi 3 (`services/core`) İç Fonksiyon Sözleşmesi
+
+Kişi 3, `services/core/index.ts` içinden şu tek ana fonksiyonu export eder:
+
+```ts
+export interface CoreAnalyzeInput {
+  imageBase64: string;
+  mimeType: string;
+  imageHash: string;
+  company: {
+    id: string;
+    name: string;
+    vkn: string;
+    naceCode: string;
+    naceDescription: string;
+    ledgerType: "bilanco" | "isletme";
+    companyCardLast4: string[];
+    vehicles: Array<{ plate: string; vehicleType: "binek" | "ticari" }>;
+  };
+  existingFingerprints: Array<{
+    receiptId: string;
+    imageHash: string;
+    merchantVkn: string;
+    receiptDate: string;
+    receiptNo: string;
+    grandTotal: number;
+  }>;
+}
+
+export async function analyzeReceiptWithCore(input: CoreAnalyzeInput): Promise<ReceiptAnalysisResult>;
+```

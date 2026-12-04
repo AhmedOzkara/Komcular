@@ -1,0 +1,26 @@
+# Gizli anahtarlar (ASLA GitHub'a gitmez!)
+.env
+.env.local
+.env.*.local
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# Python (kullanılırsa)
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Veritabanı & geçici dosyalar
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+*.log
+.DS_Store
+Thumbs.db
