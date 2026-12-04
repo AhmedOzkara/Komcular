@@ -204,13 +204,13 @@ export default function ReconciliationPage() {
           </div>
 
           <Card>
-            <CardHeader title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
+            <CardHeader icon={Landmark} title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
             {visible.length === 0 ? (
               <EmptyState icon={FileSpreadsheet} title="Bu filtrede işlem yok" />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[860px] text-[15px]">
-                  <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+                  <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                     <tr>
                       <th className="px-5 py-3">Tarih</th>
                       <th className="px-3 py-3">Harcama</th>

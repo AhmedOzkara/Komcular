@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCheck, Inbox, MessageCircle } from "lucide-react";
+import { CheckCheck, Inbox, MessageCircle, Upload } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
@@ -107,7 +107,7 @@ export default function ReceiptsPage() {
       />
 
       <Card className="mb-5">
-        <CardHeader title="Yeni fiş yükle" />
+        <CardHeader icon={Upload} title="Yeni fiş yükle" />
         <ReceiptUploader
           onAnalyzed={(r) => {
             setLastAnalyzed(r);
@@ -156,7 +156,7 @@ export default function ReceiptsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
+              <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
                   <th className="px-5 py-3">Tarih</th>
                   <th className="px-3 py-3">Satıcı</th>

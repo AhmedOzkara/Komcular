@@ -91,6 +91,13 @@
   --color-bilgi-cizgi: var(--color-lacivert-200);
   --color-bilgi-dolgu: var(--color-lacivert-600);
 
+  /*
+   * Yüzeyler: sayfa tuvali (zemin) beyaz kartlardan belirgin şekilde ayrılır.
+   * Kart = beyaz + cizgi kenar + kart gölgesi. Kart içi bölümler gri-50 ile ayrılır.
+   */
+  --color-zemin: #eef1f6;
+  --color-cizgi: #dce1e9;
+
   /* WhatsApp simülatörü */
   --color-wa-header: #075e54;
   --color-wa-green: #25d366;
@@ -101,6 +108,9 @@
   --color-split-expense: #257de0;
   --color-split-vat: #00b894;
   --color-split-kkeg: #f47230;
+
+  --shadow-kart: 0 1px 2px 0 rgb(11 21 48 / 0.05), 0 1px 3px 0 rgb(11 21 48 / 0.04);
+  --shadow-kart-ust: 0 4px 16px -4px rgb(11 21 48 / 0.10), 0 2px 4px -2px rgb(11 21 48 / 0.05);
 }
 
 :root {
@@ -112,7 +122,7 @@ html {
 }
 
 body {
-  @apply bg-slate-50 font-sans text-slate-900 antialiased;
+  @apply bg-zemin font-sans text-slate-900 antialiased;
 }
 
 .tabular {
