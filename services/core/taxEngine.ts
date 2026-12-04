@@ -83,6 +83,44 @@ function kkegRatio(line: ExtractedLine, vehicle: VehicleType | undefined): Alloc
   return vehicle === "binek" && isVehicleExpense(line) ? 0.3 : 0;
 }
 
+function reconcileVatByRate(lines: ExtractedLine[], amounts: Amounts[], vatRates: number[], difference: number, vehicle?: VehicleType) {
+  const groups = new Map<number, number[]>();
+  for (const [index, rate] of vatRates.entries()) {
+    const existing = groups.get(rate);
+    if (existing) existing.push(index);
+    else groups.set(rate, [index]);
+  }
+
+  const adjustments = [...groups].map(([rate, indexes]) => {
+    const gross = indexes.reduce((sum, index) => sum + amounts[index].gross, 0);
+    const lineVat = indexes.reduce((sum, index) => sum + amounts[index].vat, 0);
+    return { rate, indexes, delta: calculateLine(gross, rate).vat - lineVat };
+  });
+  if (adjustments.reduce((sum, { delta }) => sum + delta, 0) !== difference) return false;
+
+  for (const { rate, indexes, delta } of adjustments) {
+    if (delta === 0) continue;
+    const ratio = kkegRatio(lines[indexes[0]], vehicle);
+    if (indexes.some((index) => kkegRatio(lines[index], vehicle) !== ratio)) return false;
+
+    // Apply each cent where the unrounded VAT is closest to the corrected amount.
+    const direction = Math.sign(delta);
+    const remainder = (index: number) => amounts[index].gross * rate / (100 + rate) - amounts[index].vat;
+    indexes.sort((left, right) => direction * (remainder(right) - remainder(left)));
+    let remaining = Math.abs(delta);
+    for (const index of indexes) {
+      if (remaining === 0) break;
+      const amount = amounts[index];
+      if (amount.vat + direction < 0 || amount.net - direction < 0) continue;
+      amount.vat += direction;
+      amount.net -= direction;
+      remaining--;
+    }
+    if (remaining !== 0) return false;
+  }
+  return true;
+}
+
 function reconcileAmounts(lines: ExtractedLine[], grand: number, subtotal: number | null, vat: number | null, vehicle?: VehicleType) {
   if (lines.length === 0 || subtotal === null || vat === null || subtotal < 0 || vat < 0 || subtotal + vat !== grand) return null;
 
@@ -105,19 +143,9 @@ function reconcileAmounts(lines: ExtractedLine[], grand: number, subtotal: numbe
   if (grossAmounts[largest] < 0) return null;
 
   const amounts = grossAmounts.map((gross, index) => calculateLine(gross, vatRates[index]));
-  let vatDifference = vat - amounts.reduce((sum, amount) => sum + amount.vat, 0);
-  const adjusted = difference !== 0 || vatDifference !== 0;
-  // A receipt may round VAT at rate-group level. Use at most one cent per taxed line.
-  for (const [index, amount] of amounts.entries()) {
-    if (vatDifference === 0) break;
-    if (vatRates[index] === 0) continue;
-    const cent = Math.sign(vatDifference);
-    if (amount.vat + cent < 0 || amount.net - cent < 0) continue;
-    amount.vat += cent;
-    amount.net -= cent;
-    vatDifference -= cent;
-  }
-  return vatDifference === 0 ? { amounts, adjusted } : null;
+  const vatDifference = vat - amounts.reduce((sum, amount) => sum + amount.vat, 0);
+  if (vatDifference !== 0 && !reconcileVatByRate(lines, amounts, vatRates, vatDifference, vehicle)) return null;
+  return { amounts, adjusted: difference !== 0 || vatDifference !== 0 };
 }
 
 function reconcilePrintedAmounts(printed: QrInvoiceEvidence, grand: number, subtotal: number | null, vat: number | null) {

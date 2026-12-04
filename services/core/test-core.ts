@@ -207,6 +207,43 @@ test("VUK: 12.000 TL sınırı, fatura istisnası, demirbaş ve tutar doğrulama
   assert.deepEqual(mismatch.journalEntries, []);
 });
 
+test("KDV farkı: oran gruplarıyla açıklanamayan fark veya belirsiz KKEG dağılımı incelemeye gider", async (context) => {
+  const receipt = {
+    ...normal, subtotal: 199.99, vatTotal: 30.01, grandTotal: 230,
+    lineItems: [line("Yemek", 110, 10, "food"), line("Bira", 120, 20, "alcohol", true)],
+  };
+  stubMuse(context, receipt);
+
+  const unexplained = await analyze();
+  assert.equal(unexplained.status, "needs_review");
+  assert.ok(unexplained.flags.some(({ code }) => code === "MATH_MISMATCH"));
+  assert.deepEqual(unexplained.journalEntries, []);
+
+  Object.assign(receipt, {
+    subtotal: 0.05, vatTotal: 0.01, grandTotal: 0.06,
+    lineItems: [line("Yemek", 0.03, 20, "food"), line("Bira", 0.03, 20, "alcohol", true)],
+  });
+  const ambiguous = await analyze();
+  assert.equal(ambiguous.status, "needs_review");
+  assert.ok(ambiguous.flags.some(({ code }) => code === "MATH_MISMATCH"));
+  assert.deepEqual(ambiguous.journalEntries, []);
+});
+
+test("KDV yuvarlaması: doğrulanan bir kuruş fark ilgili oran grubunda kalır", async (context) => {
+  stubMuse(context, {
+    ...normal, subtotal: 100.05, vatTotal: 10.01, grandTotal: 110.06,
+    lineItems: [line("Yemek", 110, 10, "food"),
+      line("Dosya", 0.03, 20, "office_supply"), line("Kalem", 0.03, 20, "office_supply")],
+  });
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assert.ok(result.flags.some(({ code }) => code === "ROUNDING_ADJUSTMENT"));
+  assert.deepEqual(result.lineItems.map(({ vatAmount }) => vatAmount), [10, 0.01, 0]);
+  assertJournal(result, [
+    ["770.02", 100, 0], ["770.03", 0.05, 0], ["191.10", 10, 0], ["191.20", 0.01, 0], ["100", 0, 110.06],
+  ]);
+});
+
 test("mükerrer: görüntü özeti veya VKN, tarih, fiş no ve toplam eşleşmesi", async (context) => {
   const requests = stubMuse(context, normal);
   const fingerprint = { receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: "6440012345",
