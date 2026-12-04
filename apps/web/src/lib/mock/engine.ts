@@ -235,6 +235,10 @@ export function composeReceipt(
     paymentMethod: draft.paymentMethod,
     cardLast4: draft.cardLast4,
     readabilityScore: draft.readabilityScore,
+    // e-Arşiv faturada tutarlar karekoddan okunur; yapay zekâ çağrılmaz (#10, #19).
+    ...(draft.documentType === "e_arsiv"
+      ? { extractionMethod: "qr" as const, aiUsage: null }
+      : { extractionMethod: "ai" as const }),
     currency: "TRY",
     subtotal,
     vatTotal,

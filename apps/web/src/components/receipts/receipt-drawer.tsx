@@ -12,6 +12,7 @@ import {
   Info,
   MessageCircle,
   OctagonX,
+  QrCode,
   Scale,
   TriangleAlert,
   UserX,
@@ -21,6 +22,7 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatTL, round2 } from "@/lib/format";
 import { CATEGORY_LABEL, DOCUMENT_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
+import { INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
 import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
@@ -117,6 +119,7 @@ function DrawerHeader({
           {labelOf(DOCUMENT_LABEL, receipt.documentType)} · No {receipt.receiptNo || "—"} · {formatDate(receipt.receiptDate)} ·{" "}
           <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
         </p>
+        <ExtractionBadge receipt={receipt} />
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {position && (
@@ -144,6 +147,18 @@ function DrawerHeader({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Fiş karekoddan okunduysa bunu söyler; yapay zekâ ile okunanlarda rozet yok. */
+function ExtractionBadge({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const method = receipt.extractionMethod;
+  if (method !== "qr" && method !== "qr+ai") return null;
+  return (
+    <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-bilgi-zemin px-2 py-1 text-[13px] font-medium text-bilgi-yazi ring-1 ring-inset ring-bilgi-cizgi">
+      <QrCode className="size-4" aria-hidden />
+      {method === "qr" ? "Karekoddan okundu · yapay zekâ kullanılmadı" : "Tutarlar karekoddan, kalemler yapay zekâdan"}
+    </p>
   );
 }
 
@@ -560,10 +575,10 @@ function DecisionBar({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<null | Decision>(null);
   const final = receipt.status === "approved" || receipt.status === "rejected";
-  const isInvalid = receipt.status === "invalid";
-  const isDuplicate = receipt.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
+  const approvalBlocked = isInvalidReceipt(receipt);
 
   async function decide(kind: Decision) {
+    if (kind !== "reject" && approvalBlocked) return;
     setBusy(kind);
     const defaults = {
       approve: "Müşavir tarafından kontrol edilip onaylandı.",
@@ -600,9 +615,11 @@ function DecisionBar({
       <div className="flex items-center gap-3 relative border-t border-cizgi bg-white px-5 py-4 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] text-[15px] lg:px-6">
         <ReceiptStatusBadge status={receipt.status} className="text-sm" />
         <span className="min-w-0 text-slate-600">
-          {receipt.status === "approved"
-            ? "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."
-            : "Mali müşavir bu belgeyi reddetti; aktarıma dahil edilmez."}
+          {receipt.status === "rejected"
+            ? "Mali müşavir bu belgeyi reddetti."
+            : approvalBlocked
+              ? "İlk analizi hatalı olan belge aktarım dışında tutulur."
+              : "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."}
           {receipt.accountantNote && (
             <span className="mt-0.5 block text-sm text-slate-500">
               Not: “{receipt.accountantNote}”{receipt.decidedAt && ` · ${formatDateTime(receipt.decidedAt)}`}
@@ -621,31 +638,36 @@ function DecisionBar({
         placeholder="Müşavir notu (opsiyonel)"
         className="h-11 min-w-0 basis-full flex-1 rounded-lg sm:basis-auto sm:min-w-[220px] border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
       />
-      <Button
-        variant="success"
-        size="lg"
-        icon={CircleCheck}
-        loading={busy === "approve"}
-        disabled={busy !== null || isInvalid}
-        title={isInvalid ? "Hatalı belge onaylanamaz; mükelleften düzeltilmiş belge bekleniyor." : undefined}
-        onClick={() => decide("approve")}
-      >
-        Onayla
-      </Button>
-      <Button
-        variant="warning"
-        size="lg"
-        icon={UserX}
-        loading={busy === "kkeg"}
-        disabled={busy !== null || isDuplicate}
-        title={isDuplicate ? "Mükerrer belge KKEG yapılamaz; reddedin." : "Belgenin tamamını KKEG (689) olarak onayla"}
-        onClick={() => decide("kkeg")}
-      >
-        KKEG Yap
-      </Button>
-      <Button variant="danger" size="lg" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
-        Reddet
-      </Button>
+      {/* Telefonda üç karar düğmesi tek satırda eşit genişlikte. */}
+      <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:gap-3">
+        <Button
+          variant="success"
+          size="lg"
+          className="min-w-0 px-2 sm:px-5"
+          icon={CircleCheck}
+          loading={busy === "approve"}
+          disabled={busy !== null || approvalBlocked}
+          onClick={() => decide("approve")}
+        >
+          Onayla
+        </Button>
+        <Button
+          variant="warning"
+          size="lg"
+          className="min-w-0 px-2 sm:px-5"
+          icon={UserX}
+          loading={busy === "kkeg"}
+          disabled={busy !== null || approvalBlocked}
+          title={approvalBlocked ? undefined : "Belgenin tamamını KKEG (689) olarak onayla"}
+          onClick={() => decide("kkeg")}
+        >
+          KKEG Yap
+        </Button>
+        <Button variant="danger" size="lg" className="min-w-0 px-2 sm:px-5" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
+          Reddet
+        </Button>
+      </div>
+      {approvalBlocked && <p className="basis-full text-sm text-slate-600">{INVALID_RECEIPT_APPROVAL_MESSAGE}</p>}
     </div>
   );
 }
