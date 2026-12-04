@@ -1,0 +1,313 @@
+// SQLite bağlantısı, şema, seed ve demo sıfırlama.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { config } from "./config";
+import { evaluateDraft } from "./core/mockTaxEngine";
+import { SEED_COMPANIES, SEED_CREATED_AT, SEED_IMAGE_URL, SEED_RECEIPTS } from "./seedData";
+import type {
+  CompanyProfile,
+  CoreCompany,
+  ReceiptAnalysisResult,
+  ReceiptFingerprint,
+  ReceiptStatus,
+  WhatsAppButton,
+  WhatsAppDelivery,
+  WhatsAppDirection,
+  WhatsAppMessage,
+} from "./types";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS companies (
+  id                 TEXT PRIMARY KEY,
+  name               TEXT NOT NULL,
+  vkn                TEXT NOT NULL UNIQUE,
+  nace_code          TEXT NOT NULL,
+  nace_description   TEXT NOT NULL,
+  ledger_type        TEXT NOT NULL CHECK (ledger_type IN ('bilanco', 'isletme')),
+  whatsapp_phone     TEXT,
+  company_card_last4 TEXT NOT NULL DEFAULT '[]',  -- JSON string[]
+  vehicles           TEXT NOT NULL DEFAULT '[]',  -- JSON Vehicle[]
+  created_at         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+  seq             INTEGER PRIMARY KEY,           -- rcp_<seq>
+  id              TEXT NOT NULL UNIQUE,
+  company_id      TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  status          TEXT NOT NULL CHECK (status IN ('pre_approved', 'needs_review', 'invalid', 'approved', 'rejected')),
+  image_hash      TEXT NOT NULL,
+  merchant_vkn    TEXT,
+  receipt_date    TEXT,
+  receipt_no      TEXT,
+  grand_total     REAL NOT NULL DEFAULT 0,
+  data            TEXT NOT NULL,                 -- güncel ReceiptAnalysisResult (JSON)
+  original_data   TEXT NOT NULL,                 -- AI/motorun ilk çıktısı (KKEG kararı geri alınabilsin)
+  accountant_note TEXT,
+  decided_at      TEXT,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_receipts_company_status ON receipts(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_receipts_company_hash ON receipts(company_id, image_hash);
+
+-- Ekstre mutabakatı (src/reconcile.ts) için; dashboard "missingStatements" sayacı buradan okunur.
+CREATE TABLE IF NOT EXISTS statement_transactions (
+  id                    TEXT PRIMARY KEY,
+  company_id            TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  date                  TEXT NOT NULL,
+  description           TEXT NOT NULL,
+  amount                REAL NOT NULL,
+  card_last4            TEXT,
+  installment_info      TEXT,
+  payment_type          TEXT,
+  reconciliation_status TEXT NOT NULL,
+  match_score           INTEGER NOT NULL DEFAULT 0,
+  matched_receipt_id    TEXT,
+  match_reason          TEXT,
+  resolution            TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost')), -- WhatsApp buton kararı
+  created_at            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tx_company_status ON statement_transactions(company_id, reconciliation_status);
+
+-- WhatsApp simülatörü + gerçek Cloud API mesaj günlüğü (src/whatsapp.ts)
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  seq            INTEGER PRIMARY KEY,            -- msg_<seq>
+  id             TEXT NOT NULL UNIQUE,
+  company_id     TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  direction      TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+  text           TEXT NOT NULL,
+  buttons        TEXT NOT NULL DEFAULT '[]',     -- JSON [{ id, label }]
+  image_url      TEXT,
+  receipt_id     TEXT,
+  transaction_id TEXT,
+  delivery       TEXT NOT NULL CHECK (delivery IN ('simulated', 'sent', 'failed', 'received')),
+  wa_message_id  TEXT,                           -- Meta mesaj kimliği (webhook tekrarlarını elemek için)
+  delivery_error TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wa_company ON whatsapp_messages(company_id, seq);
+CREATE INDEX IF NOT EXISTS idx_wa_message_id ON whatsapp_messages(wa_message_id);
+`;
+
+/** Eski dev.db dosyalarına sonradan eklenen sütunları ekler (CREATE TABLE IF NOT EXISTS bunu yapmaz). */
+function ensureColumn(conn: Database.Database, table: string, column: string, ddl: string): void {
+  const columns = conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === column)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
+function openDatabase(): Database.Database {
+  if (config.dbPath !== ":memory:") fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  const conn = new Database(config.dbPath);
+  conn.pragma("journal_mode = WAL");
+  conn.pragma("foreign_keys = ON");
+  conn.exec(SCHEMA);
+  ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
+  return conn;
+}
+
+export const db = openDatabase();
+
+export function closeDatabase(): void {
+  if (db.open) db.close();
+}
+
+/** Saniye hassasiyetinde ISO zaman damgası: 2026-12-04T20:15:00Z */
+export const nowIso = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
+export function toCoreCompany(c: CompanyProfile): CoreCompany {
+  return {
+    id: c.id,
+    name: c.name,
+    vkn: c.vkn,
+    naceCode: c.naceCode,
+    naceDescription: c.naceDescription,
+    ledgerType: c.ledgerType,
+    companyCardLast4: c.companyCardLast4,
+    vehicles: c.vehicles,
+  };
+}
+
+export function fingerprintOf(r: ReceiptAnalysisResult): ReceiptFingerprint {
+  return {
+    receiptId: r.id,
+    imageHash: r.imageHash,
+    merchantVkn: r.merchantVkn ?? "",
+    receiptDate: r.receiptDate ?? "",
+    receiptNo: r.receiptNo ?? "",
+    grandTotal: r.grandTotal,
+  };
+}
+
+export function insertCompany(c: CompanyProfile, createdAt: string = nowIso()): void {
+  db.prepare(
+    `INSERT INTO companies (id, name, vkn, nace_code, nace_description, ledger_type, whatsapp_phone,
+                            company_card_last4, vehicles, created_at)
+     VALUES (@id, @name, @vkn, @naceCode, @naceDescription, @ledgerType, @whatsappPhone,
+             @companyCardLast4, @vehicles, @createdAt)`,
+  ).run({
+    ...c,
+    companyCardLast4: JSON.stringify(c.companyCardLast4),
+    vehicles: JSON.stringify(c.vehicles),
+    createdAt,
+  });
+}
+
+export interface ReceiptDecisionState {
+  status: ReceiptStatus;
+  accountantNote: string | null;
+  decidedAt: string | null;
+}
+
+/** `receipt.id` mutlaka `rcp_<seq>` olmalı. `data` ve `original_data` aynı analizle başlar. */
+export function insertReceipt(seq: number, receipt: ReceiptAnalysisResult, state: ReceiptDecisionState): void {
+  const json = JSON.stringify(receipt);
+  db.prepare(
+    `INSERT INTO receipts (seq, id, company_id, status, image_hash, merchant_vkn, receipt_date, receipt_no,
+                           grand_total, data, original_data, accountant_note, decided_at, created_at)
+     VALUES (@seq, @id, @companyId, @status, @imageHash, @merchantVkn, @receiptDate, @receiptNo,
+             @grandTotal, @data, @data, @accountantNote, @decidedAt, @createdAt)`,
+  ).run({
+    seq,
+    id: receipt.id,
+    companyId: receipt.companyId,
+    status: state.status,
+    imageHash: receipt.imageHash,
+    merchantVkn: receipt.merchantVkn,
+    receiptDate: receipt.receiptDate,
+    receiptNo: receipt.receiptNo,
+    grandTotal: receipt.grandTotal,
+    data: json,
+    accountantNote: state.accountantNote,
+    decidedAt: state.decidedAt,
+    createdAt: receipt.createdAt,
+  });
+}
+
+export interface NewWhatsAppMessage {
+  companyId: string;
+  direction: WhatsAppDirection;
+  text: string;
+  buttons?: WhatsAppButton[];
+  imageUrl?: string | null;
+  receiptId?: string | null;
+  transactionId?: string | null;
+  delivery: WhatsAppDelivery;
+  waMessageId?: string | null;
+  createdAt?: string;
+}
+
+export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
+  const { next } = db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM whatsapp_messages").get() as {
+    next: number;
+  };
+  const message: WhatsAppMessage = {
+    id: `msg_${next}`,
+    direction: m.direction,
+    text: m.text,
+    buttons: m.buttons ?? [],
+    createdAt: m.createdAt ?? nowIso(),
+    imageUrl: m.imageUrl ?? null,
+    receiptId: m.receiptId ?? null,
+    transactionId: m.transactionId ?? null,
+    delivery: m.delivery,
+    deliveryError: null,
+  };
+  db.prepare(
+    `INSERT INTO whatsapp_messages (seq, id, company_id, direction, text, buttons, image_url, receipt_id,
+                                    transaction_id, delivery, wa_message_id, created_at)
+     VALUES (@seq, @id, @companyId, @direction, @text, @buttons, @imageUrl, @receiptId,
+             @transactionId, @delivery, @waMessageId, @createdAt)`,
+  ).run({
+    ...message,
+    seq: next,
+    companyId: m.companyId,
+    buttons: JSON.stringify(message.buttons),
+    waMessageId: m.waMessageId ?? null,
+  });
+  return message;
+}
+
+const seedHash = (key: string) => crypto.createHash("sha256").update(`seed:${key}`).digest("hex");
+
+const plusSeconds = (iso: string, seconds: number) =>
+  new Date(Date.parse(iso) + seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+function seedDemoData(): void {
+  const companies = new Map(SEED_COMPANIES.map((c) => [c.id, c]));
+  for (const c of SEED_COMPANIES) insertCompany(c, SEED_CREATED_AT);
+
+  const fingerprints = new Map<string, ReceiptFingerprint[]>();
+  const whatsappReceipts: ReceiptAnalysisResult[] = [];
+  for (const s of SEED_RECEIPTS) {
+    const company = companies.get(s.companyId);
+    if (!company) throw new Error(`Seed fişi bilinmeyen şirkete bağlı: ${s.id}`);
+    const companyFingerprints = fingerprints.get(company.id) ?? [];
+    const analysis = evaluateDraft(s.draft, toCoreCompany(company), seedHash(s.sameImageAs ?? s.id), companyFingerprints);
+    const receipt: ReceiptAnalysisResult = {
+      ...analysis,
+      id: s.id,
+      source: s.source,
+      imageUrl: SEED_IMAGE_URL,
+      createdAt: s.createdAt,
+    };
+    insertReceipt(Number(s.id.slice("rcp_".length)), receipt, {
+      status: s.decision?.status ?? analysis.status,
+      accountantNote: s.decision?.note ?? null,
+      decidedAt: s.decision?.decidedAt ?? null,
+    });
+    companyFingerprints.push(fingerprintOf(receipt));
+    fingerprints.set(company.id, companyFingerprints);
+    if (receipt.source === "whatsapp") whatsappReceipts.push(receipt);
+  }
+
+  // WhatsApp'tan gelmiş seed fişleri için sohbet geçmişi: fotoğraf + otomatik yanıt (zaman sırasıyla).
+  whatsappReceipts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const r of whatsappReceipts) {
+    insertWhatsAppMessage({
+      companyId: r.companyId,
+      direction: "inbound",
+      text: "📷 Fiş fotoğrafı",
+      imageUrl: r.imageUrl,
+      receiptId: r.id,
+      delivery: "simulated",
+      createdAt: r.createdAt,
+    });
+    insertWhatsAppMessage({
+      companyId: r.companyId,
+      direction: "outbound",
+      text: r.whatsappAutoReply,
+      receiptId: r.id,
+      delivery: "simulated",
+      createdAt: plusSeconds(r.createdAt, 5),
+    });
+  }
+}
+
+const UPLOADED_FILE = /^rcp_\d+\.(jpg|png|webp)$/;
+
+function clearUploads(): void {
+  if (!fs.existsSync(config.uploadsDir)) return;
+  for (const name of fs.readdirSync(config.uploadsDir)) {
+    if (UPLOADED_FILE.test(name)) fs.rmSync(path.join(config.uploadsDir, name), { force: true });
+  }
+}
+
+/** POST /api/demo/reset: tüm verileri siler, 3 hazır şirketi ve örnek fişleri yeniden yükler. */
+export function resetDemoData(): void {
+  db.transaction(() => {
+    db.exec(
+      "DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM receipts; DELETE FROM companies;",
+    );
+    seedDemoData();
+  })();
+  clearUploads();
+}
+
+/** Sunucu açılışında: veritabanı boşsa seed yükler. */
+export function ensureSeeded(): boolean {
+  const { n } = db.prepare("SELECT COUNT(*) AS n FROM companies").get() as { n: number };
+  if (n > 0) return false;
+  db.transaction(seedDemoData)();
+  return true;
+}

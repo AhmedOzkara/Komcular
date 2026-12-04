@@ -1,0 +1,6 @@
+# SQLite ve yan dosyaları (WAL/SHM/journal)
+data/
+*.db
+*.db-*
+# Yüklenen fiş görselleri
+uploads/
