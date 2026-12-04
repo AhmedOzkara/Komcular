@@ -605,7 +605,7 @@ describe("ekstre mutabakatı", () => {
 
   test("Türk bankası CSV'si: BOM, ';', Türkçe başlık, ondalık virgül, gg.aa.yyyy, tırnak, iade, IBAN maskeleme", async () => {
     const csv =
-      "﻿Tarih;Açıklama;Tutar;Kart No;Taksit;Ödeme Tipi\r\n" +
+      "\uFEFFTarih;Açıklama;Tutar;Kart No;Taksit;Ödeme Tipi\r\n" +
       '05.12.2026;"OPET; ISTANBUL 142";2.400,00;**** **** **** 4821;;\r\n' +
       "04.12.2026;TEKNOSA A.S. 1/3 TAKSIT;3.000,00;4821;;\r\n" +
       "06.12.2026;IADE ZARA;-4.850,00;4821;;\r\n" +
@@ -987,6 +987,215 @@ describe("whatsapp", () => {
       const messages = await messagesOf(id);
       assert.equal(messages.length, 6, id);
       assert.ok(messages.every((m) => m.delivery === "simulated"));
+    }
+  });
+});
+
+// ---------------------------------------------------------------- muhasebe aktarımı
+
+async function download(url: string) {
+  const res = await fetch(baseUrl + url);
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { status: res.status, headers: res.headers, buf, text: buf.toString("utf8") };
+}
+
+/** Aktarım CSV'sini başlık → değer nesnelerine çevirir (seed değerlerinde ';' ve tırnak yok). */
+function parseExportCsv(text: string): Array<Record<string, string>> {
+  const [header, ...rows] = text.replace(/^\uFEFF/, "").trimEnd().split("\r\n").map((l) => l.split(";"));
+  return rows.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i]])));
+}
+const trMoneyK = (s: string) => Math.round(Number(s.replace(",", ".")) * 100);
+
+/** Fiş numarası başına Borç = Alacak; fiş sayısını döner. */
+function assertCsvVouchersBalanced(rows: Array<Record<string, string>>): number {
+  const totals = new Map<string, { d: number; c: number }>();
+  for (const r of rows) {
+    const t = totals.get(r["Fiş No"]) ?? { d: 0, c: 0 };
+    t.d += trMoneyK(r["Borç"]);
+    t.c += trMoneyK(r["Alacak"]);
+    totals.set(r["Fiş No"], t);
+  }
+  for (const [no, t] of totals) {
+    assert.ok(t.d > 0, `fiş ${no} boş olmamalı`);
+    assert.equal(t.d, t.c, `fiş ${no}: Borç = Alacak olmalı`);
+  }
+  return totals.size;
+}
+
+describe("muhasebe aktarımı", () => {
+  const receiptsOf = async (companyId: string, status: string) =>
+    (await api("GET", `/api/receipts?companyId=${companyId}&status=${status}`)).json.receipts as any[];
+
+  test("hazırlık: demo sıfırla", async () => {
+    assert.equal((await api("POST", "/api/demo/reset")).status, 200);
+  });
+
+  test("luca_csv: yalnızca onaylı fişler, UTF-8 BOM, ';' ayraç, ondalık virgül, fiş bazında Borç = Alacak", async () => {
+    const { status, headers, buf, text } = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv");
+    assert.equal(status, 200);
+    assert.equal(headers.get("content-type"), "text/csv; charset=utf-8");
+    assert.match(headers.get("content-disposition")!, /^attachment; filename="luca_cmp_teknoyildiz_\d{4}-\d{2}-\d{2}\.csv"$/);
+    assert.equal(headers.get("cache-control"), "no-store");
+    assert.deepEqual([...buf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "UTF-8 BOM");
+
+    const rows = parseExportCsv(text);
+    assert.deepEqual(Object.keys(rows[0]), [
+      "Fiş No", "Fiş Tarihi", "Fiş Açıklama", "Hesap Kodu", "Evrak No", "Evrak Tarihi", "Detay Açıklama", "Borç", "Alacak", "Belge Türü",
+    ]);
+    const approved = await receiptsOf("cmp_teknoyildiz", "approved");
+    assert.ok(approved.length > 0);
+    assert.equal(rows.length, approved.reduce((s, r) => s + r.journalEntries.length, 0));
+    assert.equal(assertCsvVouchersBalanced(rows), approved.length);
+    for (const r of approved) assert.ok(rows.some((x) => x["Fiş Açıklama"].endsWith(`(${r.id})`)), r.id);
+    assert.ok(!text.includes("(rcp_1001)"), "ön onaylı fiş varsayılan olarak aktarılmaz");
+    assert.ok(rows.every((r) => /^\d{2}\.\d{2}\.\d{4}$/.test(r["Fiş Tarihi"]) && /^\d+,\d{2}$/.test(r["Borç"])));
+  });
+
+  test("includePreApproved=true: sözleşmedeki OPET fişi (rcp_1001) 770/191/689/309 satırlarıyla gelir", async () => {
+    const { status, text } = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv&includePreApproved=true");
+    assert.equal(status, 200);
+    const rows = parseExportCsv(text);
+    const expected = [...(await receiptsOf("cmp_teknoyildiz", "approved")), ...(await receiptsOf("cmp_teknoyildiz", "pre_approved"))];
+    assert.equal(assertCsvVouchersBalanced(rows), expected.length);
+
+    const opet = rows.filter((r) => r["Fiş Açıklama"].endsWith("(rcp_1001)"));
+    assert.deepEqual(
+      opet.map((r) => [r["Hesap Kodu"], r["Borç"], r["Alacak"]]),
+      [["770.01", "1400,00", "0,00"], ["191.20", "280,00", "0,00"], ["689.01", "720,00", "0,00"], ["309.01", "0,00", "2400,00"]],
+    );
+    assert.equal(opet[0]["Fiş Açıklama"], "OPET PETROLCULUK A.S. - ÖKC Fişi No 0042 (rcp_1001)");
+    assert.equal(opet[0]["Fiş Tarihi"], "03.12.2026");
+    assert.equal(opet[0]["Evrak No"], "0042");
+    assert.equal(opet[0]["Belge Türü"], "ÖKC Fişi");
+    assert.equal(opet[2]["Detay Açıklama"], "KKEG (Binek Araç %30 Matrah + KDV)");
+
+    const dates = [...new Map(rows.map((r) => [r["Fiş No"], r["Fiş Tarihi"]])).values()].map((d) => d.split(".").reverse().join("-"));
+    assert.deepEqual(dates, [...dates].sort(), "fişler tarih sırasında");
+  });
+
+  test("mikro_csv ve zirve_csv kendi sütun düzenleriyle, Borç = Alacak dengeli", async () => {
+    const mikro = await download("/api/export?companyId=cmp_marmara&format=mikro_csv&includePreApproved=1");
+    assert.equal(mikro.status, 200);
+    assert.match(mikro.headers.get("content-disposition")!, /filename="mikro_cmp_marmara_[\d-]+\.csv"/);
+    const mRows = parseExportCsv(mikro.text);
+    assert.deepEqual(Object.keys(mRows[0]), [
+      "Fiş Tarihi", "Fiş No", "Fiş Tipi", "Satır No", "Hesap Kodu", "Hesap Adı", "Açıklama", "Borç", "Alacak", "Belge No", "Belge Tarihi",
+    ]);
+    assert.ok(mRows.every((r) => r["Fiş Tipi"] === "Mahsup"));
+    assert.ok(assertCsvVouchersBalanced(mRows) > 0);
+
+    const zirve = await download("/api/export?companyId=cmp_marmara&format=zirve_csv");
+    assert.equal(zirve.status, 200);
+    const zRows = parseExportCsv(zirve.text);
+    assert.deepEqual(Object.keys(zRows[0]), [
+      "Tarih", "Fiş No", "Fiş Türü", "Hesap Kodu", "Hesap Adı", "Açıklama", "Borç", "Alacak", "Evrak No", "Evrak Tarihi", "Belge Türü",
+    ]);
+    assert.equal(assertCsvVouchersBalanced(zRows), (await receiptsOf("cmp_marmara", "approved")).length);
+  });
+
+  test("logo_xml: GL_VOUCHERS mahsup fişleri, TOTAL_DEBIT = TOTAL_CREDIT = satır toplamları", async () => {
+    const { status, headers, text } = await download("/api/export?companyId=cmp_teknoyildiz&format=logo_xml&includePreApproved=true");
+    assert.equal(status, 200);
+    assert.equal(headers.get("content-type"), "application/xml; charset=utf-8");
+    assert.match(headers.get("content-disposition")!, /filename="logo_cmp_teknoyildiz_[\d-]+\.xml"/);
+    assert.match(text, /^<\?xml version="1\.0" encoding="UTF-8"\?>\r\n<GL_VOUCHERS>\r\n/);
+    assert.match(text, /<\/GL_VOUCHERS>\r\n$/);
+
+    const vouchers = [...text.matchAll(/<GL_VOUCHER DBOP="INS">([\s\S]*?)<\/GL_VOUCHER>/g)].map((m) => m[1]);
+    const expected = (await receiptsOf("cmp_teknoyildiz", "approved")).length + (await receiptsOf("cmp_teknoyildiz", "pre_approved")).length;
+    assert.equal(vouchers.length, expected);
+    const sumTag = (xml: string, tag: string) =>
+      [...xml.matchAll(new RegExp(`<${tag}>([\\d.]+)</${tag}>`, "g"))].reduce((s, m) => s + Math.round(Number(m[1]) * 100), 0);
+    for (const v of vouchers) {
+      assert.match(v, /<TYPE>4<\/TYPE>/);
+      const totalDebit = sumTag(v, "TOTAL_DEBIT");
+      assert.equal(totalDebit, sumTag(v, "TOTAL_CREDIT"));
+      assert.equal(sumTag(v, "DEBIT"), totalDebit);
+      assert.equal(sumTag(v, "CREDIT"), totalDebit);
+    }
+
+    const opet = vouchers.find((v) => v.includes("(rcp_1001)"))!;
+    assert.match(opet, /<DATE>03\.12\.2026<\/DATE>/);
+    assert.match(opet, /<TOTAL_DEBIT>2400\.00<\/TOTAL_DEBIT>/);
+    assert.match(opet, /<GLACCODE>689\.01<\/GLACCODE>\r\n\s+<SIGN>0<\/SIGN>\r\n\s+<DEBIT>720\.00<\/DEBIT>/);
+    assert.match(opet, /<GLACCODE>309\.01<\/GLACCODE>\r\n\s+<SIGN>1<\/SIGN>\r\n\s+<CREDIT>2400\.00<\/CREDIT>/);
+  });
+
+  test("işletme defteri: CSV'de Defter-Beyan kodları; Logo yevmiye XML'i 422", async () => {
+    const csv = await download("/api/export?companyId=cmp_bogazici&format=luca_csv&includePreApproved=true");
+    assert.equal(csv.status, 200);
+    const rows = parseExportCsv(csv.text);
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((r) => r["Hesap Kodu"].startsWith("DB.")), "işletme defterinde TDHP kodu olmamalı");
+    assertCsvVouchersBalanced(rows);
+
+    const xml = await download("/api/export?companyId=cmp_bogazici&format=logo_xml");
+    assert.equal(xml.status, 422);
+    const body = JSON.parse(xml.text);
+    assert.equal(body.error, true);
+    assert.match(body.message, /bilanço/);
+  });
+
+  test("müşavir onayı aktarıma yansır: onaylanan ön onaylı fiş varsayılan dosyaya girer", async () => {
+    const before = await download("/api/export?companyId=cmp_teknoyildiz&format=zirve_csv");
+    assert.ok(!before.text.includes("(rcp_1001)"));
+    const approve = await api("POST", "/api/receipts/bulk-approve", { companyId: "cmp_teknoyildiz", receiptIds: ["rcp_1001"] });
+    assert.equal(approve.json.approvedCount, 1);
+    const after = await download("/api/export?companyId=cmp_teknoyildiz&format=zirve_csv");
+    assert.ok(after.text.includes("(rcp_1001)"));
+    assertCsvVouchersBalanced(parseExportCsv(after.text));
+  });
+
+  test("Borç ≠ Alacak, iki taraflı satır, boş liste, defter türü uyuşmazlığı → 422 (dosya üretilmez)", async () => {
+    const { renderExport } = await import("../src/export.js");
+    const { getCompanyProfile, getReceipt } = await import("../src/repo.js");
+    const company = getCompanyProfile("cmp_teknoyildiz")!;
+    const good = getReceipt("rcp_1001")!;
+    const is422 = (pattern: RegExp) => (err: any) => err.status === 422 && pattern.test(err.message);
+
+    const unbalanced = {
+      ...good,
+      id: "rcp_x1",
+      journalEntries: good.journalEntries.map((e, i) => (i === 0 ? { ...e, debit: 1400.01 } : e)),
+    };
+    assert.throws(() => renderExport(company, "luca_csv", [good, unbalanced]), is422(/rcp_x1 \(Borç \(2400,01\) ≠ Alacak \(2400,00\)\)/));
+
+    const bothSides = { ...good, id: "rcp_x2", journalEntries: [...good.journalEntries, { accountCode: "770.99", accountName: "x", debit: 5, credit: 5 }] };
+    assert.throws(() => renderExport(company, "logo_xml", [bothSides]), is422(/rcp_x2 \(770\.99 satırı/));
+
+    assert.throws(() => renderExport(company, "mikro_csv", []), is422(/onaylı fiş yok/));
+    assert.throws(() => renderExport({ ...company, ledgerType: "isletme" }, "luca_csv", [good]), is422(/TDHP kodlarıyla analiz edilmiş/));
+  });
+
+  test("güvenlik: satıcı adı Excel'de formül olarak çalışmaz, XML kaçışı bozulmaz", async () => {
+    const { renderExport } = await import("../src/export.js");
+    const { getCompanyProfile, getReceipt } = await import("../src/repo.js");
+    const company = getCompanyProfile("cmp_teknoyildiz")!;
+    const evil = { ...getReceipt("rcp_1001")!, merchantName: '=HYPERLINK("http://x";"tikla")', receiptNo: "A&B <01>\r\nX" };
+
+    const csv = renderExport(company, "luca_csv", [evil]).body.toString("utf8");
+    assert.ok(csv.includes(`"'=HYPERLINK(""http://x"";""tikla"") - ÖKC Fişi No A&B <01> X (rcp_1001)"`));
+    const cells = csv.split("\r\n").flatMap((line) => line.split(";"));
+    assert.ok(cells.every((c) => !/^[=+\-@]/.test(c)), "hiçbir hücre formül karakteriyle başlamamalı");
+    assert.equal(csv.trimEnd().split("\r\n").length, 1 + evil.journalEntries.length, "satır sonu enjeksiyonu yeni satır açmamalı");
+
+    const xml = renderExport(company, "logo_xml", [evil]).body.toString("utf8");
+    assert.ok(xml.includes("<DOC_NUMBER>A&amp;B &lt;01&gt; X</DOC_NUMBER>"));
+    assert.ok(!xml.includes("<01>"));
+    assert.ok(xml.includes("=HYPERLINK(&quot;http://x&quot;;&quot;tikla&quot;)"));
+  });
+
+  test("doğrulama: companyId yok 400, bilinmeyen şirket 404, geçersiz format 400", async () => {
+    const cases: Array<[string, number]> = [
+      ["/api/export?format=luca_csv", 400],
+      ["/api/export?companyId=cmp_yok&format=luca_csv", 404],
+      ["/api/export?companyId=cmp_teknoyildiz", 400],
+      ["/api/export?companyId=cmp_teknoyildiz&format=excel", 400],
+    ];
+    for (const [url, code] of cases) {
+      const res = await download(url);
+      assert.equal(res.status, code, url);
+      assert.equal(JSON.parse(res.text).error, true);
     }
   });
 });
