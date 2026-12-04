@@ -8,6 +8,7 @@ const tryFormatter = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, 
 
 type TaxResult = Omit<ReceiptAnalysisResult, "id" | "source" | "imageUrl" | "createdAt">;
 type Amounts = { net: number; vat: number; gross: number };
+export type QrInvoiceEvidence = { buyerTaxId: string; invoiceType: string; lines: readonly Amounts[]; taxInclusive: number };
 type VehicleType = CoreAnalyzeInput["company"]["vehicles"][number]["vehicleType"];
 type Allocation = { expense: number; vat: number; kkeg: number; ratio: 0 | 0.3 | 1; reason: string };
 type Account = readonly [code: string, name: string];
@@ -119,6 +120,14 @@ function reconcileAmounts(lines: ExtractedLine[], grand: number, subtotal: numbe
   return vatDifference === 0 ? { amounts, adjusted } : null;
 }
 
+function reconcilePrintedAmounts(printed: QrInvoiceEvidence, grand: number, subtotal: number | null, vat: number | null) {
+  const { lines, taxInclusive } = printed;
+  const netTotal = lines.reduce((total, line) => total + line.net, 0);
+  const vatTotal = lines.reduce((total, line) => total + line.vat, 0);
+  if (netTotal !== subtotal || vatTotal !== vat || netTotal + vatTotal !== grand || taxInclusive !== grand) return null;
+  return { amounts: [...lines], adjusted: false };
+}
+
 function allocate(line: ExtractedLine, amount: Amounts, vehicle: VehicleType | undefined): Allocation {
   const ratio = kkegRatio(line, vehicle);
   if (ratio === 1) {
@@ -160,7 +169,8 @@ function journalDraft(rows: Array<{ line: ExtractedLine; allocation: Allocation 
   ];
 }
 
-export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedReceipt | null, imageDuplicate?: ReceiptFingerprint): TaxResult {
+export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedReceipt | null, imageDuplicate?: ReceiptFingerprint,
+  printed?: QrInvoiceEvidence): TaxResult {
   const lines = receipt?.lineItems ?? [];
   const hasNonFiscalNotice = receipt?.hasNonFiscalNotice ?? false;
   const grand = toCents(receipt?.grandTotal ?? imageDuplicate?.grandTotal ?? null) ?? 0;
@@ -169,6 +179,8 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
   const subtotal = receipt?.subtotal == null && printedVat !== null ? grand - printedVat : printedSubtotal;
   const vat = receipt?.vatTotal == null && printedSubtotal !== null ? grand - printedSubtotal : printedVat;
   const receiptDate = validReceiptDate(receipt?.receiptDate ?? imageDuplicate?.receiptDate ?? null);
+  const buyerMatches = !printed || (printed.buyerTaxId === input.company.vkn.replace(/\s/g, "") && !/^([01])\1{9,10}$/.test(printed.buyerTaxId));
+  const supportsExpenseDraft = !printed || printed.invoiceType === "SATIS";
   const payment = receipt ? resolvePayment(receipt, input.company.companyCardLast4) : "unknown";
   const plate = receipt?.plateDetected ?? null;
   const vehicle = plate ? input.company.vehicles.find((item) => normalizePlate(item.plate) === normalizePlate(plate)) : undefined;
@@ -194,9 +206,12 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
     if (receipt.documentType === "okc_fisi" && lines.some((line) => line.category === "electronics")) {
       flag("INVOICE_RECOMMENDED_FOR_ASSET", "warning", "Demirbaş olabilecek kalem için fatura istenmesi önerilir.");
     }
-    reconciled = reconcileAmounts(lines, grand, subtotal, vat, vehicle?.vehicleType);
+    reconciled = printed ? reconcilePrintedAmounts(printed, grand, subtotal, vat)
+      : reconcileAmounts(lines, grand, subtotal, vat, vehicle?.vehicleType);
     if (!reconciled) flag("MATH_MISMATCH", "warning", "Satır tutarları, matrah veya KDV belge toplamlarıyla doğrulanamadı.");
     if (reconciled?.adjusted) flag("ROUNDING_ADJUSTMENT", "info", "Küçük tutar farkı belge toplamlarına göre satır tutarlarına yansıtıldı.");
+    if (!buyerMatches) flag("INVOICE_BUYER_UNVERIFIED", "warning", "Faturanın alıcısı seçili mükellef olarak doğrulanamadı.");
+    if (!supportsExpenseDraft) flag("INVOICE_TYPE_REQUIRES_REVIEW", "warning", "Fatura tipi mali müşavir incelemesi gerektiriyor.");
     if (plate && !vehicle) flag("UNREGISTERED_PLATE", "warning", `Belgedeki ${plate} plakası mükellefte kayıtlı değil.`);
     if (receipt.naceFit !== "fit") flag("NACE_MISMATCH", "warning", "Harcamanın mükellefin NACE faaliyetiyle uyumu incelenmeli.");
     if (receipt.documentType === "unknown") flag("UNKNOWN_DOCUMENT_TYPE", "warning", "Belge türü belirlenemedi.");
@@ -205,8 +220,10 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
 
   const rows = lines.map((line, index) => {
     const gross = toCents(line.grossAmount) ?? 0;
-    const amounts = reconciled?.amounts[index] ?? (line.vatRate === null ? { gross, net: 0, vat: 0 } : calculateLine(gross, line.vatRate));
-    return { line, amounts, allocation: reconciled ? allocate(line, amounts, vehicle?.vehicleType) : null };
+    const amounts = reconciled?.amounts[index] ?? printed?.lines[index]
+      ?? (line.vatRate === null ? { gross, net: 0, vat: 0 } : calculateLine(gross, line.vatRate));
+    const allocation = reconciled && buyerMatches && supportsExpenseDraft ? allocate(line, amounts, vehicle?.vehicleType) : null;
+    return { line, amounts, allocation };
   });
   if (rows.some(({ allocation }) => allocation?.ratio === 0.3)) {
     flag("VEHICLE_70_30_SPLIT", "info", `Kayıtlı binek araç (${vehicle?.plate}) için matrah ve KDV %70/%30 ayrıldı.`);
@@ -221,7 +238,7 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
   const totals = allocated.reduce((sum, { allocation }) => ({
     expense: sum.expense + allocation.expense, vat: sum.vat + allocation.vat, kkeg: sum.kkeg + allocation.kkeg,
   }), { expense: 0, vat: 0, kkeg: 0 });
-  const canDraft = reconciled !== null && (!plate || vehicle !== undefined);
+  const canDraft = reconciled !== null && buyerMatches && supportsExpenseDraft && (!plate || vehicle !== undefined);
   const isBalanceSheet = input.company.ledgerType === "bilanco";
   const defterBeyanEntries: DefterBeyanEntry[] = canDraft ? allocated.map(({ line, allocation }) => ({
     description: line.description, category: line.category, deductibleExpense: allocation.expense / 100,
