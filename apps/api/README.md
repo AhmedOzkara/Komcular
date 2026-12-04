@@ -37,6 +37,18 @@ Aynı görsel aynı şirkete ikinci kez yüklenirse `DUPLICATE_RECEIPT` ile `inv
 
 `services/core/index.ts`, `analyzeReceiptWithCore` fonksiyonunu export ettiğinde sunucu yeniden başlatılınca otomatik olarak gerçek core'a geçer. Core'un npm bağımlılıkları `services/core` içinde kurulu olmalıdır. AI hiçbir belgeyi kesin onaylayamaz: core `approved` dönse bile kayıt `pre_approved` olarak saklanır (VUK Mük. Md. 227).
 
+### Gerçek core ile çalışma
+
+- Gerçek core `MUSE_GLIMMER_API_URL`, `MUSE_GLIMMER_API_KEY` ve `MUSE_GLIMMER_MODEL` değerlerini kök `.env`'den okur.
+- Bu değerler `.env.example`'daki yer tutucular olarak kalırsa her fiş analizi `502` döner. Gerçek anahtar gelene kadar `.env`'ye `CORE_MODE=mock` ekleyin.
+- **İşletme defteri:** Core bu mükellefler için `journalEntries` alanını boş bırakır ve tutarları satır bazında `defterBeyanEntries` alanında döner. Adapter bunları mock ile aynı `DB.GIDER.*` / `DB.KDV.*` / `DB.KKEG` / `DB.ODEME` kayıtlarına çevirir. Tutarlar core'dan olduğu gibi alınır ve kayıt Borç = Alacak dengelidir; böylece işletme fişleri de aktarılabilir.
+- **Entegrasyon testi (`test/core-integration.test.ts`):** Gerçek `services/core` kodunu, yerel sahte bir Muse Glimmer sunucusuyla uçtan uca çalıştırır; kota harcanmaz. `services/core` yoksa test atlanır. Test edilenler:
+  - Analiz, kayıt ve aktarım zinciri
+  - Mükerrer fiş (aynı görsel için Muse çağrılmaz)
+  - 12.000 TL sınırı ve WhatsApp uyarısı
+  - Kayıtsız plaka
+  - Muse hataları
+
 ## Ekstre mutabakatı (`src/reconcile.ts`)
 
 - `POST /api/statements/upload`: multipart (`companyId`, `file` CSV) veya JSON `{ companyId, useDemoStatement: true }`. Yeni ekstre, mükellefin önceki ekstresinin yerine geçer. Yanıt: `{ ok, message, imported, skipped: [{ line, reason }], summary, transactions }`.
@@ -101,6 +113,33 @@ Canlı demo için yapılacaklar:
 
 Not: WhatsApp, işletmenin serbest metin ve buton mesajı gönderebilmesi için kullanıcının son 24 saat içinde mesaj atmış olmasını ister. Demo telefonundan önce bir mesaj gönderin.
 
+## Muhasebe programı aktarımı (`src/export.ts`)
+
+`GET /api/export?companyId=...&format=luca_csv|logo_xml|mikro_csv|zirve_csv[&includePreApproved=true]`
+
+- Varsayılan olarak yalnızca `approved` fişler aktarılır. `includePreApproved=true` (veya `1`) verilirse `pre_approved` fişler de eklenir.
+- Her fiş ayrı bir **mahsup fişi** olur. Fişler belge tarihine göre sıralanır; açıklamada satıcı, belge türü/no ve sistem fiş kimliği (`rcp_...`) yer alır.
+- Dosya üretilmeden önce her fiş kuruş bazında denetlenir:
+  - Borç = Alacak olmalı.
+  - Her satır yalnızca Borç ya da yalnızca Alacak taşımalı.
+  - Hesap kodları şirketin defter türüne uymalı: bilançoda TDHP kodları, işletmede `DB.*` kodları.
+  - Tek bir fiş denetimden geçemezse **dosya hiç üretilmez**; `422` hatasının mesajı sorunlu fişleri listeler.
+- Aktarılacak fiş yoksa `422` döner.
+- Yanıt `Content-Disposition: attachment; filename="luca_cmp_teknoyildiz_2026-12-04.csv"` ve `Cache-Control: no-store` başlıklarıyla gelir. `Content-Disposition` CORS'ta açık; `fetch` ile indirince dosya adı okunabilir.
+
+| Format | Dosya | Sütunlar / yapı |
+| :--- | :--- | :--- |
+| `luca_csv` | UTF-8 BOM, `;`, ondalık virgül, `gg.aa.yyyy`, CRLF | Fiş No · Fiş Tarihi · Fiş Açıklama · Hesap Kodu · Evrak No · Evrak Tarihi · Detay Açıklama · Borç · Alacak · Belge Türü |
+| `mikro_csv` | aynı | Fiş Tarihi · Fiş No · Fiş Tipi (Mahsup) · Satır No · Hesap Kodu · Hesap Adı · Açıklama · Borç · Alacak · Belge No · Belge Tarihi |
+| `zirve_csv` | aynı | Tarih · Fiş No · Fiş Türü (Mahsup) · Hesap Kodu · Hesap Adı · Açıklama · Borç · Alacak · Evrak No · Evrak Tarihi · Belge Türü |
+| `logo_xml` | UTF-8 XML | `<GL_VOUCHERS>` → `<GL_VOUCHER DBOP="INS">`, `TYPE 4` (mahsup), `NUMBER ~` (numarayı Logo verir), `TOTAL_DEBIT`/`TOTAL_CREDIT`, `TRANSACTIONS` (`GLACCODE`, `SIGN` 0 borç / 1 alacak, `DEBIT`/`CREDIT`, `DESCRIPTION`, `DOC_NUMBER`) |
+
+**İşletme defteri:** CSV formatları Defter-Beyan gider özetini (`DB.GIDER.*`, `DB.KDV.*`, `DB.KKEG`, `DB.ODEME`) aktarır. Logo GL_VOUCHERS yevmiye fişi olduğu için işletme mükellefinde `logo_xml` `422` döner.
+
+**Güvenlik:** Satıcı adı OCR'dan geldiği için `=`, `+`, `-`, `@` ile başlayan hücrelerin başına `'` eklenir; böylece Excel'de formül olarak çalışmaz (CSV injection). Satır sonları tek boşluğa indirilir. XML'de özel karakterler kaçışlanır, XML 1.0'da geçersiz karakterler atılır.
+
+Sütun adları programların Excel/CSV fiş aktarım şablonlarına göre seçildi. Programların aktarım ekranında sütun eşleştirmesi yapılabilir; demo öncesinde her program için bir deneme aktarımı yapılması önerilir.
+
 ## Sözleşmeye ek alanlar (geriye uyumlu)
 
 - `GET /api/health` → `coreAdapter: "core" | "mock"`
@@ -109,5 +148,6 @@ Not: WhatsApp, işletmenin serbest metin ve buton mesajı gönderebilmesi için 
 - `POST /api/receipts/bulk-approve` → `{ ok, approvedCount, approvedIds, skipped: [{ id, reason }] }`. Yalnızca o şirkete ait `pre_approved` fişler onaylanır.
 - `PATCH /api/receipts/:id/decision` → güncel fişi döner. `overrideKkeg: true` belgenin tamamını 689 KKEG yapar, `false` ise motorun ilk analizine geri döner.
 - `GET /api/receipts?status=` → `all` veya virgülle birden çok durum (`invalid,needs_review`).
+- `GET /api/export`: hata durumunda `{ error, message }` JSON döner (400 / 404 / 422); başarıda dosya indirilir.
 - WhatsApp mesajları → `imageUrl`, `receiptId`, `transactionId`, `delivery` (`simulated` | `sent` | `failed` | `received`), `deliveryError`
 - Mutabakat `summary` → `cash100`, `resolvedKkeg`, `resolvedLost` (bu üç sayıyla birlikte toplam `totalTransactions`'a eşit olur); `transactions[]` → `paymentType`.

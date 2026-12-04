@@ -8,7 +8,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/api.test.ts"
+    "test": "tsx --test test/api.test.ts test/core-integration.test.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

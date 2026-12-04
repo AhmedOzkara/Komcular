@@ -3,6 +3,7 @@ import express from "express";
 import { config } from "./config";
 import { errorHandler, notFoundHandler } from "./http";
 import { companiesRouter } from "./routes/companies";
+import { exportRouter } from "./routes/export";
 import { receiptsRouter } from "./routes/receipts";
 import { reconciliationRouter } from "./routes/reconciliation";
 import { whatsappRouter } from "./routes/whatsapp";
@@ -21,6 +22,7 @@ export function createApp(): express.Express {
   app.use(
     cors({
       origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
+      exposedHeaders: ["Content-Disposition"], // fetch ile indirilen export dosyasının adı okunabilsin
     }),
   );
   app.use(
@@ -41,6 +43,7 @@ export function createApp(): express.Express {
   app.use("/api/receipts", receiptsRouter);
   app.use("/api", reconciliationRouter); // /api/statements/upload, /api/reconciliation
   app.use("/api", whatsappRouter); // /api/webhook/whatsapp, /api/whatsapp/*
+  app.use("/api", exportRouter); // /api/export
 
   app.use(notFoundHandler);
   app.use(errorHandler);

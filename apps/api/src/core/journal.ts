@@ -142,6 +142,58 @@ export function buildJournalEntries(
   return entries;
 }
 
+/** services/core'un işletme defteri için döndürdüğü satır bazlı tutarlar (sözleşme dışı ek alan). */
+export interface CoreDefterBeyanEntry {
+  description: string;
+  category: LineCategory;
+  deductibleExpense: number;
+  deductibleVat: number;
+  kkegTotal: number;
+}
+
+/**
+ * services/core işletme defterinde yevmiye üretmez; tutarları satır bazında `defterBeyanEntries`
+ * olarak döner. Bunlar, mock ile aynı DB.* kodlarına çevrilir. Tutarlar core'dan olduğu gibi alınır
+ * (yeniden bölünmez). Alacak tarafı borçların toplamıdır, böylece kayıt her zaman dengelidir.
+ * Satırlar lineItems ile birebir eşleşmezse veya tutarlar geçersizse boş döner.
+ */
+export function defterBeyanJournal(
+  entries: CoreDefterBeyanEntry[],
+  lineItems: ReceiptLineItem[],
+  method: PaymentMethod,
+  cardLast4: string | null,
+  companyCardLast4: string[],
+): JournalEntry[] {
+  if (entries.length === 0 || entries.length !== lineItems.length) return [];
+  const amountOk = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  if (!entries.every((e) => amountOk(e.deductibleExpense) && amountOk(e.deductibleVat) && amountOk(e.kkegTotal))) {
+    return [];
+  }
+
+  const debits = new Map<string, { name: string; amountK: number }>();
+  const addDebit = (code: string, name: string, amountK: number) => {
+    if (amountK <= 0) return;
+    const current = debits.get(code);
+    if (current) current.amountK += amountK;
+    else debits.set(code, { name, amountK });
+  };
+  entries.forEach((e, i) => {
+    const expense = EXPENSE_ACCOUNTS[e.category] ?? EXPENSE_ACCOUNTS.other;
+    const rate = Math.round(lineItems[i].vatRate ?? 0);
+    addDebit(`DB.GIDER.${expense.code.slice(4)}`, `Defter-Beyan Gider - ${expense.label}`, toKurus(e.deductibleExpense));
+    addDebit(`DB.KDV.${String(rate).padStart(2, "0")}`, `Defter-Beyan İndirilecek KDV (%${rate})`, toKurus(e.deductibleVat));
+    addDebit("DB.KKEG", "Defter-Beyan Gider Yazılamayan Tutar (KKEG)", toKurus(e.kkegTotal));
+  });
+
+  const totalK = [...debits.values()].reduce((sum, d) => sum + d.amountK, 0);
+  if (totalK <= 0) return [];
+  const payment = paymentAccount(method, cardLast4, companyCardLast4);
+  return [
+    ...[...debits].map(([accountCode, d]) => ({ accountCode, accountName: d.name, debit: toTL(d.amountK), credit: 0 })),
+    { accountCode: "DB.ODEME", accountName: `Defter-Beyan Ödeme - ${payment.label}`, debit: 0, credit: toTL(totalK) },
+  ];
+}
+
 export const ACCOUNTANT_KKEG_FLAG = "ACCOUNTANT_KKEG_OVERRIDE";
 
 /** Müşavirin "KKEG Yap" kararı: tüm satırların matrah + KDV'si 689'a, indirim 0. */
