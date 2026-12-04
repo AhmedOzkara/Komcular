@@ -12,6 +12,7 @@ import {
   Loader2,
   OctagonX,
   ShieldCheck,
+  TriangleAlert,
   UserRound,
   UserX,
   type LucideIcon,
@@ -225,6 +226,19 @@ export function EmptyState({
       <h3 className="mt-4 text-lg font-bold text-slate-900">{title}</h3>
       {description && <p className="mt-1 max-w-md text-[15px] text-slate-600">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+/** Sakin (sarı) bilgi kutusu — ör. backend ucu henüz hazır değilken. */
+export function NoticeBanner({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900" role="status">
+      <TriangleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
+      <div>
+        <p className="font-semibold">{title}</p>
+        {children && <div className="mt-0.5 text-sm text-amber-800">{children}</div>}
+      </div>
     </div>
   );
 }

@@ -282,7 +282,14 @@ export default function ReconciliationPage() {
                                 href={`/fisler?id=${encodeURIComponent(tx.matchedReceiptId)}`}
                                 className="mt-1 block font-semibold text-brand-700 hover:underline"
                               >
-                                → {receipt ? `${receipt.merchantName} · ${formatTL(receipt.grandTotal)}` : tx.matchedReceiptId}
+                                →{" "}
+                                {receipt ? (
+                                  <>
+                                    {receipt.merchantName} · <span className="tabular">{formatTL(receipt.grandTotal)}</span>
+                                  </>
+                                ) : (
+                                  tx.matchedReceiptId
+                                )}
                               </Link>
                             )}
                           </td>

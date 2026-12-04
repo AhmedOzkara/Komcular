@@ -122,6 +122,10 @@ export interface ReceiptAnalysisResult {
   journalEntries: JournalEntry[];
   whatsappAutoReply: string;
   createdAt: string;
+  /** Backend ekstrası (sözleşmede yok): müşavir kararıyla yazılan not */
+  accountantNote?: string | null;
+  /** Backend ekstrası (sözleşmede yok): karar zamanı */
+  decidedAt?: string | null;
 }
 
 export interface ReceiptDecisionRequest {
@@ -177,6 +181,8 @@ export interface HealthResponse {
   status: string;
   model: string;
   whatsappConfigured: boolean;
+  /** Backend ekstrası (sözleşmede yok): "mock" ise fiş görseli gerçekten okunmaz */
+  coreAdapter?: string;
 }
 
 export interface OkResponse {

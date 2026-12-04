@@ -33,16 +33,39 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** Backend bu ucu henüz sunmuyor (404 "Endpoint bulunamadı" / Express "Cannot GET"). */
+    public endpointMissing = false,
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
 
+/** Hata, backend'de henüz olmayan bir uçtan mı geldi? */
+export function isEndpointMissing(e: unknown): boolean {
+  return e instanceof ApiError && e.endpointMissing;
+}
+
 function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === "object" && "message" in body && typeof body.message === "string") return body.message;
   if (typeof body === "string" && body.trim()) return body.slice(0, 200);
   return `İstek başarısız oldu (HTTP ${status}).`;
+}
+
+function toApiError(res: Response, text: string, init?: RequestInit, path = ""): ApiError {
+  let body: unknown = text;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    /* düz metin */
+  }
+  const message = errorMessage(body, res.status);
+  const missing = res.status === 404 && /endpoint bulunamad|cannot (get|post|patch|put|delete)/i.test(message);
+  if (missing) {
+    const route = `${init?.method ?? "GET"} ${path.split("?")[0]}`;
+    return new ApiError(`Bu özellik backend'de henüz hazır değil (${route}).`, 404, true);
+  }
+  return new ApiError(message, res.status);
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
@@ -56,14 +79,16 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await send(path, init);
   const text = await res.text();
+  if (!res.ok) throw toApiError(res, text, init, path);
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
   } catch {
     body = text;
   }
-  const flaggedError = Boolean(body && typeof body === "object" && "error" in body && body.error === true);
-  if (!res.ok || flaggedError) throw new ApiError(errorMessage(body, res.status), res.status);
+  if (body && typeof body === "object" && "error" in body && body.error === true) {
+    throw new ApiError(errorMessage(body, res.status), res.status);
+  }
   return body as T;
 }
 
@@ -202,17 +227,9 @@ export const api = {
     if (USE_MOCK) return wrapMock(mockServer.exportFile(companyId, format, includePreApproved));
     const qs = new URLSearchParams({ companyId, format });
     if (includePreApproved) qs.set("includePreApproved", "true");
-    const res = await send(`/api/export?${qs.toString()}`);
-    if (!res.ok) {
-      const text = await res.text();
-      let body: unknown = text;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        /* düz metin */
-      }
-      throw new ApiError(errorMessage(body, res.status), res.status);
-    }
+    const path = `/api/export?${qs.toString()}`;
+    const res = await send(path);
+    if (!res.ok) throw toApiError(res, await res.text(), undefined, path);
     const ext = format === "logo_xml" ? "xml" : "csv";
     return {
       filename: filenameFromDisposition(res.headers.get("Content-Disposition"), `${format}_${companyId}.${ext}`),

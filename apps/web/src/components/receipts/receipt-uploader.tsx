@@ -36,7 +36,19 @@ export function MockScenarioSelect({
   disabled?: boolean;
   compact?: boolean;
 }) {
-  if (!USE_MOCK) return null;
+  const { health } = useApp();
+  if (!USE_MOCK) {
+    // Gerçek API ama backend'in core adaptörü mock: senaryoyu dosya adından seçer.
+    if (health?.coreAdapter !== "mock") return null;
+    return (
+      <p className={cn("rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900", compact ? "text-xs" : "text-sm")}>
+        <strong>Backend mock core:</strong> görsel okunmaz, senaryo dosya adından seçilir. Örnek:{" "}
+        <code className="font-mono">opet_akaryakit.jpg</code>, <code className="font-mono">restoran_alkol.jpg</code>,{" "}
+        <code className="font-mono">limit_laptop.jpg</code>, <code className="font-mono">plaka_kayitsiz.jpg</code>,{" "}
+        <code className="font-mono">bulanik.jpg</code>, <code className="font-mono">kirtasiye.jpg</code>.
+      </p>
+    );
+  }
   return (
     <label className={cn("flex flex-col gap-1", compact ? "text-xs" : "text-sm")}>
       <span className="font-semibold text-slate-700">Mock senaryo (gerçek görsel okunmaz)</span>

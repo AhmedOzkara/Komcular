@@ -114,6 +114,7 @@ function Sidebar() {
           <Sparkles className="size-4 text-brand-200" aria-hidden />
           <span className="text-brand-100">
             Model: <strong className="text-white">{health?.model ?? "muse-glimmer"}</strong>
+            {health?.coreAdapter && <span className="text-brand-300"> · core: {health.coreAdapter}</span>}
           </span>
         </div>
         <div className="flex items-center gap-2">
