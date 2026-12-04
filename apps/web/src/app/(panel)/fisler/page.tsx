@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { ReceiptDrawer } from "@/components/receipts/receipt-drawer";
 import { ReceiptUploader } from "@/components/receipts/receipt-uploader";
+import { useUndoDecision } from "@/components/receipts/use-undo-decision";
 import { Button, Card, EmptyState, ErrorBanner, Modal, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { searchKey } from "@/lib/company";
@@ -54,6 +55,7 @@ export default function ReceiptsPage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "date", dir: "desc" });
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const { undo, undoMany } = useUndoDecision();
 
   const receiptsQuery = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
   const receipts = receiptsQuery.data ?? [];
@@ -132,6 +134,14 @@ export default function ReceiptsPage() {
       tone: kind === "reject" ? "info" : "success",
       title: `${receipt.merchantName} ${done}`,
       description: next ? `Sıradaki fiş açıldı: ${next.merchantName}` : "Karar bekleyen fiş kalmadı.",
+      duration: 10_000,
+      // Yanlış karar tek tıkla geri alınır; fiş yeniden açılır.
+      action: {
+        label: "Geri al",
+        onClick: async () => {
+          if (await undo(receipt)) setParams({ id: receipt.id });
+        },
+      },
     });
     if (next) setParams({ id: next.id });
   }
@@ -146,6 +156,10 @@ export default function ReceiptsPage() {
         tone: res.approvedCount > 0 ? "success" : "info",
         title: res.message ?? `${res.approvedCount} ön onaylı fiş onaylandı`,
         description: res.approvedCount > 0 ? "Onaylanan belgeler aktarıma hazır." : undefined,
+        ...(res.approvedCount > 0 && {
+          duration: 10_000,
+          action: { label: "Geri al", onClick: () => void undoMany(ids) },
+        }),
       });
       setChecked(new Set());
       refresh();

@@ -51,6 +51,8 @@ interface CompanyState {
   messages: WhatsappMessage[];
   pendingUploadTxId: string | null;
   autoCursor: number;
+  /** Geri alma için ilk karardan önceki fiş (backend'deki pre_decision ile aynı mantık, #23). */
+  preDecision?: Record<string, ReceiptAnalysisResult>;
 }
 
 interface MockState {
@@ -106,7 +108,11 @@ function buildSeed(): MockState {
       imageHash: `sha256_seed_${seed.id}`,
       createdAt: shifted(seed.createdAt),
     });
-    if (seed.decision) receipt = applyDecision(receipt, company.ledgerType, seed.decision);
+    if (seed.decision) {
+      // Backend'deki gibi örnek kararlar da geri alınabilsin: ilk analiz saklanır.
+      rememberPreDecision(cs, receipt);
+      receipt = applyDecision(receipt, company.ledgerType, seed.decision);
+    }
     cs.receipts.push(receipt);
 
     if (seed.source === "whatsapp") {
@@ -156,6 +162,12 @@ if (typeof window !== "undefined") {
     if (event.key !== STORAGE_KEY) return;
     state = event.newValue ? (JSON.parse(event.newValue) as MockState) : null;
   });
+}
+
+/** Ardışık kararlarda (onay → ret) geri alma ilk karardan önceki hale döner; bu yüzden yalnızca ilk görüntü saklanır. */
+function rememberPreDecision(cs: CompanyState, receipt: ReceiptAnalysisResult) {
+  cs.preDecision ??= {};
+  cs.preDecision[receipt.id] ??= structuredClone(receipt);
 }
 
 function nextId(prefix: string): string {
@@ -527,6 +539,7 @@ export const mockServer = {
           if (req.decision === "approved" && isInvalidReceipt(receipt)) {
             throw new MockHttpError(INVALID_RECEIPT_APPROVAL_MESSAGE, 409);
           }
+          rememberPreDecision(cs, receipt);
           cs.receipts[idx] = applyDecision(receipt, company.ledgerType, req);
           save();
           return cs.receipts[idx];
@@ -541,12 +554,32 @@ export const mockServer = {
       let approvedCount = 0;
       cs.receipts = cs.receipts.map((r) => {
         if (!receiptIds.includes(r.id) || !canBulkApproveReceipt(r)) return r;
+        rememberPreDecision(cs, r);
         approvedCount++;
         return { ...r, status: "approved" as const };
       });
       save();
       return { ok: true, approvedCount, message: `${approvedCount} fiş onaylandı.` };
     }, 400),
+
+  /** POST /api/receipts/:id/undo-decision (#23, #28): fiş ilk karardan önceki haline döner. */
+  undoDecision: (id: string): Promise<ReceiptAnalysisResult> =>
+    respond(() => {
+      const s = getState();
+      for (const company of s.companies) {
+        const cs = s.byCompany[company.id];
+        const idx = cs.receipts.findIndex((r) => r.id === id);
+        if (idx < 0) continue;
+        const before = cs.preDecision?.[id];
+        const decided = cs.receipts[idx].status === "approved" || cs.receipts[idx].status === "rejected";
+        if (!before || !decided) throw new MockHttpError("Bu fişte geri alınacak bir karar yok.", 409);
+        cs.receipts[idx] = before;
+        delete cs.preDecision![id];
+        save();
+        return before;
+      }
+      throw new MockHttpError(`Fiş bulunamadı: ${id}`, 404);
+    }),
 
   uploadStatement: async (companyId: string, file: File | null): Promise<OkResponse> => {
     const text = file ? await file.text() : DEMO_STATEMENTS[companyId];

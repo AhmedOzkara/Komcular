@@ -103,7 +103,8 @@ const TOAST_STYLE: Record<ToastTone, { icon: typeof Info; className: string }> =
 
 function ToastViewport({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="pointer-events-none fixed bottom-5 right-5 z-[70] flex w-[min(420px,calc(100vw-2.5rem))] flex-col gap-2" aria-live="polite">
+    // Fiş panelinin karar çubuğunu örtmesin diye çubuğun üstünde durur (telefonda çubuk iki satır).
+    <div className="pointer-events-none fixed bottom-40 right-5 z-[70] sm:bottom-24 flex w-[min(420px,calc(100vw-2.5rem))] flex-col gap-2" aria-live="polite">
       {toasts.map((t) => {
         const style = TOAST_STYLE[t.tone];
         const Icon = style.icon;
