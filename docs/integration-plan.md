@@ -6,7 +6,7 @@ Uygulama, Next.js arayüzü ve Express/SQLite API üzerinden fiş yükleme, What
 
 | Alan | Doğrulanan durum |
 | --- | --- |
-| Core | 29/29 test geçti. Karekod, KDV ve KKEG ayrımı, TDHP dengesi, mükerrer kontrolü ve geçici sağlayıcı hataları kapsanıyor. |
+| Core | 30/30 test geçti. Karekod, KDV ve KKEG ayrımı, TDHP dengesi, mükerrer kontrolü ve geçici sağlayıcı hataları kapsanıyor. |
 | Backend | Tip kontrolü geçti. Entegrasyon referansı 54/60. Altı hata, Core değişiklikleri uygulanmadan önceki `main` kopyasında da yeniden üretildi. Sahte Muse fişlerinde `hasNonFiscalNotice` eksik. [Issue #11](https://github.com/AhmedOzkara/Komcular/issues/11) |
 | Frontend | Lint ve TypeScript kontrolü geçti. Kısıtlı ağda Next.js derlemesi Google Fonts erişiminde durdu. [Font yapılandırması](../apps/web/src/app/layout.tsx#L2) |
 | Gerçek belge doğrulaması | Yerelde üç görsel, depoda tek canlı örnek çıktı var. Altı gerçek senaryo, 15 fişlik maliyet ölçümü ve görsel boyutu karşılaştırması tamamlanmamış. [Canlı örnek](sample-outputs/fis1.json), [maliyet ölçümü](cost-report.md) |
@@ -16,7 +16,7 @@ Uygulama, Next.js arayüzü ve Express/SQLite API üzerinden fiş yükleme, What
 
 ### 1. Muhasebe ve veri güvenliği sınırları
 
-- **Core tamamlandı.** Belge KDV toplamındaki fark yalnızca ilgili KDV oran grubunun hesabıyla açıklanabiliyorsa dağıtılıyor. Aynı grupta farklı KKEG işlemleri varsa belge incelemeye düşüyor ve yevmiye oluşmuyor. Birim testleri hem yanlış hesaba kuruş yazılmasını hem geçerli yuvarlamayı kapsıyor. [Vergi motoru](../services/core/taxEngine.ts#L86), [regresyon testleri](../services/core/test-core.ts#L210)
+- **Core tamamlandı.** Belge KDV toplamındaki fark yalnızca ilgili KDV oran grubunun hesabıyla açıklanabiliyorsa dağıtılıyor. Aynı grupta farklı KKEG işlemleri varsa belge incelemeye düşüyor ve yevmiye oluşmuyor. Karekodda `%0` oranında pozitif KDV bildirilirse basılı değer incelemede gösteriliyor ve muhasebe taslağı oluşmuyor. [Vergi motoru](../services/core/taxEngine.ts#L86), [yuvarlama testleri](../services/core/test-core.ts#L210), [karekod testi](../services/core/qr/test-qr.ts#L158)
 - **Backend ve Frontend.** `invalid` fişlerin tekli onay ve KKEG istisnasıyla `approved` olmasını engelle. Şu an backend asıl geçersizlik durumunu kontrol etmeden KKEG yevmiyesi kurabiliyor. Arayüzde ilgili işlemi devre dışı bırak. Kabul ölçütü mali değeri olmayan, okunamayan, mükerrer veya sınır aşan fişin karar çağrısıyla aktarıma girememesi. [Karar işlemi](../apps/api/src/repo.ts#L223), [KKEG arayüzü](../apps/web/src/components/receipts/receipt-drawer.tsx#L505)
 - **Backend ve ekip.** Gerçek veriyle erişim açmadan önce kimlik doğrulama, mükellef bazlı erişim ve korumalı dosya servisini tamamla. Demo sıfırlamayı yönetim yetkisine bağla. Bugünkü Express akışında dosyalar ve ilgili API uçları yetki kontrolü olmadan erişilebilir. Gerçek fişler HEAD'den kaldırıldıysa da Git geçmişinde bulunuyor. Geçmişin temizlenmesi, yeniden yazma yetkisi ve mevcut kopyaların durumu ekipçe ele alınmalı. Barındırılan OCR'a giden belge verisi için saklama, aktarım ve sağlayıcı kararı ayrıca doğrulanmalı. [Express uygulaması](../apps/api/src/app.ts#L22), [örnek temizleme commit’i](https://github.com/AhmedOzkara/Komcular/commit/64acb14), [KVKK yurt dışına aktarım](https://www.kvkk.gov.tr/Icerik/2053/Yurtdisina-Aktarim)
 

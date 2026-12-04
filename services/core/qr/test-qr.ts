@@ -155,6 +155,26 @@ test("e-Arşiv QR: tutar farkı basılı KDV gruplarını değiştirmeden incele
   assert.ok(result.flags.some(({ code }) => code === "MATH_MISMATCH"));
 });
 
+test("e-Arşiv QR: yüzde sıfır grupta pozitif KDV muhasebe taslağına girmez", async (context) => {
+  const fetch = stubMuse(context);
+  const payload = {
+    ...invoice, malhizmettoplam: "100.00", vergidahil: "110.00", odenecek: "110.00",
+    "kdvmatrah(20.00)": 0, "hesaplanankdv (20)": 0, "kdvmatrah(10)": 0, "hesaplanankdv(10.00)": 0,
+    "kdvmatrah(0)": "100.00", "hesaplanankdv(0)": "10.00",
+  };
+  const result = await analyzeImage(await qrImage(JSON.stringify(payload)), "image/png", {
+    company: { ...input.company, ledgerType: "isletme" },
+  });
+
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(result.status, "needs_review");
+  assert.ok(result.flags.some(({ code }) => code === "MATH_MISMATCH"));
+  assert.ok(result.lineItems.some(({ vatRate, vatAmount }) => vatRate === 0 && vatAmount === 10));
+  assert.deepEqual([result.deductibleExpense, result.deductibleVat, result.kkegTotal], [0, 0, 0]);
+  assert.deepEqual(result.defterBeyanEntries, []);
+  assert.deepEqual(result.journalEntries, []);
+});
+
 test("e-Arşiv QR: fatura parmak izi tekrar yüklemeyi engeller", async (context) => {
   const fetch = stubMuse(context);
   const result = await analyzeImage(await qrImage(JSON.stringify(invoice)), "image/png", {

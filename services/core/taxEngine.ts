@@ -148,8 +148,11 @@ function reconcileAmounts(lines: ExtractedLine[], grand: number, subtotal: numbe
   return { amounts, adjusted: difference !== 0 || vatDifference !== 0 };
 }
 
-function reconcilePrintedAmounts(printed: QrInvoiceEvidence, grand: number, subtotal: number | null, vat: number | null) {
+function reconcilePrintedAmounts(printed: QrInvoiceEvidence, receiptLines: ExtractedLine[], grand: number, subtotal: number | null, vat: number | null) {
   const { lines, taxInclusive } = printed;
+  if (lines.length !== receiptLines.length || lines.some((amount, index) => receiptLines[index].vatRate === 0 && amount.vat !== 0)) {
+    return null;
+  }
   const netTotal = lines.reduce((total, line) => total + line.net, 0);
   const vatTotal = lines.reduce((total, line) => total + line.vat, 0);
   if (netTotal !== subtotal || vatTotal !== vat || netTotal + vatTotal !== grand || taxInclusive !== grand) return null;
@@ -234,7 +237,7 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
     if (receipt.documentType === "okc_fisi" && lines.some((line) => line.category === "electronics")) {
       flag("INVOICE_RECOMMENDED_FOR_ASSET", "warning", "Demirbaş olabilecek kalem için fatura istenmesi önerilir.");
     }
-    reconciled = printed ? reconcilePrintedAmounts(printed, grand, subtotal, vat)
+    reconciled = printed ? reconcilePrintedAmounts(printed, lines, grand, subtotal, vat)
       : reconcileAmounts(lines, grand, subtotal, vat, vehicle?.vehicleType);
     if (!reconciled) flag("MATH_MISMATCH", "warning", "Satır tutarları, matrah veya KDV belge toplamlarıyla doğrulanamadı.");
     if (reconciled?.adjusted) flag("ROUNDING_ADJUSTMENT", "info", "Küçük tutar farkı belge toplamlarına göre satır tutarlarına yansıtıldı.");
