@@ -1,0 +1,323 @@
+// Gerçek services/core (Muse Glimmer istemcisi + 2026 vergi motoru) ile uçtan uca entegrasyon testi.
+// Muse Glimmer yerine yerel sahte bir OpenAI uyumlu sunucu kullanılır: her test, modelin döndüreceği
+// fiş JSON'unu kuyruğa koyar. Kota harcanmaz, gerçek AI servisine ve WhatsApp'a hiçbir istek gitmez.
+// services/core yoksa (core merge edilmemiş branch) testler atlanır.
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import fs from "node:fs";
+import http, { type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+
+const CORE_PATH = path.resolve(__dirname, "../../../services/core/index.ts");
+const HAS_CORE = fs.existsSync(CORE_PATH);
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "komcular-core-it-"));
+const MUSE_KEY = "test_muse_key";
+const MUSE_MODEL = "test-muse-model";
+// Ortam değişkenleri açıkça tanımlanır: dotenv tanımlı değişkenleri ezmez, böylece gerçek .env testlere sızmaz.
+Object.assign(process.env, {
+  SQLITE_PATH: path.join(tmpDir, "test.db"),
+  UPLOADS_DIR: path.join(tmpDir, "uploads"),
+  CORE_MODE: "core",
+  CORE_MODULE_PATH: CORE_PATH,
+  MUSE_GLIMMER_API_URL: "http://127.0.0.1:9/v1", // sahte sunucu açılınca güncellenir
+  MUSE_GLIMMER_API_KEY: MUSE_KEY,
+  MUSE_GLIMMER_MODEL: MUSE_MODEL,
+  WHATSAPP_ACCESS_TOKEN: "",
+  WHATSAPP_PHONE_NUMBER_ID: "",
+  WHATSAPP_VERIFY_TOKEN: "",
+  WHATSAPP_APP_SECRET: "",
+  WHATSAPP_TEST_RECIPIENT: "",
+  WHATSAPP_DEFAULT_COMPANY_ID: "",
+});
+
+/** Sahte Muse Glimmer (OpenAI uyumlu /v1/chat/completions). */
+const muse = {
+  server: null as Server | null,
+  queue: [] as Array<{ status: number; content: string }>,
+  calls: [] as Array<{ path: string; auth: string; model: string; hasImage: boolean; promptText: string }>,
+  reply(receipt: object) {
+    muse.queue.push({ status: 200, content: JSON.stringify(receipt) });
+  },
+};
+
+async function startFakeMuse() {
+  muse.server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : {};
+      const user = body.messages?.find((m: any) => m.role === "user")?.content ?? [];
+      muse.calls.push({
+        path: req.url!,
+        auth: req.headers.authorization ?? "",
+        model: body.model,
+        hasImage: user.some((p: any) => p.type === "image_url" && /^data:image\/png;base64,/.test(p.image_url?.url)),
+        promptText: user.find((p: any) => p.type === "text")?.text ?? "",
+      });
+      const next = muse.queue.shift() ?? { status: 500, content: "beklenmeyen Muse çağrısı" };
+      res.writeHead(next.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(next.status === 200 ? { choices: [{ message: { content: next.content } }] } : { error: next.content }));
+    });
+  });
+  muse.server.listen(0, "127.0.0.1");
+  await once(muse.server, "listening");
+  process.env.MUSE_GLIMMER_API_URL = `http://127.0.0.1:${(muse.server.address() as AddressInfo).port}/v1`;
+}
+
+let server: Server;
+let baseUrl = "";
+let closeDatabase: () => void;
+let adapterKind = "";
+
+before(async () => {
+  if (!HAS_CORE) return;
+  await startFakeMuse();
+  const { createApp } = await import("../src/app.js");
+  const db = await import("../src/db.js");
+  const { initCoreAdapter } = await import("../src/core/adapter.js");
+  closeDatabase = db.closeDatabase;
+  db.ensureSeeded();
+  adapterKind = await initCoreAdapter();
+  server = createApp().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+after(() => {
+  server?.close();
+  muse.server?.close();
+  closeDatabase?.();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- yardımcılar
+
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+let pngCounter = 0;
+const uniquePng = () => Buffer.concat([TINY_PNG, Buffer.from(`core-it-${Date.now()}-${pngCounter++}`)]);
+
+async function api(method: string, url: string, body?: unknown) {
+  const res = await fetch(baseUrl + url, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() as any };
+}
+
+async function analyze(companyId: string, image: Buffer = uniquePng()) {
+  const form = new FormData();
+  form.append("companyId", companyId);
+  form.append("file", new Blob([new Uint8Array(image)], { type: "image/png" }), "fis.png");
+  const res = await fetch(`${baseUrl}/api/receipts/analyze`, { method: "POST", body: form });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
+const kurus = (n: number) => Math.round(n * 100);
+function assertBalanced(entries: Array<{ debit: number; credit: number }>) {
+  assert.ok(entries.length > 0, "yevmiye boş olmamalı");
+  assert.equal(
+    entries.reduce((s, e) => s + kurus(e.debit), 0),
+    entries.reduce((s, e) => s + kurus(e.credit), 0),
+    "Borç = Alacak",
+  );
+}
+const journal = (r: any) => r.journalEntries.map((e: any) => [e.accountCode, e.debit, e.credit]);
+
+/** Muse Glimmer'ın sentetik OPET fişinden okuyacağı JSON (TeknoYıldız, binek 34 TKN 01, kart 4821). */
+const opetFuel = (over: object = {}) => ({
+  documentType: "okc_fisi",
+  merchantName: "OPET PETROLCULUK A.S.",
+  merchantVkn: "6440012345",
+  receiptNo: "0187",
+  receiptDate: "2026-12-04",
+  plateDetected: "34 TKN 01",
+  paymentMethod: "company_card",
+  cardLast4: "4821",
+  readabilityScore: 95,
+  lineItems: [{ description: "MOTORIN ULTRAMAX", quantity: 45, grossAmount: 1800, vatRate: 20, category: "fuel", isAlcoholOrPersonal: false }],
+  subtotal: 1500,
+  vatTotal: 300,
+  grandTotal: 1800,
+  naceFit: "fit",
+  shortTurkishExplanation: "Şirket aracı için akaryakıt alımı.",
+  ...over,
+});
+
+/** Sentetik meyhane fişi (Boğaziçi Kahve, işletme defteri, kart 3307): yemek %10 + bira %20. */
+const meyhane = (over: object = {}) => ({
+  documentType: "okc_fisi",
+  merchantName: "KARAKOY MEYHANE GIDA LTD. STI.",
+  merchantVkn: "5170098765",
+  receiptNo: "0533",
+  receiptDate: "2026-12-03",
+  plateDetected: null,
+  paymentMethod: "company_card",
+  cardLast4: "3307",
+  readabilityScore: 92,
+  lineItems: [
+    { description: "IZGARA KOFTE", quantity: 2, grossAmount: 900, vatRate: 10, category: "food", isAlcoholOrPersonal: false },
+    { description: "BIRA 50 CL", quantity: 2, grossAmount: 300, vatRate: 20, category: "alcohol", isAlcoholOrPersonal: true },
+  ],
+  subtotal: 1068.18,
+  vatTotal: 131.82,
+  grandTotal: 1200,
+  naceFit: "fit",
+  shortTurkishExplanation: "Restoran harcaması; alkol satırı var.",
+  ...over,
+});
+
+// ---------------------------------------------------------------- testler
+
+describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS_CORE && "services/core yok" }, () => {
+  test("sunucu gerçek core adapter'ı ile açılır; sayfa/listeleme Muse'u çağırmaz", async () => {
+    assert.equal(adapterKind, "core");
+    const health = await api("GET", "/api/health");
+    assert.equal(health.json.coreAdapter, "core");
+    await api("GET", "/api/companies");
+    await api("GET", "/api/receipts?companyId=cmp_teknoyildiz");
+    await api("GET", "/api/reconciliation?companyId=cmp_teknoyildiz");
+    assert.equal(muse.calls.length, 0, "Muse yalnızca açık kullanıcı tetiklemesiyle çağrılmalı");
+  });
+
+  test("bilanço + binek araç akaryakıt: %70/%30, TDHP yevmiyesi dengeli, kayıt alanları backend'den", async () => {
+    muse.reply(opetFuel());
+    const { status, json: r } = await analyze("cmp_teknoyildiz");
+    assert.equal(status, 200, JSON.stringify(r));
+
+    const call = muse.calls.at(-1)!;
+    assert.equal(call.path, "/v1/chat/completions");
+    assert.equal(call.auth, `Bearer ${MUSE_KEY}`);
+    assert.equal(call.model, MUSE_MODEL);
+    assert.ok(call.hasImage, "fiş görseli data URL olarak gönderilmeli");
+    assert.match(call.promptText, /naceCode/);
+
+    assert.match(r.id, /^rcp_\d+$/, "kimliği backend verir (core'un UUID'si değil)");
+    assert.equal(r.companyId, "cmp_teknoyildiz");
+    assert.equal(r.source, "web_upload");
+    assert.equal(r.imageUrl, `/uploads/${r.id}.png`);
+    assert.match(r.imageHash, /^[a-f0-9]{64}$/);
+    assert.equal(r.status, "pre_approved");
+    assert.equal(r.deductibleExpense, 1050);
+    assert.equal(r.deductibleVat, 210);
+    assert.equal(r.kkegTotal, 540);
+    assert.deepEqual(journal(r), [
+      ["770.01", 1050, 0],
+      ["191.20", 210, 0],
+      ["689.01", 540, 0],
+      ["309.01", 0, 1800],
+    ]);
+    assertBalanced(r.journalEntries);
+    assert.ok(r.flags.some((f: any) => f.code === "VEHICLE_70_30_SPLIT"));
+
+    const listed = await api("GET", "/api/receipts?companyId=cmp_teknoyildiz");
+    assert.ok(listed.json.receipts.some((x: any) => x.id === r.id));
+  });
+
+  test("işletme defteri + alkol satırı: core yevmiye üretmese de Defter-Beyan kayıtları dengeli üretilir", async () => {
+    muse.reply(meyhane());
+    const { status, json: r } = await analyze("cmp_bogazici");
+    assert.equal(status, 200, JSON.stringify(r));
+    assert.equal(r.status, "pre_approved");
+    assert.equal(r.deductibleExpense, 818.18);
+    assert.equal(r.deductibleVat, 81.82);
+    assert.equal(r.kkegTotal, 300);
+    assert.deepEqual(journal(r), [
+      ["DB.GIDER.02", 818.18, 0],
+      ["DB.KDV.10", 81.82, 0],
+      ["DB.KKEG", 300, 0],
+      ["DB.ODEME", 0, 1200],
+    ]);
+    assertBalanced(r.journalEntries);
+  });
+
+  test("onaylanan core fişleri Luca/Logo aktarımına dengeli girer", async () => {
+    for (const companyId of ["cmp_teknoyildiz", "cmp_bogazici"]) {
+      const pre = (await api("GET", `/api/receipts?companyId=${companyId}&status=pre_approved`)).json.receipts;
+      const approve = await api("POST", "/api/receipts/bulk-approve", { companyId, receiptIds: pre.map((x: any) => x.id) });
+      assert.equal(approve.status, 200);
+    }
+    const tekno = await api("GET", "/api/export?companyId=cmp_teknoyildiz&format=luca_csv");
+    assert.equal(tekno.status, 200, tekno.text);
+    assert.match(tekno.text, /OPET PETROLCULUK A\.S\. - ÖKC Fişi No 0187 \(rcp_\d+\);689\.01;0187;04\.12\.2026;KKEG \(Binek Araç %30 Matrah \+ KDV\);540,00;0,00/);
+
+    const logo = await api("GET", "/api/export?companyId=cmp_teknoyildiz&format=logo_xml");
+    assert.equal(logo.status, 200, logo.text);
+    assert.match(logo.text, /<TOTAL_DEBIT>1800\.00<\/TOTAL_DEBIT>/);
+
+    const bogazici = await api("GET", "/api/export?companyId=cmp_bogazici&format=zirve_csv");
+    assert.equal(bogazici.status, 200, bogazici.text);
+    assert.match(bogazici.text, /;DB\.KKEG;/);
+  });
+
+  test("aynı görsel tekrar → Muse çağrılmadan mükerrer; aynı belge başka fotoğrafla → mükerrer", async () => {
+    const image = uniquePng();
+    muse.reply(opetFuel({ receiptNo: "0200", grandTotal: 600, subtotal: 500, vatTotal: 100, lineItems: [{ description: "MOTORIN", quantity: 15, grossAmount: 600, vatRate: 20, category: "fuel", isAlcoholOrPersonal: false }] }));
+    const first = await analyze("cmp_teknoyildiz", image);
+    assert.equal(first.json.status, "pre_approved");
+
+    const callsBefore = muse.calls.length;
+    const sameImage = await analyze("cmp_teknoyildiz", image);
+    assert.equal(muse.calls.length, callsBefore, "aynı görsel için Muse kotası harcanmamalı");
+    assert.equal(sameImage.json.status, "invalid");
+    assert.ok(sameImage.json.flags.some((f: any) => f.code === "DUPLICATE_RECEIPT"));
+
+    muse.reply(opetFuel({ receiptNo: "0200", grandTotal: 600, subtotal: 500, vatTotal: 100, lineItems: [{ description: "MOTORIN", quantity: 15, grossAmount: 600, vatRate: 20, category: "fuel", isAlcoholOrPersonal: false }] }));
+    const otherPhoto = await analyze("cmp_teknoyildiz");
+    assert.equal(otherPhoto.json.status, "invalid");
+    assert.ok(otherPhoto.json.flags.some((f: any) => f.code === "DUPLICATE_RECEIPT"));
+  });
+
+  test("12.000 TL üstü ÖKC fişi → invalid + mükellefe WhatsApp uyarısı (token yok → simulated)", async () => {
+    muse.reply(opetFuel({ receiptNo: "0300", grandTotal: 14400, subtotal: 12000, vatTotal: 2400, lineItems: [{ description: "DIZUSTU BILGISAYAR", quantity: 1, grossAmount: 14400, vatRate: 20, category: "electronics", isAlcoholOrPersonal: false }], plateDetected: null }));
+    const { json: r } = await analyze("cmp_teknoyildiz");
+    assert.equal(r.status, "invalid");
+    assert.ok(r.flags.some((f: any) => f.code === "VUK_2026_LIMIT_EXCEEDED"));
+
+    const { json } = await api("GET", "/api/whatsapp/messages?companyId=cmp_teknoyildiz");
+    const last = json.messages.at(-1);
+    assert.equal(last.direction, "outbound");
+    assert.equal(last.receiptId, r.id);
+    assert.equal(last.delivery, "simulated");
+    assert.match(last.text, /12\.000,00 TL sınırını aşıyor/);
+  });
+
+  test("kayıtsız plaka → needs_review, yevmiye taslağı yok; müşavir onaylarsa aktarım dosyası üretilmez (422)", async () => {
+    muse.reply(opetFuel({ receiptNo: "0400", plateDetected: "06 ABC 123" }));
+    const { json: r } = await analyze("cmp_marmara");
+    assert.equal(r.status, "needs_review");
+    assert.ok(r.flags.some((f: any) => f.code === "UNREGISTERED_PLATE"));
+    assert.deepEqual(r.journalEntries, []);
+
+    await api("PATCH", `/api/receipts/${r.id}/decision`, { decision: "approved" });
+    const exp = await api("GET", "/api/export?companyId=cmp_marmara&format=luca_csv");
+    assert.equal(exp.status, 422);
+    assert.match(exp.json.message, new RegExp(`${r.id} \\(yevmiye satırı yok\\)`));
+  });
+
+  test("Muse hatası (HTTP 500) veya bozuk JSON → 502, fiş kaydı oluşmaz, sunucu çökmez", async () => {
+    const before = (await api("GET", "/api/receipts?companyId=cmp_teknoyildiz")).json.receipts.length;
+
+    muse.queue.push({ status: 500, content: "model overloaded" });
+    const failed = await analyze("cmp_teknoyildiz");
+    assert.equal(failed.status, 502);
+    assert.equal(failed.json.error, true);
+
+    muse.queue.push({ status: 200, content: "Üzgünüm, bu fişi okuyamadım." }, { status: 200, content: "{bozuk json" });
+    const garbage = await analyze("cmp_teknoyildiz");
+    assert.equal(garbage.status, 502);
+
+    const afterCount = (await api("GET", "/api/receipts?companyId=cmp_teknoyildiz")).json.receipts.length;
+    assert.equal(afterCount, before);
+    assert.equal(muse.queue.length, 0);
+    assert.equal((await api("GET", "/api/health")).status, 200);
+  });
+});
