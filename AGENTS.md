@@ -41,3 +41,30 @@ Kod yazmadan önce mutlaka şu iki dosyayı oku:
 - **Defter Türü Farkı:** `Bilanço` mükellefinde TDHP (`770`, `191`, `689`, `100`, `102`, `309`, `331`) üretilir; `İşletme` defterinde Defter-Beyan gider özeti üretilir.
 - **Ödeme Hesap Eşleşmesi:** Nakit → `100 Kasa`, Banka havale/debit → `102 Bankalar`, Ticari kredi kartı → `309 Diğer Mali Borçlar`, Şahsi kart → `331 Ortaklara Borçlar`.
 - **KVKK / Veri Egemenliği:** Ekstre/metinlerdeki TCKN/IBAN AI'a gitmeden maskelenir. Muse Glimmer (Apache 2.0, open-weight) production ortamında Türkiye içi yerel sunucuda sıfır veri çıkışıyla çalıştırılabilir.
+
+## 6. GitHub Issue İş Akışı (Tüm Agentlar İçin — Kalıcı Kural)
+Ekip işleri GitHub'da (`AhmedOzkara/Komcular`) **agent'ın doğrudan çözebileceği issue'lar** olarak tutulur. Ayrıntılı kural sabitlenmiş **#14**'tedir; aşağıdaki özet onsuz da yeterlidir.
+
+**Ne zaman:** Kullanıcı "issue'ları kontrol et", "issue'ları çöz", "bana atanan işler", "ekipten ne geldi" veya benzerini söylediğinde **başka talimat beklemeden** bu akışı uygula.
+
+1. **Rolünü bul:** Bulunduğun branch'e / klasöre göre (§3 tablosu) kendi etiketini seç:
+   - `feat/frontend` · `apps/web/` → `kisi-1-frontend`
+   - `feat/backend` · `apps/api/` → `kisi-2-backend`
+   - `feat/core` · `services/core/`, `docs/` → `kisi-3-core`
+2. **Issue'ları listele:**
+   ```bash
+   gh issue view 14 --repo AhmedOzkara/Komcular            # kurallar (sabitlenmiş)
+   gh issue list --repo AhmedOzkara/Komcular --state open --label agent-ready --label <kendi-etiketin>
+   gh issue view <NUMARA> --repo AhmedOzkara/Komcular --comments
+   ```
+   Windows'ta `gh` PATH'te değilse: `"C:\Program Files\GitHub CLI\gh.exe"`. Giriş yoksa kullanıcıdan `gh auth login` iste.
+3. **Seçim:** Yalnızca `agent-ready` + kendi etiketin olanlar. `blocked` etiketlileri atla. Gövdedeki **Öncelik** (P1 → P3) sırasıyla, eşitse küçük numaradan başla. Başkasında açık bir PR'ı olan issue'yu yeniden yapma.
+4. **Çöz:** Kendi branch'ini `origin/main` ile güncelle; issue'daki **Yapılacaklar**, **Kabul kriterleri** ve **Yasaklar**'ı harfiyen uygula. §4 yasakları her zaman geçerlidir.
+   - `API_CONTRACT.md` değişikliği yalnızca `ekip-karari` etiketli sözleşme issue'sunda (şu an **#15**) onaylanan maddeler için yapılır; onay bekleyen ekleme PR açıklamasında belirtilir.
+5. **Bitir:** Kendi klasörünün testleri geçmeli → kendi branch'ine commit + push → `<branch> → main` PR'ı, açıklamada **`Closes #<issue>`** → issue'ya kısa sonuç yorumu. **PR'ı kendin merge etme**; merge'ü branch sahibi (insan) onaylar.
+6. **Engel varsa:** Başka birinin klasöründe değişiklik gerekiyorsa o kişinin etiketiyle yeni issue aç ya da ilgili issue'ya yorum yaz; dosyaya kendin dokunma.
+
+**Ekibe iş iletirken** (kullanıcı "X'e bildir", "ekibe ilet" derse) aynı biçimde issue aç:
+- Etiketler: `agent-ready` + hedef kişinin etiketi (+ `enhancement` / `bug`); başka işi bekliyorsa `blocked`; insan kararı gerekiyorsa `ekip-karari`.
+- Gövde başlıkları: **Öncelik / Sahip / Branch / Klasör**, **Yapılacaklar**, **Kabul kriterleri**, **Yasaklar**.
+- Sonra #14'teki "Açık işler" listesine ekle.
