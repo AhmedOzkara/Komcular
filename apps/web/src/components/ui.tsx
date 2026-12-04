@@ -145,7 +145,7 @@ export function ReconStatusBadge({ status }: { status: ReconciliationStatus }) {
 // ---------------------------------------------------------------------------
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("rounded-xl border border-gri-200 bg-white", className)}>{children}</section>;
+  return <section className={cn("rounded-xl border border-cizgi bg-white shadow-kart", className)}>{children}</section>;
 }
 
 export function CardHeader({
@@ -162,18 +162,25 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4", className)}>
-      <div className="flex min-w-0 items-start gap-3">
-        {Icon && (
-          <Icon className="mt-1 size-5 shrink-0 text-gri-500" aria-hidden />
-        )}
+    <div className={cn("flex flex-wrap items-center justify-between gap-3 border-b border-gri-100 px-5 py-4", className)}>
+      <div className="flex min-w-0 items-center gap-3">
+        {Icon && <IconTile icon={Icon} />}
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-          {description && <p className="mt-0.5 text-sm text-slate-600">{description}</p>}
+          <h2 className="text-[17px] font-semibold leading-snug text-lacivert-950">{title}</h2>
+          {description && <p className="mt-0.5 text-sm text-gri-600">{description}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
+  );
+}
+
+/** Bölüm başlığındaki ikon kutusu: başlıklar tek bakışta ayrışsın. */
+export function IconTile({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
+  return (
+    <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg bg-lacivert-50 text-lacivert-700 ring-1 ring-inset ring-lacivert-100", className)}>
+      <Icon className="size-[18px]" aria-hidden />
+    </span>
   );
 }
 
@@ -187,10 +194,10 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-[15px] text-slate-600">{description}</p>}
+        <h1 className="text-[28px] font-bold leading-tight tracking-tight text-lacivert-950">{title}</h1>
+        {description && <p className="mt-1.5 max-w-3xl text-[15px] text-gri-600">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -219,7 +226,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <span className="grid size-14 place-items-center rounded-full bg-slate-100 text-slate-500">
+      <span className="grid size-14 place-items-center rounded-full bg-gri-100 text-gri-500 ring-1 ring-inset ring-gri-200">
         <Icon className="size-7" aria-hidden />
       </span>
       <h3 className="mt-4 text-lg font-bold text-slate-900">{title}</h3>

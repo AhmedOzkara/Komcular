@@ -39,7 +39,7 @@ function SyntheticReceipt({ receipt, className }: { receipt: ReceiptAnalysisResu
           : "KREDI KARTI";
 
   return (
-    <div className={cn("rounded-lg bg-slate-200 p-4", className)}>
+    <div className={cn("rounded-xl border border-cizgi bg-gri-100 p-4 shadow-kart", className)}>
       <div
         className={cn(
           "receipt-paper mx-auto max-w-[330px] bg-[#fffef7] px-5 py-7 font-mono text-[12.5px] leading-[1.55] text-slate-800 shadow-md",
