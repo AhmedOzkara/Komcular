@@ -1,0 +1,572 @@
+"use client";
+
+import {
+  Ban,
+  BookOpenCheck,
+  Bot,
+  Car,
+  CircleCheck,
+  Info,
+  MessageCircle,
+  OctagonX,
+  Scale,
+  TriangleAlert,
+  UserX,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, errorText } from "@/lib/api";
+import { cn, formatDate, formatDateTime, formatTL, round2 } from "@/lib/format";
+import { CATEGORY_LABEL, DOCUMENT_LABEL, LEDGER_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
+import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
+import { useApp } from "../app-provider";
+import { Badge, Button, ReceiptStatusBadge } from "../ui";
+import { ReceiptPhoto } from "./receipt-photo";
+
+export function ReceiptDrawer({
+  receipt,
+  company,
+  onClose,
+}: {
+  receipt: ReceiptAnalysisResult;
+  company: Company;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`${receipt.merchantName} fiş incelemesi`}>
+      <button type="button" className="absolute inset-0 bg-slate-950/45" onClick={onClose} aria-label="Paneli kapat" />
+      <div className="animate-drawer-in relative flex h-full w-full max-w-[1320px] flex-col bg-slate-50 shadow-2xl">
+        <DrawerHeader receipt={receipt} onClose={onClose} />
+        <div className="flex-1 overflow-y-auto">
+          <div className="grid gap-6 p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
+            <div className="space-y-4">
+              <ReceiptPhoto key={receipt.id} receipt={receipt} />
+              <MetaList receipt={receipt} company={company} />
+            </div>
+            <div className="min-w-0 space-y-5">
+              <Flags flags={receipt.flags} />
+              <Explanation text={receipt.aiExplanation} />
+              <LineItemsTable receipt={receipt} />
+              <SplitSummary receipt={receipt} />
+              {company.ledgerType === "bilanco" ? (
+                <JournalTable receipt={receipt} />
+              ) : (
+                <DefterBeyanTable receipt={receipt} />
+              )}
+              {receipt.whatsappAutoReply && <WhatsappPreview text={receipt.whatsappAutoReply} />}
+            </div>
+          </div>
+        </div>
+        <DecisionBar key={receipt.id} receipt={receipt} />
+      </div>
+    </div>
+  );
+}
+
+function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; onClose: () => void }) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4 lg:px-6">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="truncate text-2xl font-bold text-slate-900">{receipt.merchantName}</h2>
+          <ReceiptStatusBadge status={receipt.status} className="text-sm" />
+        </div>
+        <p className="mt-1 text-[15px] text-slate-600">
+          {labelOf(DOCUMENT_LABEL, receipt.documentType)} · No {receipt.receiptNo || "—"} · {formatDate(receipt.receiptDate)} ·{" "}
+          <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
+          <span className="text-slate-400"> · {receipt.id}</span>
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onClose}
+        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        aria-label="Kapat"
+      >
+        <X className="size-6" />
+      </button>
+    </div>
+  );
+}
+
+function MetaList({ receipt, company }: { receipt: ReceiptAnalysisResult; company: Company }) {
+  const plate = receipt.plateDetected;
+  const vehicle = plate
+    ? company.vehicles.find((v) => v.plate.replace(/\s+/g, "").toUpperCase() === plate.replace(/\s+/g, "").toUpperCase())
+    : undefined;
+  const companyCard = receipt.cardLast4 ? company.companyCardLast4.includes(receipt.cardLast4) : false;
+  const readability = Math.max(0, Math.min(100, receipt.readabilityScore));
+
+  const rows: Array<[string, React.ReactNode]> = [
+    ["Belge türü", labelOf(DOCUMENT_LABEL, receipt.documentType)],
+    ["Satıcı VKN", receipt.merchantVkn || "—"],
+    ["Fiş / belge no", receipt.receiptNo || "—"],
+    ["Belge tarihi", formatDate(receipt.receiptDate)],
+    [
+      "Plaka",
+      plate ? (
+        <span className="flex flex-wrap items-center justify-end gap-1.5">
+          <span className="font-mono">{plate}</span>
+          {vehicle ? (
+            <Badge tone={vehicle.vehicleType === "binek" ? "serious" : "good"} icon={Car}>
+              Kayıtlı {vehicle.vehicleType === "binek" ? "binek" : "ticari"}
+            </Badge>
+          ) : (
+            <Badge tone="warning" icon={TriangleAlert}>
+              Kayıtsız
+            </Badge>
+          )}
+        </span>
+      ) : (
+        "—"
+      ),
+    ],
+    ["Ödeme", labelOf(PAYMENT_LABEL, receipt.paymentMethod)],
+    [
+      "Kart",
+      receipt.cardLast4 ? (
+        <span>
+          ****{receipt.cardLast4}{" "}
+          <span className={cn("text-sm", companyCard ? "text-emerald-700" : "text-violet-700")}>
+            ({companyCard ? "şirket kartı" : "şahsi kart"})
+          </span>
+        </span>
+      ) : (
+        "—"
+      ),
+    ],
+    ["Kaynak", labelOf(SOURCE_LABEL, receipt.source)],
+    ["Yüklenme", formatDateTime(receipt.createdAt)],
+    ["Defter", LEDGER_LABEL[company.ledgerType]],
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <dl className="divide-y divide-slate-100 text-[15px]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex items-center justify-between gap-3 py-2">
+            <dt className="shrink-0 text-slate-500">{k}</dt>
+            <dd className="text-right font-medium text-slate-900">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-3">
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-slate-500">Okunabilirlik skoru</span>
+          <span className="font-semibold tabular">%{readability}</span>
+        </div>
+        <div className="mt-1.5 h-2 rounded-full bg-slate-100">
+          <div
+            className={cn("h-2 rounded-full", readability < 55 ? "bg-red-600" : readability < 80 ? "bg-amber-500" : "bg-emerald-600")}
+            style={{ width: `${readability}%` }}
+          />
+        </div>
+      </div>
+      <p className="mt-3 truncate font-mono text-xs text-slate-400" title={receipt.imageHash}>
+        {receipt.imageHash}
+      </p>
+    </div>
+  );
+}
+
+const FLAG_STYLE: Record<string, { icon: typeof Info; className: string }> = {
+  error: { icon: OctagonX, className: "border-red-200 bg-red-50 text-red-900 [&_svg]:text-red-700" },
+  warning: { icon: TriangleAlert, className: "border-amber-300 bg-amber-50 text-amber-950 [&_svg]:text-amber-600" },
+  info: { icon: Info, className: "border-blue-200 bg-blue-50 text-blue-950 [&_svg]:text-blue-700" },
+};
+
+function Flags({ flags }: { flags: ReceiptFlag[] }) {
+  if (flags.length === 0) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[15px] text-emerald-900">
+        <CircleCheck className="size-5 text-emerald-700" aria-hidden /> Mevzuat kontrollerinde uyarı bulunmadı.
+      </div>
+    );
+  }
+  return (
+    <ul className="space-y-2">
+      {flags.map((f, i) => {
+        const style = FLAG_STYLE[f.severity] ?? FLAG_STYLE.info;
+        const Icon = style.icon;
+        return (
+          <li key={`${f.code}-${i}`} className={cn("flex items-start gap-3 rounded-xl border px-4 py-3", style.className)}>
+            <Icon className="mt-0.5 size-5 shrink-0" aria-hidden />
+            <div className="min-w-0">
+              <p className="font-mono text-xs font-bold tracking-wide opacity-80">{f.code}</p>
+              <p className="text-[15px] font-medium">{f.message}</p>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Explanation({ text }: { text: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <p className="flex items-center gap-2 text-[15px] font-bold text-brand-800">
+        <Bot className="size-4" aria-hidden /> Muse Glimmer + Vergi Motoru Gerekçesi
+      </p>
+      <p className="mt-2 text-[15px] leading-relaxed text-slate-800">{text || "—"}</p>
+    </div>
+  );
+}
+
+function SectionTitle({ icon: Icon, children, right }: { icon: typeof Info; children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+      <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+        <Icon className="size-5 text-brand-700" aria-hidden />
+        {children}
+      </h3>
+      {right}
+    </div>
+  );
+}
+
+function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <SectionTitle icon={BookOpenCheck}>Satır Bazlı Kalemler</SectionTitle>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-[15px]">
+          <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="px-4 py-2.5">Kalem</th>
+              <th className="px-3 py-2.5 text-right">Miktar</th>
+              <th className="px-3 py-2.5 text-right">Matrah</th>
+              <th className="px-3 py-2.5 text-right">KDV</th>
+              <th className="px-3 py-2.5 text-right">Brüt</th>
+              <th className="px-4 py-2.5">Vergi ayrımı</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {receipt.lineItems.map((l, i) => {
+              const partial = !l.isKkeg && l.kkegRatio > 0;
+              return (
+                <tr key={i} className={cn(l.isKkeg && "bg-red-50/60")}>
+                  <td className="px-4 py-3 align-top">
+                    <p className="font-semibold text-slate-900">{l.description}</p>
+                    <p className="text-xs text-slate-500">{labelOf(CATEGORY_LABEL, String(l.category))}</p>
+                    {l.reason && <p className="mt-1 text-[13px] leading-snug text-slate-600">{l.reason}</p>}
+                  </td>
+                  <td className="px-3 py-3 text-right align-top tabular">{l.quantity}</td>
+                  <td className="px-3 py-3 text-right align-top tabular">{formatTL(l.netAmount)}</td>
+                  <td className="px-3 py-3 text-right align-top tabular">
+                    {formatTL(l.vatAmount)}
+                    <span className="block text-xs text-slate-500">%{l.vatRate}</span>
+                  </td>
+                  <td className="px-3 py-3 text-right align-top font-semibold tabular">{formatTL(l.grossAmount)}</td>
+                  <td className="px-4 py-3 align-top">
+                    {l.isKkeg ? (
+                      <Badge tone="critical" icon={Ban}>
+                        {l.category === "alcohol" ? "ALKOL · KKEG" : "KKEG"}
+                      </Badge>
+                    ) : partial ? (
+                      <Badge tone="serious" icon={Car}>
+                        %{Math.round((1 - l.kkegRatio) * 100)} gider · %{Math.round(l.kkegRatio * 100)} KKEG
+                      </Badge>
+                    ) : (
+                      <Badge tone="good" icon={CircleCheck}>
+                        %100 gider
+                      </Badge>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-semibold">
+            <tr>
+              <td className="px-4 py-2.5" colSpan={2}>
+                Toplam
+              </td>
+              <td className="px-3 py-2.5 text-right tabular">{formatTL(receipt.subtotal)}</td>
+              <td className="px-3 py-2.5 text-right tabular">{formatTL(receipt.vatTotal)}</td>
+              <td className="px-3 py-2.5 text-right tabular">{formatTL(receipt.grandTotal)}</td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function SplitSummary({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const total = receipt.grandTotal;
+  const parts = [
+    { key: "expense", label: "Gider matrahı (770)", value: receipt.deductibleExpense, color: "bg-split-expense" },
+    { key: "vat", label: "İndirilecek KDV (191)", value: receipt.deductibleVat, color: "bg-split-vat" },
+    { key: "kkeg", label: "KKEG (689)", value: receipt.kkegTotal, color: "bg-split-kkeg" },
+  ];
+  const binek = receipt.lineItems.some((l) => !l.isKkeg && l.kkegRatio > 0 && l.kkegRatio < 1);
+  const sum = parts.reduce((s, p) => s + p.value, 0);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <SectionTitle icon={Scale}>{binek ? "%70 / %30 Matrah + KDV Ayrımı (KDVK Md. 30/d)" : "Gider / KDV / KKEG Ayrımı"}</SectionTitle>
+      <div className="p-4">
+        {receipt.status === "invalid" || sum <= 0 ? (
+          <p className="text-[15px] text-slate-600">Hatalı belgelerde vergi ayrımı yapılmaz; mükelleften düzeltilmiş belge beklenir.</p>
+        ) : (
+          <>
+            <div
+              className="flex h-3 w-full gap-[2px] overflow-hidden rounded-full"
+              role="img"
+              aria-label={parts.map((p) => `${p.label}: ${formatTL(p.value)}`).join(", ")}
+            >
+              {parts
+                .filter((p) => p.value > 0)
+                .map((p) => (
+                  <div
+                    key={p.key}
+                    className={cn("h-full first:rounded-l-full last:rounded-r-full", p.color)}
+                    style={{ width: `${(p.value / total) * 100}%` }}
+                    title={`${p.label}: ${formatTL(p.value)}`}
+                  />
+                ))}
+            </div>
+            <dl className="mt-4 grid gap-3 sm:grid-cols-4">
+              {parts.map((p) => (
+                <div key={p.key} className="rounded-lg bg-slate-50 px-3 py-2.5">
+                  <dt className="flex items-center gap-2 text-[13px] text-slate-600">
+                    <span className={cn("size-2.5 rounded-sm", p.color)} aria-hidden />
+                    {p.label}
+                  </dt>
+                  <dd className="mt-0.5 text-lg font-bold text-slate-900 tabular">{formatTL(p.value)}</dd>
+                  <dd className="text-xs text-slate-500 tabular">%{total > 0 ? Math.round((p.value / total) * 100) : 0} pay</dd>
+                </div>
+              ))}
+              <div className="rounded-lg bg-brand-50 px-3 py-2.5">
+                <dt className="text-[13px] text-brand-800">Belge toplamı</dt>
+                <dd className="mt-0.5 text-lg font-bold text-brand-950 tabular">{formatTL(total)}</dd>
+                <dd className="text-xs text-brand-700">Gider + KDV + KKEG</dd>
+              </div>
+            </dl>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const entries = receipt.journalEntries;
+  const debit = round2(entries.reduce((s, e) => s + e.debit, 0));
+  const credit = round2(entries.reduce((s, e) => s + e.credit, 0));
+  const balanced = entries.length > 0 && Math.abs(debit - credit) < 0.005;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <SectionTitle
+        icon={BookOpenCheck}
+        right={
+          entries.length > 0 &&
+          (balanced ? (
+            <Badge tone="good" icon={CircleCheck}>
+              Borç = Alacak
+            </Badge>
+          ) : (
+            <Badge tone="critical" icon={OctagonX}>
+              Dengesiz kayıt
+            </Badge>
+          ))
+        }
+      >
+        TDHP Yevmiye Fişi
+      </SectionTitle>
+      {entries.length === 0 ? (
+        <p className="p-4 text-[15px] text-slate-600">
+          Bu belge için yevmiye kaydı üretilmedi{receipt.status === "invalid" ? " (Hatalı belge)." : "."}
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[560px] text-[15px]">
+            <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-2.5">Hesap</th>
+                <th className="px-3 py-2.5">Hesap adı</th>
+                <th className="px-3 py-2.5 text-right">Borç</th>
+                <th className="px-4 py-2.5 text-right">Alacak</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {entries.map((e, i) => (
+                <tr key={i} className={cn(e.accountCode.startsWith("689") && "bg-orange-50/60")}>
+                  <td className="px-4 py-2.5 font-mono font-semibold">{e.accountCode}</td>
+                  <td className={cn("px-3 py-2.5", e.credit > 0 && "pl-8")}>{e.accountName}</td>
+                  <td className="px-3 py-2.5 text-right tabular">{e.debit ? formatTL(e.debit) : ""}</td>
+                  <td className="px-4 py-2.5 text-right tabular">{e.credit ? formatTL(e.credit) : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold">
+              <tr>
+                <td className="px-4 py-2.5" colSpan={2}>
+                  Toplam
+                </td>
+                <td className="px-3 py-2.5 text-right tabular">{formatTL(debit)}</td>
+                <td className="px-4 py-2.5 text-right tabular">{formatTL(credit)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DefterBeyanTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const rows = [
+    ["Gider kaydı (matrah)", receipt.deductibleExpense],
+    ["İndirilecek KDV", receipt.deductibleVat],
+    ["KKEG (gider yazılmaz)", receipt.kkegTotal],
+  ] as const;
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <SectionTitle icon={BookOpenCheck} right={<Badge tone="violet">İşletme Defteri</Badge>}>
+        Defter-Beyan Gider Özeti
+      </SectionTitle>
+      {receipt.status === "invalid" ? (
+        <p className="p-4 text-[15px] text-slate-600">Hatalı belge Defter-Beyan&apos;a aktarılmaz.</p>
+      ) : (
+        <table className="w-full text-[15px]">
+          <tbody className="divide-y divide-slate-100">
+            <tr>
+              <td className="px-4 py-2.5 text-slate-500">Kayıt türü</td>
+              <td className="px-4 py-2.5 text-right font-medium">Gider (Defter-Beyan Sistemi)</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2.5 text-slate-500">Belge</td>
+              <td className="px-4 py-2.5 text-right font-medium">
+                {labelOf(DOCUMENT_LABEL, receipt.documentType)} · {receipt.receiptNo} · {formatDate(receipt.receiptDate)}
+              </td>
+            </tr>
+            {rows.map(([label, value]) => (
+              <tr key={label}>
+                <td className="px-4 py-2.5 text-slate-500">{label}</td>
+                <td className="px-4 py-2.5 text-right font-semibold tabular">{formatTL(value)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-bold">
+            <tr>
+              <td className="px-4 py-2.5">Belge toplamı</td>
+              <td className="px-4 py-2.5 text-right tabular">{formatTL(receipt.grandTotal)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function WhatsappPreview({ text }: { text: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <p className="flex items-center gap-2 text-[15px] font-bold text-emerald-800">
+        <MessageCircle className="size-4" aria-hidden /> Mükellefe giden WhatsApp yanıtı
+      </p>
+      <div className="wa-wallpaper mt-3 rounded-lg p-3">
+        <p className="max-w-[85%] rounded-lg rounded-tl-none bg-white px-3 py-2 text-[15px] text-slate-900 shadow-sm">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+function DecisionBar({ receipt }: { receipt: ReceiptAnalysisResult }) {
+  const { refresh, toast } = useApp();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<null | "approve" | "kkeg" | "reject">(null);
+  const final = receipt.status === "approved" || receipt.status === "rejected";
+  const isInvalid = receipt.status === "invalid";
+  const isDuplicate = receipt.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
+
+  async function decide(kind: "approve" | "kkeg" | "reject") {
+    setBusy(kind);
+    const defaults = {
+      approve: "Müşavir tarafından kontrol edilip onaylandı.",
+      kkeg: "Müşavir kararıyla belgenin tamamı KKEG yapıldı.",
+      reject: "Müşavir tarafından reddedildi.",
+    };
+    try {
+      await api.decideReceipt(receipt.id, {
+        decision: kind === "reject" ? "rejected" : "approved",
+        overrideKkeg: kind === "kkeg",
+        accountantNote: note.trim() || defaults[kind],
+      });
+      toast({
+        tone: kind === "reject" ? "info" : "success",
+        title:
+          kind === "approve"
+            ? "Fiş onaylandı · aktarıma hazır"
+            : kind === "kkeg"
+              ? "Fiş KKEG olarak onaylandı"
+              : "Fiş reddedildi",
+        description: `${receipt.merchantName} · ${formatTL(receipt.grandTotal)}`,
+      });
+      refresh();
+    } catch (e) {
+      toast({ tone: "error", title: "Karar kaydedilemedi", description: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (final) {
+    return (
+      <div className="flex items-center gap-3 border-t border-slate-200 bg-white px-5 py-4 text-[15px] lg:px-6">
+        <ReceiptStatusBadge status={receipt.status} className="text-sm" />
+        <span className="text-slate-600">
+          {receipt.status === "approved"
+            ? "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."
+            : "Mali müşavir bu belgeyi reddetti; aktarıma dahil edilmez."}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-5 py-4 lg:px-6">
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Müşavir notu (opsiyonel)"
+        className="h-11 min-w-[220px] flex-1 rounded-lg border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+      />
+      <Button
+        variant="success"
+        size="lg"
+        icon={CircleCheck}
+        loading={busy === "approve"}
+        disabled={busy !== null || isInvalid}
+        title={isInvalid ? "Hatalı belge onaylanamaz; mükelleften düzeltilmiş belge bekleniyor." : undefined}
+        onClick={() => decide("approve")}
+      >
+        Onayla
+      </Button>
+      <Button
+        variant="warning"
+        size="lg"
+        icon={UserX}
+        loading={busy === "kkeg"}
+        disabled={busy !== null || isDuplicate}
+        title={isDuplicate ? "Mükerrer belge KKEG yapılamaz; reddedin." : "Belgenin tamamını KKEG (689) olarak onayla"}
+        onClick={() => decide("kkeg")}
+      >
+        KKEG Yap
+      </Button>
+      <Button variant="danger" size="lg" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
+        Reddet
+      </Button>
+    </div>
+  );
+}

@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { CoreAnalyzeInput, ReceiptAnalysisResult } from "./index.ts";
+
+const input: CoreAnalyzeInput = {
+  imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+/sAAAAASUVORK5CYII=",
+  mimeType: "image/png",
+  imageHash: "normal-fixture-hash",
+  company: {
+    id: "cmp_test",
+    name: "Örnek Yazılım",
+    vkn: "8360123456",
+    naceCode: "62.01",
+    naceDescription: "Bilgisayar programlama",
+    ledgerType: "bilanco",
+    companyCardLast4: ["4821"],
+    vehicles: [
+      { plate: "34 TKN 01", vehicleType: "binek" },
+      { plate: "34 LOJ 99", vehicleType: "ticari" },
+    ],
+  },
+  existingFingerprints: [],
+};
+
+const normal = {
+  documentType: "okc_fisi",
+  merchantName: "Örnek Satıcı",
+  merchantVkn: "6440012345",
+  receiptNo: "0042",
+  receiptDate: "2026-12-03",
+  plateDetected: null as string | null,
+  paymentMethod: "cash",
+  cardLast4: null as string | null,
+  readabilityScore: 94,
+  subtotal: 100 as number | null,
+  vatTotal: 20,
+  grandTotal: 120,
+  lineItems: [line("Dosya", 120, 20, "office_supply")],
+  naceFit: "fit",
+  shortTurkishExplanation: "Harcama şirket faaliyetiyle uyumlu.",
+};
+
+function line(description: string, grossAmount: number, vatRate: number, category: string, isAlcoholOrPersonal = false) {
+  return { description, quantity: 1, grossAmount, vatRate, category, isAlcoholOrPersonal };
+}
+
+function stubMuse(context: TestContext, receipt: unknown, retry = false) {
+  const testEnv = { MUSE_GLIMMER_API_KEY: "local-test-token", MUSE_GLIMMER_API_URL: "", MUSE_GLIMMER_MODEL: "" };
+  for (const [name, value] of Object.entries(testEnv)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    context.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  let calls = 0;
+  const requests = context.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, _options?: RequestInit) => {
+    const call = calls++;
+    if (retry && call === 1) return new Response(null, { status: 202, headers: { "NVCF-REQID": "test-request" } });
+    const content = retry && call === 0 ? "{invalid JSON" : `\`\`\`json\n${JSON.stringify(receipt)}\n\`\`\``;
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  return requests;
+}
+
+async function analyze(receiptInput: CoreAnalyzeInput = input) {
+  const { analyzeReceiptWithCore } = await import("./index.ts");
+  return analyzeReceiptWithCore(receiptInput);
+}
+
+function assertJournal(result: ReceiptAnalysisResult, expected: Array<[string, number, number]>) {
+  assert.deepEqual(result.journalEntries.map(({ accountCode, debit, credit }) => [accountCode, debit, credit]), expected);
+  const cents = (amount: number) => Math.round(amount * 100);
+  assert.equal(result.journalEntries.reduce((balance, row) => balance + cents(row.debit) - cents(row.credit), 0), 0);
+}
+
+test("normal fiş: satır okuma, JSON yeniden denemesi, nakit ve ön onay", async (context) => {
+  const requests = stubMuse(context, { ...normal, subtotal: null }, true);
+  const result = await analyze();
+  assert.equal(requests.mock.callCount(), 3);
+  const [url, options] = requests.mock.calls[0].arguments;
+  assert.ok(options);
+  assert.equal(String(url), "https://integrate.api.nvidia.com/v1/chat/completions");
+  assert.equal(new Headers(options.headers).get("Authorization"), "Bearer local-test-token");
+  assert.ok(options.signal);
+  const [pollUrl, pollOptions] = requests.mock.calls[2].arguments;
+  assert.ok(pollOptions);
+  assert.equal(String(pollUrl), "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/test-request");
+  assert.equal(pollOptions.method, "GET");
+  assert.equal(pollOptions.signal, requests.mock.calls[1].arguments[1]?.signal);
+  const payload = JSON.parse(String(options.body));
+  assert.equal(payload.model, "meta/muse-glimmer-30b");
+  assert.equal(payload.messages[1].content[1].image_url.url, `data:image/png;base64,${input.imageBase64}`);
+  assert.equal(result.status, "pre_approved");
+  assert.equal(result.subtotal, 100);
+  assert.equal(result.lineItems[0].vatAmount, 20);
+  assertJournal(result, [["770", 100, 0], ["191.20", 20, 0], ["100", 0, 120]]);
+});
+
+test("binek: plaka eşleşmesi, matrah ve KDV %70/%30, ticari kart", async (context) => {
+  const receipt = {
+    ...normal, plateDetected: "34tkn01", paymentMethod: "unknown", cardLast4: "4821",
+    subtotal: 2000, vatTotal: 400, grandTotal: 2400, lineItems: [line("Motorin", 2400, 20, "fuel")],
+  };
+  stubMuse(context, receipt);
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assert.equal(result.paymentMethod, "company_card");
+  assert.equal(result.lineItems[0].kkegRatio, 0.30);
+  assert.equal(result.lineItems[0].isKkeg, false);
+  assert.deepEqual([result.deductibleExpense, result.deductibleVat, result.kkegTotal], [1400, 280, 720]);
+  assertJournal(result, [["770.01", 1400, 0], ["191.20", 280, 0], ["689.01", 720, 0], ["309.01", 0, 2400]]);
+
+  Object.assign(receipt, {
+    subtotal: 300, vatTotal: 60, grandTotal: 360,
+    lineItems: [line("Periyodik araç bakımı", 240, 20, "transport"), line("Dosya", 120, 20, "office_supply")],
+  });
+  const mixed = await analyze();
+  assert.deepEqual(mixed.lineItems.map(({ kkegRatio }) => kkegRatio), [0.30, 0]);
+  assert.deepEqual([mixed.deductibleExpense, mixed.deductibleVat, mixed.kkegTotal], [240, 48, 72]);
+});
+
+test("ticari: %100 gider/KDV, banka ve kayıtsız plaka incelemesi", async (context) => {
+  stubMuse(context, {
+    ...normal, plateDetected: "34 LOJ 99", paymentMethod: "bank_transfer",
+    subtotal: 1000, vatTotal: 200, grandTotal: 1200, lineItems: [line("Motorin", 1200, 20, "fuel")],
+  });
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assert.deepEqual([result.deductibleExpense, result.deductibleVat, result.kkegTotal], [1000, 200, 0]);
+  assertJournal(result, [["770.01", 1000, 0], ["191.20", 200, 0], ["102", 0, 1200]]);
+  const unregistered = await analyze({ ...input, company: { ...input.company, vehicles: [] } });
+  assert.equal(unregistered.status, "needs_review");
+  assert.ok(unregistered.flags.some((flag) => flag.code === "UNREGISTERED_PLATE"));
+  assert.deepEqual(unregistered.journalEntries, []);
+});
+
+test("alkollü restoran: satır bazlı KKEG, şahsi kart ve Defter-Beyan", async (context) => {
+  const receipt = {
+    ...normal, paymentMethod: "unknown", cardLast4: "1234", subtotal: 150, vatTotal: 20, grandTotal: 170,
+    lineItems: [line("Yemek", 110, 10, "food"), line("Bira", 60, 20, "alcohol", true)],
+  };
+  stubMuse(context, receipt);
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assert.equal(result.paymentMethod, "personal_card");
+  assert.deepEqual(result.lineItems.map(({ isKkeg, kkegRatio, vatAmount }) => [isKkeg, kkegRatio, vatAmount]), [
+    [false, 0, 10], [true, 1, 10],
+  ]);
+  assert.ok(result.flags.some((flag) => flag.code === "LINE_ITEM_KKEG_SPLIT"));
+  assertJournal(result, [["770", 100, 0], ["191.10", 10, 0], ["689.02", 60, 0], ["331", 0, 170]]);
+  const isletme = await analyze({ ...input, company: { ...input.company, ledgerType: "isletme" } });
+  assert.deepEqual(isletme.journalEntries, []);
+  assert.deepEqual(isletme.defterBeyanEntries, [
+    { description: "Yemek", category: "food", deductibleExpense: 100, deductibleVat: 10, kkegTotal: 0 },
+    { description: "Bira", category: "alcohol", deductibleExpense: 0, deductibleVat: 0, kkegTotal: 60 },
+  ]);
+
+  Object.assign(receipt, {
+    subtotal: 150.83, vatTotal: 30.17, grandTotal: 181,
+    lineItems: [line("Yemek", 60, 20, "food"), line("Bira", 120, 20, "alcohol", true)],
+  });
+  const ambiguous = await analyze();
+  assert.equal(ambiguous.status, "needs_review");
+  assert.deepEqual(ambiguous.lineItems.map(({ grossAmount }) => grossAmount), [60, 120]);
+  assert.deepEqual(ambiguous.journalEntries, []);
+});
+
+test("VUK: 12.000 TL sınırı, fatura istisnası, demirbaş ve tutar doğrulaması", async (context) => {
+  const overLimit = {
+    ...normal, subtotal: 10000.01, vatTotal: 2000, grandTotal: 12000.01,
+    lineItems: [line("Malzeme", 12000.01, 20, "office_supply")],
+  };
+  const receipt = { ...overLimit };
+  stubMuse(context, receipt);
+  const invalid = await analyze();
+  assert.equal(invalid.status, "invalid");
+  assert.equal(invalid.flags[0].code, "VUK_2026_LIMIT_EXCEEDED");
+  assert.match(invalid.whatsappAutoReply, /fatura/i);
+  assert.deepEqual(invalid.journalEntries, []);
+
+  Object.assign(receipt, { documentType: "e_arsiv" });
+  assert.equal((await analyze()).status, "pre_approved");
+  Object.assign(receipt, {
+    documentType: "okc_fisi", subtotal: 10000, grandTotal: 12000,
+    lineItems: [line("Malzeme", 12000, 20, "office_supply")],
+  });
+  assert.equal((await analyze()).status, "pre_approved");
+  receipt.lineItems = [line("Bilgisayar", 12000, 20, "electronics")];
+  assert.equal((await analyze()).flags[0].code, "INVOICE_RECOMMENDED_FOR_ASSET");
+  receipt.lineItems = [line("Malzeme", 11999, 20, "office_supply")];
+  const tolerated = await analyze();
+  assert.equal(tolerated.status, "pre_approved");
+  assertJournal(tolerated, [["770", 10000, 0], ["191.20", 2000, 0], ["100", 0, 12000]]);
+  receipt.lineItems = [line("Malzeme", 11998.99, 20, "office_supply")];
+  const mismatch = await analyze();
+  assert.equal(mismatch.status, "needs_review");
+  assert.equal(mismatch.flags[0].code, "MATH_MISMATCH");
+  assert.deepEqual(mismatch.journalEntries, []);
+});
+
+test("mükerrer: görüntü özeti veya VKN, tarih, fiş no ve toplam eşleşmesi", async (context) => {
+  const requests = stubMuse(context, normal);
+  const fingerprint = { receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: "6440012345",
+    receiptDate: "2026-12-03", receiptNo: "0042", grandTotal: 120 };
+  const byHash = await analyze({ ...input, existingFingerprints: [{ ...fingerprint, imageHash: input.imageHash, receiptNo: "0050" }] });
+  assert.equal(requests.mock.callCount(), 0);
+  const byFields = await analyze({ ...input, existingFingerprints: [fingerprint] });
+  for (const result of [byHash, byFields]) {
+    assert.equal(result.status, "invalid");
+    assert.equal(result.flags[0].code, "DUPLICATE_RECEIPT");
+    assert.deepEqual(result.journalEntries, []);
+  }
+  assert.equal(requests.mock.callCount(), 1);
+});
