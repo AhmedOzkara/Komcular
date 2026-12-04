@@ -1,5 +1,5 @@
 import type { CoreAnalyzeInput, DefterBeyanEntry, ExtractedLine, ExtractedReceipt, JournalEntry,
-  PaymentMethod, ReceiptAnalysisResult, ReceiptFingerprint, ReceiptFlag } from "./types.ts";
+  LineCategory, PaymentMethod, ReceiptAnalysisResult, ReceiptFingerprint, ReceiptFlag } from "./types.ts";
 
 const VUK_2026_LIMIT = 1_200_000;
 const LINE_TOTAL_TOLERANCE = 100;
@@ -12,6 +12,15 @@ type VehicleType = CoreAnalyzeInput["company"]["vehicles"][number]["vehicleType"
 type Allocation = { expense: number; vat: number; kkeg: number; ratio: 0 | 0.3 | 1; reason: string };
 type Account = readonly [code: string, name: string];
 type Debit = readonly [account: Account, cents: number];
+
+const otherExpenseAccount: Account = ["770.99", "Diğer Giderler"];
+const expenseAccounts: Partial<Record<LineCategory, Account>> = {
+  fuel: ["770.01", "Akaryakıt"],
+  food: ["770.02", "Yemek ve Temsil"],
+  office_supply: ["770.03", "Kırtasiye ve Ofis"],
+  transport: ["770.04", "Ulaşım"],
+  electronics: ["770.05", "Demirbaş ve Ekipman"],
+};
 
 const paymentAccounts: Record<Exclude<PaymentMethod, "unknown">, Account> = {
   cash: ["100", "Kasa"],
@@ -127,7 +136,7 @@ function journalDraft(rows: Array<{ line: ExtractedLine; allocation: Allocation 
   cardLast4: string | null, grand: number): JournalEntry[] {
   const debits = new Map<string, JournalEntry>();
   for (const { line, allocation } of rows) {
-    const expenseAccount: Account = line.category === "fuel" ? ["770.01", "Genel Yönetim Giderleri - Akaryakıt"] : ["770", "Genel Yönetim Giderleri"];
+    const expenseAccount = expenseAccounts[line.category] ?? otherExpenseAccount;
     const vatAccount: Account = [`191.${String(line.vatRate).padStart(2, "0")}`, `İndirilecek KDV (%${line.vatRate})`];
     const kkegAccount: Account = allocation.ratio === 0.3 ? ["689.01", "KKEG (Binek Araç %30 Matrah + KDV)"] : ["689.02", "KKEG (Alkol veya Şahsi Harcama)"];
     const rowDebits: Debit[] = [[expenseAccount, allocation.expense], [vatAccount, allocation.vat], [kkegAccount, allocation.kkeg]];
@@ -141,7 +150,8 @@ function journalDraft(rows: Array<{ line: ExtractedLine; allocation: Allocation 
   const entries = [...debits.values()].sort((left, right) => {
     // Show expense, deductible VAT and KKEG in posting order.
     const order = ["770", "191", "689"];
-    return order.indexOf(left.accountCode.slice(0, 3)) - order.indexOf(right.accountCode.slice(0, 3));
+    const groupOrder = order.indexOf(left.accountCode.slice(0, 3)) - order.indexOf(right.accountCode.slice(0, 3));
+    return groupOrder || left.accountCode.localeCompare(right.accountCode);
   });
   const [accountCode, name] = paymentAccounts[payment];
   return [
@@ -152,6 +162,7 @@ function journalDraft(rows: Array<{ line: ExtractedLine; allocation: Allocation 
 
 export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedReceipt | null, imageDuplicate?: ReceiptFingerprint): TaxResult {
   const lines = receipt?.lineItems ?? [];
+  const hasNonFiscalNotice = receipt?.hasNonFiscalNotice ?? false;
   const grand = toCents(receipt?.grandTotal ?? imageDuplicate?.grandTotal ?? null) ?? 0;
   const printedSubtotal = toCents(receipt?.subtotal ?? null);
   const printedVat = toCents(receipt?.vatTotal ?? null);
@@ -166,7 +177,10 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
   let whatsappAutoReply = "";
   let reconciled: ReturnType<typeof reconcileAmounts> = null;
 
-  if (!imageDuplicate && (!receipt || receipt.readabilityScore < MIN_READABILITY || grand <= 0 || !receiptDate)) {
+  if (hasNonFiscalNotice) {
+    flag("NON_FISCAL_DOCUMENT", "error", "Belge mali değer taşımıyor ve gider belgesi olarak işlenemez.");
+    whatsappAutoReply = "Gönderdiğiniz belgenin mali değeri yoktur. Bilgi fişi, adisyon veya POS slipi yerine lütfen aynı alışverişe ait mali fişi ya da faturayı gönderin.";
+  } else if (!imageDuplicate && (!receipt || receipt.readabilityScore < MIN_READABILITY || grand <= 0 || !receiptDate)) {
     flag("UNREADABLE_RECEIPT", "error", "Fiş okunamadı veya tarih ya da toplam tutar eksik.");
     whatsappAutoReply = "Fişiniz okunamadı. Lütfen tarih, satırlar ve toplamın göründüğü net bir fotoğraf gönderin.";
   } else if (imageDuplicate || (receipt && findDocumentDuplicate(input, receipt, receiptDate, grand))) {
@@ -220,7 +234,7 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
 
   return {
     companyId: input.company.id, imageHash: input.imageHash, status,
-    documentType: receipt?.documentType ?? "unknown", merchantName: receipt?.merchantName ?? "",
+    documentType: receipt?.documentType ?? "unknown", hasNonFiscalNotice, merchantName: receipt?.merchantName ?? "",
     merchantVkn: receipt?.merchantVkn ?? imageDuplicate?.merchantVkn ?? "", receiptNo: receipt?.receiptNo ?? imageDuplicate?.receiptNo ?? "", receiptDate,
     plateDetected: plate, paymentMethod: payment, cardLast4: receipt?.cardLast4 ?? null,
     readabilityScore: receipt?.readabilityScore ?? 0, currency: "TRY", subtotal: (subtotal ?? 0) / 100,

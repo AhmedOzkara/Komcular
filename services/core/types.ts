@@ -43,6 +43,7 @@ export interface ExtractedLine {
 
 export interface ExtractedReceipt {
   documentType: DocumentType;
+  hasNonFiscalNotice: boolean;
   merchantName: string | null;
   merchantVkn: string | null;
   receiptNo: string | null;
@@ -88,6 +89,7 @@ export interface ReceiptAnalysisResult {
   imageHash: string;
   status: "pre_approved" | "needs_review" | "invalid" | "approved" | "rejected";
   documentType: DocumentType;
+  hasNonFiscalNotice: boolean;
   merchantName: string;
   merchantVkn: string;
   receiptNo: string;

@@ -1,0 +1,86 @@
+{
+  "id": "rcp_1d8a29e6-a3eb-4d8b-8ee8-fb30a90b1078",
+  "source": "web_upload",
+  "imageUrl": "",
+  "createdAt": "2026-12-04T19:00:29.218Z",
+  "companyId": "cmp_teknoyildiz",
+  "imageHash": "a6e1501c8fd6fbb6a95f1e5ea8eda1c1b01e0b7584b11a749d5eecd868ee5ef8",
+  "status": "invalid",
+  "documentType": "unknown",
+  "hasNonFiscalNotice": true,
+  "merchantName": "Hadise Giyim",
+  "merchantVkn": "",
+  "receiptNo": "506646",
+  "receiptDate": "2026-09-20",
+  "plateDetected": null,
+  "paymentMethod": "unknown",
+  "cardLast4": null,
+  "readabilityScore": 70,
+  "currency": "TRY",
+  "subtotal": 1864,
+  "vatTotal": 0,
+  "grandTotal": 1864,
+  "deductibleExpense": 0,
+  "deductibleVat": 0,
+  "kkegTotal": 0,
+  "lineItems": [
+    {
+      "description": "2186 Madonna Yaka Blu",
+      "quantity": 1,
+      "netAmount": 0,
+      "vatRate": null,
+      "vatAmount": 0,
+      "grossAmount": 250,
+      "category": "personal",
+      "isKkeg": false,
+      "kkegRatio": 0,
+      "reason": "Muhasebe ayrımı doğrulanmadı."
+    },
+    {
+      "description": "2107 Ekose Desen Ferm",
+      "quantity": 1,
+      "netAmount": 0,
+      "vatRate": null,
+      "vatAmount": 0,
+      "grossAmount": 1600,
+      "category": "personal",
+      "isKkeg": false,
+      "kkegRatio": 0,
+      "reason": "Muhasebe ayrımı doğrulanmadı."
+    },
+    {
+      "description": "D9483 Orta Boy Bez Çar",
+      "quantity": 1,
+      "netAmount": 0,
+      "vatRate": null,
+      "vatAmount": 0,
+      "grossAmount": 7,
+      "category": "personal",
+      "isKkeg": false,
+      "kkegRatio": 0,
+      "reason": "Muhasebe ayrımı doğrulanmadı."
+    },
+    {
+      "description": "D9483 Orta Boy Bez Çar",
+      "quantity": 1,
+      "netAmount": 0,
+      "vatRate": null,
+      "vatAmount": 0,
+      "grossAmount": 7,
+      "category": "personal",
+      "isKkeg": false,
+      "kkegRatio": 0,
+      "reason": "Muhasebe ayrımı doğrulanmadı."
+    }
+  ],
+  "flags": [
+    {
+      "code": "NON_FISCAL_DOCUMENT",
+      "severity": "error",
+      "message": "Belge mali değer taşımıyor ve gider belgesi olarak işlenemez."
+    }
+  ],
+  "aiExplanation": "Belge mali değeri olmayan bir giyim satış fişidir. Giyim harcaması 62.01 Bilgisayar Programlama faaliyetine uygun değil. Belge mali değer taşımıyor ve gider belgesi olarak işlenemez.",
+  "journalEntries": [],
+  "whatsappAutoReply": "Gönderdiğiniz belgenin mali değeri yoktur. Bilgi fişi, adisyon veya POS slipi yerine lütfen aynı alışverişe ait mali fişi ya da faturayı gönderin."
+}
