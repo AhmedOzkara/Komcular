@@ -23,7 +23,7 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { MockScenarioSelect, validateImage } from "@/components/receipts/receipt-uploader";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
-import { USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
+import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
 import { cn, formatDate, formatTL, formatTime } from "@/lib/format";
 import { RECEIPT_STATUS } from "@/lib/labels";
@@ -450,6 +450,7 @@ function ChatMessage({
 }) {
   const inbound = message.direction === "inbound";
   const isPhoto = inbound && message.text.startsWith("📷");
+  const photoSrc = isPhoto ? resolveImageUrl(message.imageUrl) : null;
   return (
     <>
       {showDate && (
@@ -465,7 +466,10 @@ function ChatMessage({
               inbound ? "rounded-tr-none bg-wa-out" : "rounded-tl-none bg-white",
             )}
           >
-            {isPhoto && (
+            {photoSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element -- backend'den gelen dış adres
+              <img src={photoSrc} alt="Gönderilen fiş" className="mb-1 max-h-56 w-48 rounded-md bg-white object-contain" />
+            ) : isPhoto && (
               <div className="mb-1 grid h-28 w-48 place-items-center rounded-md bg-slate-300/60 text-slate-600">
                 <ImageIcon className="size-8" aria-hidden />
               </div>

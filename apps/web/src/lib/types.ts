@@ -171,6 +171,8 @@ export interface WhatsappMessage {
   text: string;
   buttons?: WhatsappButton[];
   createdAt: string;
+  /** Backend ek alanı: gelen fiş fotoğrafının göreli yolu (/uploads/... veya /assets/...). */
+  imageUrl?: string | null;
 }
 
 export type WhatsappAction = "upload_receipt" | "mark_kkeg" | "mark_lost";
