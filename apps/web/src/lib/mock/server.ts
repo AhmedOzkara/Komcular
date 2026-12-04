@@ -4,7 +4,7 @@
  * saklanır (sekme yenilense de demo bozulmaz); "Demo Sıfırla" seed'e döndürür.
  */
 import { formatAmount, formatDate } from "@/lib/format";
-import { INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
+import { canBulkApproveReceipt, INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
 import type {
   Company,
   ExportFormat,
@@ -540,7 +540,7 @@ export const mockServer = {
       const cs = companyState(companyId);
       let approvedCount = 0;
       cs.receipts = cs.receipts.map((r) => {
-        if (!receiptIds.includes(r.id) || r.status !== "pre_approved" || isInvalidReceipt(r)) return r;
+        if (!receiptIds.includes(r.id) || !canBulkApproveReceipt(r)) return r;
         approvedCount++;
         return { ...r, status: "approved" as const };
       });
