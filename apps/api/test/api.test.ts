@@ -16,6 +16,7 @@ process.env.SQLITE_PATH = path.join(tmpDir, "test.db");
 process.env.UPLOADS_DIR = path.join(tmpDir, "uploads");
 process.env.CORE_MODE = "mock";
 process.env.MOCK_LATENCY_MS = "0";
+process.env.MUSE_GLIMMER_MODEL = "muse-glimmer";
 
 // Kök .env'deki gerçek WhatsApp ayarları testlere sızmasın: hepsi burada açıkça tanımlanır
 // (dotenv zaten tanımlı değişkenleri ezmez). WHATSAPP_GRAPH_BASE_URL sahte sunucu açılınca atanır.
@@ -584,10 +585,14 @@ describe("ekstre mutabakatı", () => {
     const { scenarioDraft, todayInIstanbul } = await import("../src/core/mockCore.js");
     const { createHash } = await import("node:crypto");
     const company = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === "cmp_marmara");
-    const png = uniquePng();
     const today = todayInIstanbul();
-    const expected = scenarioDraft("fuel", company, createHash("sha256").update(png).digest("hex"), today);
-    const gross = expected.lineItems[0].grossAmount;
+    // Tohum fiş tutarlarıyla (1840, 3600, 6000, 14250) çakışmayan bir PNG seçilir.
+    let png = uniquePng();
+    let gross = scenarioDraft("fuel", company, createHash("sha256").update(png).digest("hex"), today).lineItems[0].grossAmount;
+    while ([1840, 3600, 6000, 14250].includes(gross)) {
+      png = uniquePng();
+      gross = scenarioDraft("fuel", company, createHash("sha256").update(png).digest("hex"), today).lineItems[0].grossAmount;
+    }
 
     const csv = `date,description,amount,cardLast4,installmentInfo,paymentType\n${today},OPET TEST ISTASYONU,${gross.toFixed(2)},9014,,company_card\n`;
     const up = await uploadCsv("cmp_marmara", csv);

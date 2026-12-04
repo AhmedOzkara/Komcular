@@ -135,6 +135,7 @@ const journal = (r: any) => r.journalEntries.map((e: any) => [e.accountCode, e.d
 /** Muse Glimmer'ın sentetik OPET fişinden okuyacağı JSON (TeknoYıldız, binek 34 TKN 01, kart 4821). */
 const opetFuel = (over: object = {}) => ({
   documentType: "okc_fisi",
+  hasNonFiscalNotice: false,
   merchantName: "OPET PETROLCULUK A.S.",
   merchantVkn: "6440012345",
   receiptNo: "0187",
@@ -155,6 +156,7 @@ const opetFuel = (over: object = {}) => ({
 /** Sentetik meyhane fişi (Boğaziçi Kahve, işletme defteri, kart 3307): yemek %10 + bira %20. */
 const meyhane = (over: object = {}) => ({
   documentType: "okc_fisi",
+  hasNonFiscalNotice: false,
   merchantName: "KARAKOY MEYHANE GIDA LTD. STI.",
   merchantVkn: "5170098765",
   receiptNo: "0533",
@@ -301,6 +303,20 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     const exp = await api("GET", "/api/export?companyId=cmp_marmara&format=luca_csv");
     assert.equal(exp.status, 422);
     assert.match(exp.json.message, new RegExp(`${r.id} \\(yevmiye satırı yok\\)`));
+  });
+
+  test("mali değeri yoktur (bilgi fişi / slip) → invalid + NON_FISCAL_DOCUMENT + WhatsApp uyarısı", async () => {
+    muse.reply(opetFuel({ receiptNo: "0450", hasNonFiscalNotice: true }));
+    const { status, json: r } = await analyze("cmp_teknoyildiz");
+    assert.equal(status, 200, JSON.stringify(r));
+    assert.equal(r.status, "invalid");
+    assert.ok(r.flags.some((f: any) => f.code === "NON_FISCAL_DOCUMENT"));
+    assert.deepEqual(r.journalEntries, []);
+
+    const { json } = await api("GET", "/api/whatsapp/messages?companyId=cmp_teknoyildiz");
+    const last = json.messages.at(-1);
+    assert.equal(last.receiptId, r.id);
+    assert.match(last.text, /mali değeri yoktur/i);
   });
 
   test("Muse hatası (HTTP 500) veya bozuk JSON → 502, fiş kaydı oluşmaz, sunucu çökmez", async () => {
