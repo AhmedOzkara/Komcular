@@ -126,6 +126,18 @@ export interface ReceiptAnalysisResult {
   accountantNote?: string | null;
   /** Backend ekstrası (sözleşmede yok): karar zamanı */
   decidedAt?: string | null;
+  /** Fişin nasıl okunduğu (#15 B). "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
+  extractionMethod?: ExtractionMethod;
+  /** Yapay zekâ kullanımı (#15 C). Karekoddan okunduysa null. */
+  aiUsage?: AiUsage | null;
+}
+
+export type ExtractionMethod = "qr" | "ai" | "qr+ai";
+
+export interface AiUsage {
+  promptTokens: number;
+  completionTokens: number;
+  latencyMs: number;
 }
 
 export interface ReceiptDecisionRequest {
@@ -173,6 +185,12 @@ export interface WhatsappMessage {
   createdAt: string;
   /** Backend ek alanı: gelen fiş fotoğrafının göreli yolu (/uploads/... veya /assets/...). */
   imageUrl?: string | null;
+  /** Mesajın bağlı olduğu fiş / ekstre işlemi (#15 A). */
+  receiptId?: string | null;
+  transactionId?: string | null;
+  /** Gönderim durumu (#15 A). "failed" ise deliveryError nedenini anlatır. */
+  delivery?: "sent" | "simulated" | "failed" | "received";
+  deliveryError?: string | null;
 }
 
 export type WhatsappAction = "upload_receipt" | "mark_kkeg" | "mark_lost";
