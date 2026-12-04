@@ -183,7 +183,7 @@ export default function WhatsappPage() {
     <>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">WhatsApp Canlı Simülatör & Log</h1>
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">WhatsApp</h1>
           <p className="mt-1 max-w-3xl text-[15px] text-slate-600">
             Telefon görünümü <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ıdır: fiş fotoğrafı gönderin, otomatik uyarıları ve 3 hızlı
             yanıt butonunu deneyin.
@@ -362,10 +362,10 @@ export default function WhatsappPage() {
               <EmptyState
                 icon={FileX}
                 title="Ekstre yüklenmedi"
-                description="Eksik belgeleri görmek için önce Ekstre Mutabakatı ekranından demo ekstreyi yükleyin."
+                description="Eksik belgeleri görmek için önce Ekstre Kontrolü ekranından demo ekstreyi yükleyin."
                 action={
                   <Link href="/mutabakat" className="font-semibold text-brand-700 hover:underline">
-                    Ekstre Mutabakatı’na git →
+                    Ekstre Kontrolü’ne git →
                   </Link>
                 }
               />
@@ -405,7 +405,7 @@ export default function WhatsappPage() {
             ) : (
               <div className="max-h-[420px] overflow-y-auto">
                 <table className="w-full text-[15px]">
-                  <thead className="sticky top-0 bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+                  <thead className="sticky top-0 bg-slate-50 text-left text-sm font-semibold text-slate-600">
                     <tr>
                       <th className="px-5 py-2.5">Saat</th>
                       <th className="px-3 py-2.5">Yön</th>

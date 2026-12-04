@@ -10,24 +10,25 @@ import type {
 
 export type Tone = "brand" | "good" | "warning" | "serious" | "critical" | "neutral" | "violet";
 
+// Paletin durum renkleri (Defterdar AI tasarım sistemi). Her rozet ikon + yazı ile gelir.
 export const TONE_CLASSES: Record<Tone, string> = {
-  brand: "bg-blue-50 text-blue-900 ring-blue-200",
-  good: "bg-emerald-50 text-emerald-900 ring-emerald-200",
-  warning: "bg-amber-50 text-amber-900 ring-amber-300",
-  serious: "bg-orange-50 text-orange-900 ring-orange-200",
-  critical: "bg-red-50 text-red-800 ring-red-200",
-  neutral: "bg-slate-100 text-slate-700 ring-slate-200",
-  violet: "bg-violet-50 text-violet-900 ring-violet-200",
+  brand: "bg-bilgi-zemin text-bilgi-yazi ring-bilgi-cizgi",
+  good: "bg-basari-zemin text-basari-yazi ring-basari-cizgi",
+  warning: "bg-uyari-zemin text-uyari-yazi ring-uyari-cizgi",
+  serious: "bg-uyari-zemin text-uyari-yazi ring-uyari-cizgi",
+  critical: "bg-hata-zemin text-hata-yazi ring-hata-cizgi",
+  neutral: "bg-gri-100 text-gri-700 ring-gri-200",
+  violet: "bg-lacivert-100 text-lacivert-800 ring-lacivert-200",
 };
 
 export const TONE_ICON_CLASSES: Record<Tone, string> = {
-  brand: "text-blue-700",
-  good: "text-emerald-700",
-  warning: "text-amber-600",
-  serious: "text-orange-600",
-  critical: "text-red-700",
-  neutral: "text-slate-500",
-  violet: "text-violet-700",
+  brand: "text-bilgi-dolgu",
+  good: "text-basari-dolgu",
+  warning: "text-uyari-dolgu",
+  serious: "text-uyari-dolgu",
+  critical: "text-hata-dolgu",
+  neutral: "text-gri-600",
+  violet: "text-lacivert-700",
 };
 
 export const RECEIPT_STATUS: Record<ReceiptStatus, { label: string; tone: Tone; hint: string }> = {

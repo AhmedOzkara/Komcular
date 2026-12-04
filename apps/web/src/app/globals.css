@@ -4,18 +4,92 @@
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
 
-  /* Kurumsal lacivert */
-  --color-brand-50: #eef3fb;
-  --color-brand-100: #d9e4f5;
-  --color-brand-200: #b4c8ea;
-  --color-brand-300: #86a3d9;
-  --color-brand-400: #5a7ec5;
-  --color-brand-500: #3a5fae;
-  --color-brand-600: #2b4a91;
-  --color-brand-700: #233c76;
-  --color-brand-800: #1c2f5c;
-  --color-brand-900: #142246;
-  --color-brand-950: #0b1530;
+  /*
+   * Defterdar AI renk paleti — kaynak: "Defterdar AI" tasarım sistemi (tokens.json).
+   * Kurallar: tek ana buton (lacivert-950), altın sayfa başına en fazla bir vurgu,
+   * durum renkleri yalnızca durum için ve her zaman ikon + yazıyla.
+   */
+
+  /* Lacivert — logonun zemini (lacivert-950) */
+  --color-lacivert-50: #eef3fb;
+  --color-lacivert-100: #d9e4f5;
+  --color-lacivert-200: #b4c8ea;
+  --color-lacivert-300: #86a3d9;
+  --color-lacivert-400: #5a7ec5;
+  --color-lacivert-500: #3a5fae;
+  --color-lacivert-600: #2b4a91;
+  --color-lacivert-700: #233c76;
+  --color-lacivert-800: #1c2f5c;
+  --color-lacivert-900: #142246;
+  --color-lacivert-950: #0b1530;
+
+  /* Eski ad: brand-* = lacivert-* (mevcut sınıflar çalışmaya devam etsin) */
+  --color-brand-50: var(--color-lacivert-50);
+  --color-brand-100: var(--color-lacivert-100);
+  --color-brand-200: var(--color-lacivert-200);
+  --color-brand-300: var(--color-lacivert-300);
+  --color-brand-400: var(--color-lacivert-400);
+  --color-brand-500: var(--color-lacivert-500);
+  --color-brand-600: var(--color-lacivert-600);
+  --color-brand-700: var(--color-lacivert-700);
+  --color-brand-800: var(--color-lacivert-800);
+  --color-brand-900: var(--color-lacivert-900);
+  --color-brand-950: var(--color-lacivert-950);
+
+  /* Gri — logodaki gümüşten (#a7aebf) türeyen, laciverte çalan nötr */
+  --color-gri-0: #ffffff;
+  --color-gri-50: #f6f7f9;
+  --color-gri-100: #eceef2;
+  --color-gri-200: #e4e6eb;
+  --color-gri-300: #c9cdd7;
+  --color-gri-400: #a7aebf;
+  --color-gri-500: #858a98;
+  --color-gri-600: #5e6576;
+  --color-gri-700: #434a5c;
+  --color-gri-800: #2a3144;
+  --color-gri-900: #1a243d;
+
+  /*
+   * Tailwind "slate" tonları paletin grilerine yönlendirildi; eski sınıflar marka grisini kullanır.
+   * Yazı olarak kullanılan 400/500 tonları okunabilir (beyazda ≥3,4 / ≥5,8) olacak şekilde eşlendi.
+   */
+  --color-slate-50: var(--color-gri-50);
+  --color-slate-100: var(--color-gri-100);
+  --color-slate-200: var(--color-gri-200);
+  --color-slate-300: var(--color-gri-300);
+  --color-slate-400: var(--color-gri-500);
+  --color-slate-500: var(--color-gri-600);
+  --color-slate-600: #4f5668;
+  --color-slate-700: var(--color-gri-700);
+  --color-slate-800: var(--color-gri-800);
+  --color-slate-900: var(--color-lacivert-950);
+  --color-slate-950: var(--color-lacivert-950);
+
+  /* Altın — vurgu (sayfa başına en fazla bir öğe; üstüne lacivert yazı) */
+  --color-altin-50: #fbf6e6;
+  --color-altin-100: #f5e8be;
+  --color-altin-300: #e5c96a;
+  --color-altin-500: #c9a227;
+  --color-altin-700: #7a5f0e;
+  --color-altin-900: #4a3a08;
+
+  /* Durumlar: yazı / zemin / çizgi / dolgu */
+  --color-basari-yazi: #13603a;
+  --color-basari-zemin: #e7f5ec;
+  --color-basari-cizgi: #a9d9bc;
+  --color-basari-dolgu: #1e7f4f;
+  --color-uyari-yazi: #8f3f05;
+  --color-uyari-zemin: #fff1e5;
+  --color-uyari-cizgi: #f7c39a;
+  --color-uyari-dolgu: #b4500a;
+  --color-hata-yazi: #9b1f1a;
+  --color-hata-zemin: #fdecea;
+  --color-hata-cizgi: #f3b5b0;
+  --color-hata-dolgu: #c8322b;
+  --color-bilgi-yazi: var(--color-lacivert-700);
+  --color-bilgi-zemin: var(--color-lacivert-50);
+  --color-bilgi-cizgi: var(--color-lacivert-200);
+  --color-bilgi-dolgu: var(--color-lacivert-600);
 
   /* WhatsApp simülatörü */
   --color-wa-header: #075e54;
@@ -95,4 +169,10 @@ body {
   .animate-toast-in {
     animation: none;
   }
+}
+
+/* Klavye odak halkası: 2px düz lacivert-500, 2px boşluk (her zeminde ≥5,7:1) */
+:focus-visible {
+  outline: 2px solid var(--color-lacivert-500);
+  outline-offset: 2px;
 }

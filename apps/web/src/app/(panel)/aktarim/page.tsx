@@ -60,7 +60,7 @@ export default function ExportPage() {
   return (
     <>
       <PageHeader
-        title="Muhasebe Aktarım"
+        title="Programa Aktar"
         description={
           bilanco
             ? "Onaylanan belgelerin TDHP yevmiye satırları (770 / 191 / 689 ↔ 100 / 102 / 309 / 331) Borç = Alacak doğrulanarak tek tıkla indirilir."
@@ -163,7 +163,7 @@ export default function ExportPage() {
         ) : bilanco ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-2.5">Fiş</th>
                   <th className="px-3 py-2.5">Tarih</th>
@@ -210,7 +210,7 @@ export default function ExportPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-[15px]">
-              <thead className="bg-slate-50 text-left text-[13px] font-semibold uppercase tracking-wide text-slate-500">
+              <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                 <tr>
                   <th className="px-5 py-2.5">No</th>
                   <th className="px-3 py-2.5">Tarih</th>
