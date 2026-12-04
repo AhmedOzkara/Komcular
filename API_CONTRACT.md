@@ -179,6 +179,15 @@ Seçili ön onaylı fişleri tek tıkla onaylar:
 { "companyId": "cmp_teknoyildiz", "receiptIds": ["rcp_1001", "rcp_1002"] }
 ```
 
+### `POST /api/receipts/:id/undo-decision`
+Müşavirin son kararını (onay / KKEG / ret) geri alır; fiş karardan önceki durumuna döner. İstek gövdesi yoktur.
+- `status` karardan önceki duruma döner (`pre_approved` / `needs_review` / `invalid`).
+- `accountantNote` ve `decidedAt` alanları `null` olur.
+- `overrideKkeg: true` yevmiyeyi değiştirdiyse önceki yevmiye geri gelir.
+- Art arda verilen kararlarda (ör. onay, sonra ret) fiş, ilk karardan önceki haline döner.
+
+Yanıt: güncel `ReceiptAnalysisResult`. Karar verilmemiş fişte `409` (`"Bu fişte geri alınacak bir karar yok."`), olmayan fişte `404`.
+
 ---
 
 ## 4. Banka & Kredi Kartı Ekstre Mutabakatı

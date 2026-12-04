@@ -148,6 +148,11 @@ Sütun adları programların Excel/CSV fiş aktarım şablonlarına göre seçil
 - Fiş nesneleri → `accountantNote`, `decidedAt` (müşavir kararı)
 - `POST /api/companies` → `{ company }` döner. Yeni kayıtta `201`, aynı VKN/id varsa güncelleme ile `200`; gönderilen plakalar ve kartlar mevcut listeye eklenir.
 - `POST /api/receipts/bulk-approve` → `{ ok, approvedCount, approvedIds, skipped: [{ id, reason }] }`. Yalnızca o şirkete ait `pre_approved` fişler onaylanır.
+- `POST /api/receipts/:id/undo-decision` (#23) → müşavir kararını geri alır.
+  - İlk karardan önce fişin durumu ve verisi `receipts.pre_decision` sütununa yazılır (toplu onayda da). Geri alma bunu kullanır ve sonra siler.
+  - Bu özellikten önce verilmiş kararlar (ör. seed) motorun ilk analizine (`original_data`) döner.
+  - Karar yoksa `409`, fiş yoksa `404` döner.
+  - Ret geri alınınca ekstre eşleşmesi de yenilenir.
 - `PATCH /api/receipts/:id/decision` → güncel fişi döner. `overrideKkeg: true` belgenin tamamını 689 KKEG yapar, `false` ise motorun ilk analizine geri döner.
 - `GET /api/receipts?status=` → `all` veya virgülle birden çok durum (`invalid,needs_review`).
 - `GET /api/export`: hata durumunda `{ error, message }` JSON döner (400 / 404 / 422); başarıda dosya indirilir.

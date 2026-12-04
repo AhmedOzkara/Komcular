@@ -1,10 +1,10 @@
 import { Router } from "express";
 import multer from "multer";
 import { config } from "../config";
-import { badRequest, notFound } from "../http";
+import { HttpError, badRequest, notFound } from "../http";
 import { analyzeAndStoreReceipt } from "../receiptPipeline";
 import { reconcileCompany } from "../reconcile";
-import { bulkApprove, companyIdExists, decideReceipt, getCompanyProfile, listReceipts } from "../repo";
+import { bulkApprove, companyIdExists, decideReceipt, getCompanyProfile, listReceipts, undoDecision } from "../repo";
 import { RECEIPT_SOURCES, RECEIPT_STATUSES, type ReceiptSource, type ReceiptStatus } from "../types";
 import { notifyReceiptAnalyzed } from "../whatsapp";
 
@@ -72,6 +72,16 @@ receiptsRouter.patch("/:id/decision", (req, res) => {
   if (!updated) throw notFound(`Fiş bulunamadı: ${req.params.id}`);
   reconcileCompany(updated.companyId); // reddedilen fiş eşleşme adayı olmaktan çıkar
   res.json(updated);
+});
+
+// POST /api/receipts/:id/undo-decision  (gövde yok)
+// Müşavirin son kararını (onay / KKEG / ret) geri alır; fiş karardan önceki haline döner.
+receiptsRouter.post("/:id/undo-decision", (req, res) => {
+  const result = undoDecision(req.params.id);
+  if (!result.ok && result.reason === "not_found") throw notFound(`Fiş bulunamadı: ${req.params.id}`);
+  if (!result.ok) throw new HttpError(409, "Bu fişte geri alınacak bir karar yok.");
+  reconcileCompany(result.receipt.companyId); // geri alınan ret, fişi yeniden eşleşme adayı yapar
+  res.json(result.receipt);
 });
 
 // POST /api/receipts/bulk-approve  { companyId, receiptIds[] }

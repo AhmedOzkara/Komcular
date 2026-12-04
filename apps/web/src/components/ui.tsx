@@ -260,20 +260,26 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Sayfalar onClose'u çoğu zaman satır içi fonksiyon olarak verir; efekt ona bağlı olsaydı her tuş vuruşunda
+  // yeniden çalışır ve odağı pencerenin içindeki yazı alanından çekerdi. Son hali ref'te tutulur.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissable) onClose();
+      if (e.key === "Escape" && dismissable) onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
       previous?.focus?.();
     };
-  }, [open, dismissable, onClose]);
+  }, [open, dismissable]);
 
   if (!open) return null;
   return (

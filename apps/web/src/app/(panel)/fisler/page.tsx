@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ArrowUpDown, CheckCheck, Inbox, MessageCircle, Search, SearchX, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Ban, CheckCheck, Inbox, MessageCircle, Search, SearchX, Upload, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { useApp } from "@/components/app-provider";
@@ -18,6 +18,9 @@ import { useApiData } from "@/lib/use-api-data";
 
 /** Onaylanınca sıradaki açılacak fişler: müşavirin karar vermesi gerekenler. */
 const PENDING: ReceiptStatus[] = ["pre_approved", "needs_review"];
+/** Kararı verilmemiş fişler toplu seçilebilir (onay için yalnızca geçerli Ön Onaylılar kullanılır). */
+const UNDECIDED: ReceiptStatus[] = ["pre_approved", "needs_review", "invalid"];
+const isUndecided = (r: ReceiptAnalysisResult) => UNDECIDED.includes(r.status);
 
 type Filter = "all" | Extract<ReceiptStatus, "pre_approved" | "needs_review" | "invalid" | "approved">;
 
@@ -55,6 +58,8 @@ export default function ReceiptsPage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "date", dir: "desc" });
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
   const { undo, undoMany } = useUndoDecision();
 
   const receiptsQuery = useApiData(company?.id ?? null, () => api.getReceipts(company!.id, "all"), { version });
@@ -100,10 +105,11 @@ export default function ReceiptsPage() {
       const diff = sort.key === "total" ? a.grandTotal - b.grandTotal : a.receiptDate.localeCompare(b.receiptDate) || a.createdAt.localeCompare(b.createdAt);
       return sort.dir === "asc" ? diff : -diff;
     });
-  // Toplu onay yalnızca görünen Ön Onaylı fişler için.
+  // "Sorunsuzların hepsini onayla" yalnızca geçerli Ön Onaylılar için; kutucukla seçim karar bekleyen tüm fişlerde.
   const approvable = receipts.filter(canBulkApproveReceipt);
-  const selectable = visible.filter(canBulkApproveReceipt);
+  const selectable = visible.filter(isUndecided);
   const checkedIds = selectable.filter((r) => checked.has(r.id)).map((r) => r.id);
+  const checkedApprovable = selectable.filter((r) => checked.has(r.id) && canBulkApproveReceipt(r)).map((r) => r.id);
   const allChecked = selectable.length > 0 && checkedIds.length === selectable.length;
   const toggleCheck = (id: string) =>
     setChecked((prev) => {
@@ -146,6 +152,42 @@ export default function ReceiptsPage() {
     if (next) setParams({ id: next.id });
   }
 
+  /** Sözleşmede toplu ret yok: her fiş için mevcut PATCH /api/receipts/:id/decision sırayla çağrılır. */
+  async function rejectChecked() {
+    const ids = [...checkedIds];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    const rejected: string[] = [];
+    let lastError = "";
+    for (const id of ids) {
+      try {
+        await api.decideReceipt(id, {
+          decision: "rejected",
+          overrideKkeg: false,
+          accountantNote: rejectNote.trim() || "Müşavir tarafından toplu reddedildi.",
+        });
+        rejected.push(id);
+      } catch (e) {
+        lastError = errorText(e);
+      }
+    }
+    setBulkBusy(false);
+    setRejectOpen(false);
+    setRejectNote("");
+    setChecked(new Set());
+    refresh();
+    const failed = ids.length - rejected.length;
+    toast({
+      tone: failed === 0 ? "info" : "warning",
+      title: `${rejected.length} fiş reddedildi`,
+      description: failed === 0 ? "Reddedilen belgeler aktarıma girmez." : `${failed} fiş reddedilemedi: ${lastError}`,
+      ...(rejected.length > 0 && {
+        duration: 10_000,
+        action: { label: "Geri al", onClick: () => void undoMany(rejected) },
+      }),
+    });
+  }
+
   async function approveAll(only?: string[]) {
     const ids = only ?? approvable.map((r) => r.id);
     if (ids.length === 0 || !company) return;
@@ -186,6 +228,36 @@ export default function ReceiptsPage() {
           </>
         }
       />
+
+      <Modal
+        open={rejectOpen}
+        onClose={() => setRejectOpen(false)}
+        dismissable={!bulkBusy}
+        icon={Ban}
+        title={`${checkedIds.length} fiş reddedilsin mi?`}
+        description="Reddedilen belgeler Luca / Logo / Mikro / Zirve aktarımına girmez."
+      >
+        <div className="px-5 py-4">
+          <label className="block text-sm font-semibold text-lacivert-950" htmlFor="toplu-ret-notu">
+            Ret notu (isteğe bağlı)
+          </label>
+          <input
+            id="toplu-ret-notu"
+            value={rejectNote}
+            onChange={(e) => setRejectNote(e.target.value)}
+            placeholder="Ör. Mükerrer belgeler, mükelleften asılları istendi"
+            className="mt-1.5 h-11 w-full rounded-lg border border-gri-300 px-3 text-[15px] placeholder:text-gri-500"
+          />
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="secondary" disabled={bulkBusy} onClick={() => setRejectOpen(false)}>
+              Vazgeç
+            </Button>
+            <Button variant="danger" icon={Ban} loading={bulkBusy} onClick={rejectChecked}>
+              {checkedIds.length} fişi reddet
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={uploadOpen}
@@ -248,8 +320,18 @@ export default function ReceiptsPage() {
         {checkedIds.length > 0 && (
           <div className="flex flex-wrap items-center gap-3 border-b border-bilgi-cizgi bg-bilgi-zemin px-5 py-3 text-[15px] text-bilgi-yazi" role="status">
             <span className="font-semibold">{checkedIds.length} fiş seçildi</span>
-            <Button size="sm" icon={CheckCheck} loading={bulkBusy} onClick={() => approveAll(checkedIds)}>
-              Seçilenleri onayla
+            <Button
+              size="sm"
+              icon={CheckCheck}
+              loading={bulkBusy}
+              disabled={checkedApprovable.length === 0}
+              title="Seçilenlerden yalnızca geçerli Ön Onaylı fişler onaylanır"
+              onClick={() => approveAll(checkedApprovable)}
+            >
+              Seçilenleri onayla ({checkedApprovable.length})
+            </Button>
+            <Button size="sm" variant="danger" icon={Ban} disabled={bulkBusy} onClick={() => setRejectOpen(true)}>
+              Seçilenleri reddet ({checkedIds.length})
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())}>
               Seçimi temizle
@@ -291,8 +373,8 @@ export default function ReceiptsPage() {
                       checked={allChecked}
                       disabled={selectable.length === 0}
                       onChange={() => setChecked(allChecked ? new Set() : new Set(selectable.map((r) => r.id)))}
-                      aria-label="Görünen Ön Onaylı fişlerin hepsini seç"
-                      title="Yalnızca Ön Onaylı fişler toplu onaylanabilir"
+                      aria-label="Karar bekleyen görünen fişlerin hepsini seç"
+                      title="Karar bekleyen fişlerin hepsini seç"
                     />
                   </th>
                   <SortHeader label="Tarih" active={sort.key === "date"} dir={sort.dir} onClick={() => toggleSort("date")} className="px-3" />
@@ -313,11 +395,11 @@ export default function ReceiptsPage() {
                       <input
                         type="checkbox"
                         className="size-4 accent-lacivert-700 disabled:opacity-30"
-                        checked={checked.has(r.id) && canBulkApproveReceipt(r)}
-                        disabled={!canBulkApproveReceipt(r)}
+                        checked={checked.has(r.id) && isUndecided(r)}
+                        disabled={!isUndecided(r)}
                         onChange={() => toggleCheck(r.id)}
                         aria-label={`${r.merchantName} fişini seç`}
-                        title={canBulkApproveReceipt(r) ? undefined : "Yalnızca geçerli Ön Onaylı fişler toplu onaylanabilir"}
+                        title={isUndecided(r) ? undefined : "Kararı verilmiş fiş seçilemez"}
                       />
                     </td>
                     <td className="whitespace-nowrap px-3 py-3.5 tabular">{formatDate(r.receiptDate)}</td>
@@ -364,7 +446,7 @@ export default function ReceiptsPage() {
           </div>
         )}
         <p className="border-t border-gri-100 px-5 py-3 text-sm text-gri-600">
-          Ayrıntılar için satıra tıklayın · Ön Onaylı fişleri kutucukla seçip birlikte onaylayabilirsiniz.
+          Ayrıntılar için satıra tıklayın · Karar bekleyen fişleri kutucukla seçip birlikte onaylayabilir ya da reddedebilirsiniz.
         </p>
       </Card>
 

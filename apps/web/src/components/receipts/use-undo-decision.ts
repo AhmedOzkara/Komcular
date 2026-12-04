@@ -38,7 +38,7 @@ export function useUndoDecision() {
     [refresh, toast],
   );
 
-  /** Toplu onayı geri alır; kararı olmayan (409) fişler sessizce atlanır. */
+  /** Toplu onayı ya da reddi geri alır; kararı olmayan (409) fişler sessizce atlanır. */
   const undoMany = useCallback(
     async (ids: string[]): Promise<number> => {
       let restored = 0;
@@ -53,7 +53,7 @@ export function useUndoDecision() {
           }
         }
       }
-      toast({ tone: "info", title: `${restored} fişin onayı geri alındı`, description: "Fişler yeniden Ön Onaylı." });
+      toast({ tone: "info", title: `${restored} fişin kararı geri alındı`, description: "Fişler kararı verilmeden önceki durumuna döndü." });
       refresh();
       return restored;
     },
