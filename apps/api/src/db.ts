@@ -61,10 +61,17 @@ CREATE TABLE IF NOT EXISTS statement_transactions (
   match_score           INTEGER NOT NULL DEFAULT 0,
   matched_receipt_id    TEXT,
   match_reason          TEXT,
+  resolution            TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost')), -- WhatsApp buton kararı
   created_at            TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tx_company_status ON statement_transactions(company_id, reconciliation_status);
 `;
+
+/** Eski dev.db dosyalarına sonradan eklenen sütunları ekler (CREATE TABLE IF NOT EXISTS bunu yapmaz). */
+function ensureColumn(conn: Database.Database, table: string, column: string, ddl: string): void {
+  const columns = conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === column)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
 
 function openDatabase(): Database.Database {
   if (config.dbPath !== ":memory:") fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
@@ -72,6 +79,7 @@ function openDatabase(): Database.Database {
   conn.pragma("journal_mode = WAL");
   conn.pragma("foreign_keys = ON");
   conn.exec(SCHEMA);
+  ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
   return conn;
 }
 

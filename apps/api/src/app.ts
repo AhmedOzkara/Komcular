@@ -4,6 +4,7 @@ import { config } from "./config";
 import { errorHandler, notFoundHandler } from "./http";
 import { companiesRouter } from "./routes/companies";
 import { receiptsRouter } from "./routes/receipts";
+import { reconciliationRouter } from "./routes/reconciliation";
 import { systemRouter } from "./routes/system";
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -30,6 +31,7 @@ export function createApp(): express.Express {
   app.use("/api", systemRouter);
   app.use("/api/companies", companiesRouter);
   app.use("/api/receipts", receiptsRouter);
+  app.use("/api", reconciliationRouter); // /api/statements/upload, /api/reconciliation
 
   app.use(notFoundHandler);
   app.use(errorHandler);

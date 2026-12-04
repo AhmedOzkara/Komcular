@@ -65,6 +65,15 @@ async function analyze(fields: Record<string, string>, file?: { data: Buffer; na
   return { status: res.status, json: (await res.json()) as any };
 }
 
+async function uploadCsv(companyId: string | undefined, content: string | Buffer, name = "ekstre.csv") {
+  const form = new FormData();
+  if (companyId) form.append("companyId", companyId);
+  const blobPart = typeof content === "string" ? content : new Uint8Array(content);
+  form.append("file", new Blob([blobPart], { type: "text/csv" }), name);
+  const res = await fetch(`${baseUrl}/api/statements/upload`, { method: "POST", body: form });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
 const kurus = (n: number) => Math.round(n * 100);
 function assertBalanced(entries: Array<{ debit: number; credit: number }>) {
   assert.ok(entries.length > 0, "yevmiye boş olmamalı");
@@ -412,5 +421,186 @@ describe("demo sıfırlama", () => {
     assert.ok(flagCodes(dup).includes("DUPLICATE_RECEIPT"));
 
     for (const r of receipts.json.receipts) if (r.journalEntries.length) assertBalanced(r.journalEntries);
+  });
+});
+
+describe("ekstre mutabakatı", () => {
+  const txBy = (json: any, text: string) => json.transactions.find((t: any) => t.description.includes(text));
+  const missingCount = async (companyId: string) =>
+    (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === companyId).counts.missingStatements;
+
+  test("demo ekstre (JSON): eşleşme, provizyon kayması, taksit, hatalı fiş, eksik belge, 331, nakit", async () => {
+    await api("POST", "/api/demo/reset");
+    const { status, json } = await api("POST", "/api/statements/upload", {
+      companyId: "cmp_teknoyildiz",
+      useDemoStatement: true,
+    });
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.ok, true);
+    assert.equal(json.imported, 9);
+    assert.deepEqual(json.summary, {
+      totalTransactions: 9,
+      matched: 4,
+      possibleMatch: 1,
+      missingReceipt: 2,
+      personalCard331: 1,
+      cash100: 1,
+      resolvedKkeg: 0,
+      resolvedLost: 0,
+    });
+    assert.ok(json.transactions.every((t: any) => /^tx_\d+$/.test(t.id)));
+
+    const opet = txBy(json, "OPET");
+    assert.equal(opet.reconciliationStatus, "matched");
+    assert.equal(opet.matchedReceiptId, "rcp_1001");
+    assert.equal(opet.matchScore, 90);
+    assert.match(opet.matchReason, /Tutar birebir.*\+2 gün provizyon kayması.*satıcı eşleşti/);
+
+    const teknosa = txBy(json, "TEKNOSA");
+    assert.equal(teknosa.reconciliationStatus, "matched");
+    assert.equal(teknosa.matchedReceiptId, "rcp_1004");
+    assert.equal(teknosa.installmentInfo, "1/3");
+    assert.match(teknosa.matchReason, /Taksit 1\/3/);
+
+    const mega = txBy(json, "MEGA ELEKTRONIK");
+    assert.equal(mega.reconciliationStatus, "possible_match");
+    assert.equal(mega.matchedReceiptId, "rcp_1005");
+    assert.match(mega.matchReason, /Hatalı/);
+
+    const zara = txBy(json, "ZARA");
+    assert.deepEqual(
+      [zara.reconciliationStatus, zara.matchScore, zara.matchedReceiptId, zara.amount, zara.cardLast4, zara.installmentInfo],
+      ["missing_receipt", 0, null, 4850, "4821", null],
+    );
+
+    const sinema = txBy(json, "SINEMA");
+    assert.equal(sinema.reconciliationStatus, "personal_card_331");
+    assert.match(sinema.matchReason, /\*\*\*\*1111.*331/);
+
+    const nakit = txBy(json, "KALEM KIRTASIYE");
+    assert.equal(nakit.reconciliationStatus, "cash_100");
+    assert.equal(nakit.matchedReceiptId, "rcp_1008");
+
+    assert.equal(await missingCount("cmp_teknoyildiz"), 2);
+  });
+
+  test("diğer demo ekstreler: mükerrer fiş yerine orijinali eşleşir, işletme defterinde nakit/331 ayrılır", async () => {
+    const marmara = (await api("POST", "/api/statements/upload", { companyId: "cmp_marmara", useDemoStatement: "true" })).json;
+    assert.equal(txBy(marmara, "OPET HADIMKOY").matchedReceiptId, "rcp_1010");
+    assert.equal(txBy(marmara, "ANADOLU AKARYAKIT").reconciliationStatus, "possible_match");
+    assert.deepEqual(
+      [marmara.summary.matched, marmara.summary.possibleMatch, marmara.summary.missingReceipt],
+      [3, 1, 2],
+    );
+
+    const bogazici = (await api("POST", "/api/statements/upload", { companyId: "cmp_bogazici", useDemoStatement: true })).json;
+    assert.equal(txBy(bogazici, "ANADOLU TOPTAN").reconciliationStatus, "cash_100");
+    assert.equal(txBy(bogazici, "ANADOLU TOPTAN").matchedReceiptId, "rcp_1020");
+    assert.equal(txBy(bogazici, "MARKET").reconciliationStatus, "personal_card_331");
+    assert.equal(txBy(bogazici, "KAHVE CEKIRDEK").reconciliationStatus, "missing_receipt");
+    assert.equal(txBy(bogazici, "OPET BESIKTAS").reconciliationStatus, "matched");
+  });
+
+  test("fiş reddedilince satır eksik belgeye düşer, tekrar onaylanınca eşleşir", async () => {
+    await api("PATCH", "/api/receipts/rcp_1001/decision", { decision: "rejected" });
+    assert.equal(await missingCount("cmp_teknoyildiz"), 3);
+    let rec = await api("GET", "/api/reconciliation?companyId=cmp_teknoyildiz");
+    assert.equal(rec.status, 200);
+    assert.equal(txBy(rec.json, "OPET").reconciliationStatus, "missing_receipt");
+
+    await api("PATCH", "/api/receipts/rcp_1001/decision", { decision: "approved" });
+    rec = await api("GET", "/api/reconciliation?companyId=cmp_teknoyildiz");
+    assert.equal(txBy(rec.json, "OPET").reconciliationStatus, "matched");
+    assert.equal(await missingCount("cmp_teknoyildiz"), 2);
+  });
+
+  test("yeni yüklenen fiş ekstredeki eksik belge satırını kapatır", async () => {
+    const { scenarioDraft, todayInIstanbul } = await import("../src/core/mockCore.js");
+    const { createHash } = await import("node:crypto");
+    const company = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === "cmp_marmara");
+    const png = uniquePng();
+    const today = todayInIstanbul();
+    const expected = scenarioDraft("fuel", company, createHash("sha256").update(png).digest("hex"), today);
+    const gross = expected.lineItems[0].grossAmount;
+
+    const csv = `date,description,amount,cardLast4,installmentInfo,paymentType\n${today},OPET TEST ISTASYONU,${gross.toFixed(2)},9014,,company_card\n`;
+    const up = await uploadCsv("cmp_marmara", csv);
+    assert.equal(up.status, 200, JSON.stringify(up.json));
+    assert.equal(up.json.transactions[0].reconciliationStatus, "missing_receipt");
+    assert.equal(await missingCount("cmp_marmara"), 1);
+
+    const receipt = (await analyze({ companyId: "cmp_marmara" }, { data: png, name: "opet.png" })).json;
+    assert.equal(receipt.grandTotal, gross);
+    assert.equal(await missingCount("cmp_marmara"), 0); // analyze sonrası mutabakat kendiliğinden güncellendi
+    const rec = await api("GET", "/api/reconciliation?companyId=cmp_marmara");
+    assert.equal(rec.json.transactions[0].reconciliationStatus, "matched");
+    assert.equal(rec.json.transactions[0].matchedReceiptId, receipt.id);
+  });
+
+  test("Türk bankası CSV'si: BOM, ';', Türkçe başlık, ondalık virgül, gg.aa.yyyy, tırnak, iade, IBAN maskeleme", async () => {
+    const csv =
+      "﻿Tarih;Açıklama;Tutar;Kart No;Taksit;Ödeme Tipi\r\n" +
+      '05.12.2026;"OPET; ISTANBUL 142";2.400,00;**** **** **** 4821;;\r\n' +
+      "04.12.2026;TEKNOSA A.S. 1/3 TAKSIT;3.000,00;4821;;\r\n" +
+      "06.12.2026;IADE ZARA;-4.850,00;4821;;\r\n" +
+      "31.02.2026;HATALI TARIH;100,00;4821;;\r\n" +
+      "07.12.2026;HAVALE TR12 0006 1005 1978 6457 8413 26 KIRA;15.000,00;;;Havale\r\n";
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", csv);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.imported, 3);
+    assert.equal(json.summary.totalTransactions, 3, "yeni ekstre öncekinin yerine geçer");
+    assert.equal(json.skipped.length, 2);
+
+    const opet = txBy(json, "OPET; ISTANBUL");
+    assert.equal(opet.amount, 2400);
+    assert.equal(opet.date, "2026-12-05");
+    assert.equal(opet.paymentType, "company_card");
+    assert.equal(opet.reconciliationStatus, "matched");
+
+    const teknosa = txBy(json, "TEKNOSA");
+    assert.equal(teknosa.installmentInfo, "1/3");
+    assert.equal(teknosa.reconciliationStatus, "matched");
+
+    const kira = txBy(json, "KIRA");
+    assert.equal(kira.paymentType, "bank_transfer");
+    assert.equal(kira.amount, 15000);
+    assert.equal(kira.description, "HAVALE TR** **** 1326 KIRA");
+  });
+
+  test("Windows-1254 (Türkçe Excel) kodlu CSV okunur", async () => {
+    const cp1254 = Buffer.concat([
+      Buffer.from("Tarih;A", "latin1"),
+      Buffer.from([0xe7, 0xfd]), // "çı" (Windows-1254)
+      Buffer.from("klama;Tutar\r\n05.12.2026;OPET ", "latin1"),
+      Buffer.from([0xdd, 0x53, 0x54, 0x41, 0x4e, 0x42, 0x55, 0x4c]), // "İSTANBUL"
+      Buffer.from(";2400,00\r\n", "latin1"),
+    ]);
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", cp1254);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.transactions[0].description, "OPET İSTANBUL");
+    assert.equal(json.transactions[0].amount, 2400);
+  });
+
+  test("doğrulama hataları", async () => {
+    assert.equal((await uploadCsv(undefined, "date,description,amount\n")).status, 400);
+    assert.equal((await uploadCsv("cmp_yok", "date,description,amount\n")).status, 404);
+    assert.equal((await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz" })).status, 400);
+
+    const noHeader = await uploadCsv("cmp_teknoyildiz", "tarih,tutar\n2026-12-05,100\n");
+    assert.equal(noHeader.status, 400);
+    assert.match(noHeader.json.message, /zorunlu sütunlar eksik \(description\)/);
+
+    const noRows = await uploadCsv("cmp_teknoyildiz", "date,description,amount\nbozuk,X,abc\n");
+    assert.equal(noRows.status, 400);
+
+    assert.equal((await api("GET", "/api/reconciliation")).status, 400);
+    assert.equal((await api("GET", "/api/reconciliation?companyId=cmp_yok")).status, 404);
+
+    await api("POST", "/api/companies", { name: "Demo Ekstresiz A.Ş.", vkn: "5554443332", naceCode: "47.11", ledgerType: "bilanco" });
+    const noDemo = await api("POST", "/api/statements/upload", { companyId: "cmp_demo", useDemoStatement: true });
+    assert.equal(noDemo.status, 404);
+    const empty = await api("GET", "/api/reconciliation?companyId=cmp_demo");
+    assert.deepEqual(empty.json.transactions, []);
+    assert.equal(empty.json.summary.totalTransactions, 0);
   });
 });

@@ -122,6 +122,54 @@ export interface StoredReceipt extends ReceiptAnalysisResult {
   decidedAt: string | null;
 }
 
+// ---- Banka & kredi kartı ekstre mutabakatı (API_CONTRACT.md §4) ----
+
+export type ReconciliationStatus =
+  | "matched"
+  | "possible_match"
+  | "missing_receipt"
+  | "personal_card_331"
+  | "cash_100"
+  | "resolved_kkeg"
+  | "resolved_lost";
+
+/** Mükellefin WhatsApp butonlarıyla verdiği, eşleştirmenin ezemeyeceği kararlar. */
+export type ReconciliationResolution = "resolved_kkeg" | "resolved_lost";
+
+export type StatementPaymentType = "company_card" | "personal_card" | "bank_transfer" | "cash";
+
+export interface StatementTransaction {
+  id: string;
+  date: string;
+  description: string;
+  amount: number;
+  cardLast4: string | null;
+  installmentInfo: string | null;
+  /** Sözleşmeye ek: CSV'deki veya karttan çıkarılan ödeme tipi. */
+  paymentType: StatementPaymentType;
+  reconciliationStatus: ReconciliationStatus;
+  matchScore: number;
+  matchedReceiptId: string | null;
+  matchReason: string;
+}
+
+export interface ReconciliationSummary {
+  totalTransactions: number;
+  matched: number;
+  possibleMatch: number;
+  missingReceipt: number;
+  personalCard331: number;
+  // Sözleşmeye ek (toplamın tutması için):
+  cash100: number;
+  resolvedKkeg: number;
+  resolvedLost: number;
+}
+
+export interface ReconciliationResult {
+  summary: ReconciliationSummary;
+  transactions: StatementTransaction[];
+}
+
 // ---- Kişi 2 ↔ Kişi 3 iç fonksiyon sözleşmesi (API_CONTRACT.md §7) ----
 
 export interface CoreCompany {

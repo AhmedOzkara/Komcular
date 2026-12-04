@@ -18,7 +18,7 @@ export const notFoundHandler: RequestHandler = (req, res) => {
 };
 
 const MULTER_MESSAGES: Partial<Record<multer.ErrorCode, string>> = {
-  LIMIT_FILE_SIZE: "Dosya çok büyük (en fazla 10 MB).",
+  LIMIT_FILE_SIZE: "Dosya çok büyük (fiş görseli en fazla 10 MB, ekstre CSV en fazla 2 MB).",
   LIMIT_FILE_COUNT: "Tek seferde yalnızca bir dosya yüklenebilir.",
   LIMIT_UNEXPECTED_FILE: "Beklenmeyen dosya alanı; görsel 'file' alanında gönderilmeli.",
 };

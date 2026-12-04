@@ -5,6 +5,7 @@ import { config } from "../config";
 import { analyzeReceipt } from "../core/adapter";
 import { toCoreCompany } from "../db";
 import { HttpError, badRequest, notFound } from "../http";
+import { reconcileCompany } from "../reconcile";
 import {
   bulkApprove,
   companyIdExists,
@@ -72,6 +73,7 @@ receiptsRouter.post("/analyze", upload.single("file"), async (req, res) => {
   }
 
   const receipt = createReceipt({ analysis, companyId: company.id, source, imageHash, image: file.buffer, ext: image.ext });
+  reconcileCompany(company.id); // yeni fiş, ekstredeki "eksik belge" satırını kapatabilir
   res.json(receipt);
 });
 
@@ -109,6 +111,7 @@ receiptsRouter.patch("/:id/decision", (req, res) => {
 
   const updated = decideReceipt(req.params.id, decision, body.overrideKkeg === true, note ?? null);
   if (!updated) throw notFound(`Fiş bulunamadı: ${req.params.id}`);
+  reconcileCompany(updated.companyId); // reddedilen fiş eşleşme adayı olmaktan çıkar
   res.json(updated);
 });
 

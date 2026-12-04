@@ -1,0 +1,7 @@
+date,description,amount,cardLast4,installmentInfo,paymentType
+2026-12-03,OPET HADIMKOY,6000.00,9014,,company_card
+2026-12-03,ANADOLU AKARYAKIT SILIVRI,14250.00,9014,,company_card
+2026-12-01,BOGAZ BALIK RESTORAN,1840.00,9014,,company_card
+2026-12-01,MARMARA OTOYOL ISLETME,3600.00,,,bank_transfer
+2026-12-04,ERCAN OTO LASTIK,7400.00,9014,,company_card
+2026-12-05,HGS BAKIYE YUKLEME,500.00,9014,,company_card
