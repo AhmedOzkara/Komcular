@@ -114,6 +114,18 @@ export interface ReceiptAnalysisResult {
   journalEntries: JournalEntry[];
   whatsappAutoReply: string;
   createdAt: string;
+  /** #15 (isteğe bağlı): fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
+  extractionMethod?: ExtractionMethod;
+  /** #15 (isteğe bağlı): yapay zekâ kullanım bilgisi; karekoddan okunduysa null. */
+  aiUsage?: AiUsage | null;
+}
+
+export type ExtractionMethod = "qr" | "ai" | "qr+ai";
+
+export interface AiUsage {
+  promptTokens: number;
+  completionTokens: number;
+  latencyMs: number;
 }
 
 /** API'nin döndürdüğü fiş: sözleşmedeki alanlar + müşavir kararı için eklenen iki alan. */
