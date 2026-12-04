@@ -11,6 +11,7 @@ import { LEDGER_LABEL } from "@/lib/labels";
 import { useApp } from "./app-provider";
 import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
+import { NewReceiptWatcher } from "./new-receipt-watcher";
 import { Button, ErrorBanner, Spinner } from "./ui";
 
 interface NavItem {
@@ -65,6 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={() => setPaletteOpen(true)} />
+        <NewReceiptWatcher />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} links={NAV.map(({ href, label, icon }) => ({ href, label, icon }))} />
         <main id="icerik" tabIndex={-1} className="odak-kapsayici mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
           {companiesError && <ErrorBanner message={`Mükellefler yüklenemedi: ${companiesError}`} onRetry={refresh} />}
