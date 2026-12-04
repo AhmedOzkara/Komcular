@@ -11,6 +11,14 @@ process.on("uncaughtException", (err) => {
   console.error("[api] Yakalanmamış hata:", err.message);
 });
 
+/** Gerçek core yüklendi ama Muse ayarları eksik/örnek değerdeyse her fiş 502 döner; bunu açılışta söyle. */
+function museConfigProblem(): string | null {
+  if (!process.env.MUSE_GLIMMER_API_KEY?.trim()) return "MUSE_GLIMMER_API_KEY boş";
+  const url = process.env.MUSE_GLIMMER_API_URL?.trim() ?? "";
+  if (/\bexample\.(com|org|net)\b/i.test(url)) return `MUSE_GLIMMER_API_URL örnek değerde (${url})`;
+  return null;
+}
+
 async function main() {
   const seeded = ensureSeeded();
   const adapter = await initCoreAdapter();
@@ -26,6 +34,10 @@ async function main() {
     console.log(
       `[api] Fiş analizi: ${adapter === "core" ? `services/core (${config.coreModulePath})` : "GEÇİCİ MOCK adapter"}`,
     );
+    const problem = adapter === "core" ? museConfigProblem() : null;
+    if (problem) {
+      console.warn(`[api] UYARI: ${problem}; fiş analizleri 502 dönecek. .env'i doldurun veya CORE_MODE=mock ile başlatın.`);
+    }
   });
 }
 

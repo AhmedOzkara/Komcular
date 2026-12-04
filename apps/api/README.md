@@ -42,7 +42,7 @@ Aynı görsel aynı şirkete ikinci kez yüklenirse `DUPLICATE_RECEIPT` ile `inv
 ### Gerçek core ile çalışma
 
 - Gerçek core `MUSE_GLIMMER_API_URL`, `MUSE_GLIMMER_API_KEY` ve `MUSE_GLIMMER_MODEL` değerlerini kök `.env`'den okur.
-- Bu değerler `.env.example`'daki yer tutucular olarak kalırsa her fiş analizi `502` döner. Gerçek anahtar gelene kadar `.env`'ye `CORE_MODE=mock` ekleyin.
+- Bu değerler `.env.example`'daki yer tutucular olarak kalırsa her fiş analizi `502` döner. Gerçek anahtar gelene kadar `.env`'ye `CORE_MODE=mock` ekleyin. Sunucu bu durumu açılışta `[api] UYARI: …` satırıyla bildirir.
 - **İşletme defteri:** Core bu mükellefler için `journalEntries` alanını boş bırakır ve tutarları satır bazında `defterBeyanEntries` alanında döner. Adapter bunları mock ile aynı `DB.GIDER.*` / `DB.KDV.*` / `DB.KKEG` / `DB.ODEME` kayıtlarına çevirir. Tutarlar core'dan olduğu gibi alınır ve kayıt Borç = Alacak dengelidir; böylece işletme fişleri de aktarılabilir.
 - **Entegrasyon testi (`test/core-integration.test.ts`):** Gerçek `services/core` kodunu, yerel sahte bir Muse Glimmer sunucusuyla uçtan uca çalıştırır; kota harcanmaz. `services/core` yoksa test atlanır. Test edilenler:
   - Analiz, kayıt ve aktarım zinciri
