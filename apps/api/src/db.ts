@@ -194,6 +194,7 @@ export interface NewWhatsAppMessage {
   transactionId?: string | null;
   delivery: WhatsAppDelivery;
   waMessageId?: string | null;
+  deliveryError?: string | null;
   createdAt?: string;
 }
 
@@ -211,13 +212,13 @@ export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
     receiptId: m.receiptId ?? null,
     transactionId: m.transactionId ?? null,
     delivery: m.delivery,
-    deliveryError: null,
+    deliveryError: m.deliveryError ?? null,
   };
   db.prepare(
     `INSERT INTO whatsapp_messages (seq, id, company_id, direction, text, buttons, image_url, receipt_id,
-                                    transaction_id, delivery, wa_message_id, created_at)
+                                    transaction_id, delivery, wa_message_id, delivery_error, created_at)
      VALUES (@seq, @id, @companyId, @direction, @text, @buttons, @imageUrl, @receiptId,
-             @transactionId, @delivery, @waMessageId, @createdAt)`,
+             @transactionId, @delivery, @waMessageId, @deliveryError, @createdAt)`,
   ).run({
     ...message,
     seq: next,

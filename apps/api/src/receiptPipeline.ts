@@ -45,6 +45,7 @@ export async function analyzeAndStoreReceipt(args: {
       args.fileName,
     );
   } catch (err) {
+    if (err instanceof HttpError) throw err; // ör. Muse sırası dolu → 503
     console.error("[core] Fiş analizi başarısız:", err instanceof Error ? err.message : String(err));
     throw new HttpError(502, "Fiş analizi şu an yapılamadı (AI servisi yanıt vermedi). Lütfen tekrar deneyin.");
   }

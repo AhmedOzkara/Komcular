@@ -18,6 +18,8 @@ Ortam değişkenleri kök `.env` dosyasından okunur (`apps/api/.env` varsa önc
 | `MOCK_LATENCY_MS` | `700` | Mock analiz gecikmesi (UI'daki yükleme durumu görünsün diye) |
 | `CORS_ORIGINS` | — | Localhost dışındaki frontend originleri, virgülle (`*` = herkes) |
 | `UPLOADS_DIR` | `uploads` | Fiş görsellerinin kaydedildiği klasör (`/uploads/...` altında servis edilir) |
+| `MUSE_MAX_CONCURRENCY` | `2` | Aynı anda en fazla kaç Muse Glimmer analizi çalışır. Fazlası sırayla (FIFO) bekler. Web yükleme ve WhatsApp aynı sırayı kullanır. Aynı görsel tekrar gelirse sıraya girmez ve Muse'a hiç gitmez. |
+| `MUSE_QUEUE_TIMEOUT_MS` | `60000` | Sırada bekleme üst sınırı. Aşılırsa `503` döner: "Şu an çok fazla fiş işleniyor…" |
 
 ## Mock core (geçici)
 
