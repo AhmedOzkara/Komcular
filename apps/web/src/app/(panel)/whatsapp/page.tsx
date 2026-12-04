@@ -16,15 +16,14 @@ import {
   SendHorizontal,
   ShieldCheck,
   Video,
-  Webhook,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { MockScenarioSelect, validateImage } from "@/components/receipts/receipt-uploader";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, ReceiptStatusBadge } from "@/components/ui";
-import { API_URL, USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
+import { USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
 import { cn, formatDate, formatTL, formatTime } from "@/lib/format";
 import { RECEIPT_STATUS } from "@/lib/labels";
@@ -181,24 +180,21 @@ export default function WhatsappPage() {
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-slate-900">WhatsApp</h1>
-          <p className="mt-1 max-w-3xl text-[15px] text-slate-600">
-            Telefon görünümü <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ıdır: fiş fotoğrafı gönderin, otomatik uyarıları ve 3 hızlı
-            yanıt butonunu deneyin.
-          </p>
-        </div>
-        <Badge tone={health?.whatsappConfigured ? "good" : "warning"} icon={Webhook}>
-          {health?.whatsappConfigured ? "WhatsApp Cloud API bağlı" : "Simülatör modu"}
-        </Badge>
-      </div>
+      <PageHeader
+        title="WhatsApp"
+        description={
+          <>
+            Soldaki telefon, <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ı gibi çalışır ({formatPhone(company.whatsappPhone)}). Fiş
+            fotoğrafı gönderin; DefterdarAI fişi kontrol edip otomatik yanıt verir.
+            {!health?.whatsappConfigured && " Bu ekran bir denemedir, gerçek mesaj gönderilmez."}
+          </>
+        }
+      />
 
       {logMissing ? (
-        <NoticeBanner title="Mesaj günlüğü backend'de henüz hazır değil">
-          Fiş fotoğrafı gönderme çalışır; otomatik yanıt bu sekmede yerel olarak gösterilir. “WhatsApp&apos;tan Sor” ve hızlı yanıt butonları için
-          backend&apos;e <code className="font-mono">GET /api/whatsapp/messages</code>, <code className="font-mono">request-via-whatsapp</code> ve{" "}
-          <code className="font-mono">simulate-button</code> uçları eklenmeli.
+        <NoticeBanner title="Mesaj geçmişi sunucuda henüz hazır değil">
+          Fiş fotoğrafı gönderebilirsiniz; yanıt bu sekmede gösterilir. “WhatsApp&apos;tan sor” ve hızlı yanıt düğmeleri sunucu tarafı
+          tamamlanınca çalışacak.
         </NoticeBanner>
       ) : (
         messagesQuery.error && <ErrorBanner message={messagesQuery.error} onRetry={messagesQuery.reload} />
@@ -267,7 +263,7 @@ export default function WhatsappPage() {
                           <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:120ms]" />
                           <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:240ms]" />
                         </span>
-                        Muse Glimmer fişi okuyor…
+                        DefterdarAI fişi okuyor…
                       </div>
                     </div>
                   </>
@@ -355,14 +351,14 @@ export default function WhatsappPage() {
           <Card>
             <CardHeader
               icon={FileX}
-              title="Eksik belgeler · WhatsApp'tan sor"
-              description="Ekstrede görünen ama fişi gelmeyen harcamalar için 3 butonlu mesaj gönderin"
+              title="Fişi gelmeyen harcamalar"
+              description="Mükellefe sorun; cevabı telefondaki düğmelerle verir."
             />
             {transactions.length === 0 ? (
               <EmptyState
                 icon={FileX}
                 title="Ekstre yüklenmedi"
-                description="Eksik belgeleri görmek için önce Ekstre Kontrolü ekranından demo ekstreyi yükleyin."
+                description="Fişi gelmeyen harcamaları görmek için önce Ekstre Kontrolü ekranından ekstre yükleyin."
                 action={
                   <Link href="/mutabakat" className="font-semibold text-brand-700 hover:underline">
                     Ekstre Kontrolü’ne git →
@@ -378,12 +374,12 @@ export default function WhatsappPage() {
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold">{tx.description}</p>
                       <p className="text-sm text-slate-500">
-                        {formatDate(tx.date)} · ****{tx.cardLast4 ?? "—"} · <span className="font-mono">{tx.id}</span>
+                        {formatDate(tx.date)} · {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : "Nakit"}
                       </p>
                     </div>
                     <span className="font-semibold tabular">{formatTL(tx.amount)}</span>
                     <Button size="sm" variant="success" icon={MessageCircle} loading={asking === tx.id} disabled={asking !== null} onClick={() => ask(tx.id)}>
-                      WhatsApp&apos;tan Sor
+                      WhatsApp&apos;tan sor
                     </Button>
                   </li>
                 ))}
@@ -394,10 +390,8 @@ export default function WhatsappPage() {
           <Card>
             <CardHeader
               icon={ScrollText}
-              title="Mesaj Günlüğü"
-              description={
-                logMissing ? "Yerel günlük (backend ucu yok) · en yeni üstte" : "GET /api/whatsapp/messages · en yeni üstte · 3 sn'de bir yenilenir"
-              }
+              title="Mesaj geçmişi"
+              description="En yeni mesaj en üstte."
               actions={<Badge tone="neutral">{messages.length} mesaj</Badge>}
             />
             {messages.length === 0 ? (
@@ -424,13 +418,7 @@ export default function WhatsappPage() {
                         <td className="px-5 py-2.5 align-top text-sm text-slate-800">
                           {m.text}
                           {m.buttons && m.buttons.length > 0 && (
-                            <span className="mt-1 flex flex-wrap gap-1">
-                              {m.buttons.map((b) => (
-                                <span key={b.id} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-slate-600">
-                                  {b.id}
-                                </span>
-                              ))}
-                            </span>
+                            <span className="mt-1 block text-gri-600">Düğmeler: {m.buttons.map((b) => b.label).join(" · ")}</span>
                           )}
                         </td>
                       </tr>
@@ -441,24 +429,6 @@ export default function WhatsappPage() {
             )}
           </Card>
 
-          <Card className="p-5">
-            <div className="grid gap-4 text-[15px] sm:grid-cols-3">
-              <div>
-                <p className="text-sm text-slate-500">Mükellef numarası</p>
-                <p className="font-semibold tabular">{formatPhone(company.whatsappPhone)}</p>
-              </div>
-              <div>
-                <p className="text-sm text-slate-500">Webhook</p>
-                <p className="truncate font-mono text-sm">{API_URL}/api/webhook/whatsapp</p>
-              </div>
-              <div>
-                <p className="text-sm text-slate-500">Bağlantı</p>
-                <p className="font-semibold">
-                  {health?.whatsappConfigured ? "Meta WhatsApp Cloud API" : USE_MOCK ? "Tarayıcı içi mock" : "Simülatör (DB log)"}
-                </p>
-              </div>
-            </div>
-          </Card>
         </div>
       </div>
     </>

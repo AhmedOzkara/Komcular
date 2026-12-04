@@ -5,6 +5,7 @@ import {
   BookOpenCheck,
   Bot,
   Car,
+  ChevronDown,
   CircleCheck,
   Info,
   MessageCircle,
@@ -17,7 +18,7 @@ import {
 import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatTL, round2 } from "@/lib/format";
-import { CATEGORY_LABEL, DOCUMENT_LABEL, LEDGER_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
+import { CATEGORY_LABEL, DOCUMENT_LABEL, PAYMENT_LABEL, SOURCE_LABEL, labelOf } from "@/lib/labels";
 import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, ReceiptStatusBadge } from "../ui";
@@ -80,7 +81,6 @@ function DrawerHeader({ receipt, onClose }: { receipt: ReceiptAnalysisResult; on
         <p className="mt-1 text-[15px] text-slate-600">
           {labelOf(DOCUMENT_LABEL, receipt.documentType)} · No {receipt.receiptNo || "—"} · {formatDate(receipt.receiptDate)} ·{" "}
           <span className="font-semibold text-slate-900 tabular">{formatTL(receipt.grandTotal)}</span>
-          <span className="text-slate-400"> · {receipt.id}</span>
         </p>
       </div>
       <button
@@ -133,7 +133,7 @@ function MetaList({ receipt, company }: { receipt: ReceiptAnalysisResult; compan
       receipt.cardLast4 ? (
         <span>
           ****{receipt.cardLast4}{" "}
-          <span className={cn("text-sm", companyCard ? "text-emerald-700" : "text-violet-700")}>
+          <span className={cn("text-sm", companyCard ? "text-basari-yazi" : "text-lacivert-700")}>
             ({companyCard ? "şirket kartı" : "şahsi kart"})
           </span>
         </span>
@@ -141,9 +141,7 @@ function MetaList({ receipt, company }: { receipt: ReceiptAnalysisResult; compan
         "—"
       ),
     ],
-    ["Kaynak", labelOf(SOURCE_LABEL, receipt.source)],
-    ["Yüklenme", formatDateTime(receipt.createdAt)],
-    ["Defter", LEDGER_LABEL[company.ledgerType]],
+    ["Nereden geldi", labelOf(SOURCE_LABEL, receipt.source)],
   ];
 
   return (
@@ -158,34 +156,31 @@ function MetaList({ receipt, company }: { receipt: ReceiptAnalysisResult; compan
       </dl>
       <div className="mt-3">
         <div className="flex items-center justify-between text-sm">
-          <span className="text-slate-500">Okunabilirlik skoru</span>
+          <span className="text-slate-500">Fotoğraf netliği</span>
           <span className="font-semibold tabular">%{readability}</span>
         </div>
         <div className="mt-1.5 h-2 rounded-full bg-slate-100">
           <div
-            className={cn("h-2 rounded-full", readability < 55 ? "bg-red-600" : readability < 80 ? "bg-amber-500" : "bg-emerald-600")}
+            className={cn("h-2 rounded-full", readability < 55 ? "bg-hata-dolgu" : readability < 80 ? "bg-uyari-dolgu" : "bg-basari-dolgu")}
             style={{ width: `${readability}%` }}
           />
         </div>
       </div>
-      <p className="mt-3 truncate font-mono text-xs text-slate-400" title={receipt.imageHash}>
-        {receipt.imageHash}
-      </p>
     </div>
   );
 }
 
 const FLAG_STYLE: Record<string, { icon: typeof Info; className: string }> = {
-  error: { icon: OctagonX, className: "border-red-200 bg-red-50 text-red-900 [&_svg]:text-red-700" },
-  warning: { icon: TriangleAlert, className: "border-amber-300 bg-amber-50 text-amber-950 [&_svg]:text-amber-600" },
-  info: { icon: Info, className: "border-blue-200 bg-blue-50 text-blue-950 [&_svg]:text-blue-700" },
+  error: { icon: OctagonX, className: "border-hata-cizgi bg-hata-zemin text-hata-yazi [&_svg]:text-hata-dolgu" },
+  warning: { icon: TriangleAlert, className: "border-uyari-cizgi bg-uyari-zemin text-uyari-yazi [&_svg]:text-uyari-dolgu" },
+  info: { icon: Info, className: "border-bilgi-cizgi bg-bilgi-zemin text-bilgi-yazi [&_svg]:text-bilgi-dolgu" },
 };
 
 function Flags({ flags }: { flags: ReceiptFlag[] }) {
   if (flags.length === 0) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[15px] text-emerald-900">
-        <CircleCheck className="size-5 text-emerald-700" aria-hidden /> Mevzuat kontrollerinde uyarı bulunmadı.
+      <div className="flex items-center gap-2 rounded-xl border border-basari-cizgi bg-basari-zemin px-4 py-3 text-[15px] text-basari-yazi">
+        <CircleCheck className="size-5 text-basari-dolgu" aria-hidden /> Vergi kurallarına uygun, sorun bulunmadı.
       </div>
     );
   }
@@ -197,10 +192,9 @@ function Flags({ flags }: { flags: ReceiptFlag[] }) {
         return (
           <li key={`${f.code}-${i}`} className={cn("flex items-start gap-3 rounded-xl border px-4 py-3", style.className)}>
             <Icon className="mt-0.5 size-5 shrink-0" aria-hidden />
-            <div className="min-w-0">
-              <p className="font-mono text-xs font-bold tracking-wide opacity-80">{f.code}</p>
-              <p className="text-[15px] font-medium">{f.message}</p>
-            </div>
+            <p className="min-w-0 text-[15px] font-medium" title={f.code}>
+              {f.message}
+            </p>
           </li>
         );
       })}
@@ -211,8 +205,8 @@ function Flags({ flags }: { flags: ReceiptFlag[] }) {
 function Explanation({ text }: { text: string }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <p className="flex items-center gap-2 text-[15px] font-bold text-brand-800">
-        <Bot className="size-4" aria-hidden /> Muse Glimmer + Vergi Motoru Gerekçesi
+      <p className="flex items-center gap-2 text-[15px] font-bold text-lacivert-800">
+        <Bot className="size-4" aria-hidden /> DefterdarAI&apos;ın açıklaması
       </p>
       <p className="mt-2 text-[15px] leading-relaxed text-slate-800">{text || "—"}</p>
     </div>
@@ -231,10 +225,39 @@ function SectionTitle({ icon: Icon, children, right }: { icon: typeof Info; chil
   );
 }
 
+/** Ayrıntı bölümü: başlığa tıklayınca açılır, ilk bakışta sade görünüm. */
+function Collapsible({
+  icon: Icon,
+  title,
+  right,
+  children,
+}: {
+  icon: typeof Info;
+  title: string;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="group overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+        <span className="flex items-center gap-2 text-base font-bold text-slate-900">
+          <Icon className="size-5 text-brand-700" aria-hidden />
+          {title}
+        </span>
+        <span className="flex items-center gap-2">
+          {right}
+          <ChevronDown className="size-5 text-slate-500 transition-transform group-open:rotate-180" aria-hidden />
+        </span>
+      </summary>
+      <div className="border-t border-slate-100">{children}</div>
+    </details>
+  );
+}
+
 function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <SectionTitle icon={BookOpenCheck}>Satır Bazlı Kalemler</SectionTitle>
+      <SectionTitle icon={BookOpenCheck}>Fişteki kalemler</SectionTitle>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-[15px]">
           <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
@@ -251,7 +274,7 @@ function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
             {receipt.lineItems.map((l, i) => {
               const partial = !l.isKkeg && l.kkegRatio > 0;
               return (
-                <tr key={i} className={cn(l.isKkeg && "bg-red-50/60")}>
+                <tr key={i} className={cn(l.isKkeg && "bg-hata-zemin/60")}>
                   <td className="px-4 py-3 align-top">
                     <p className="font-semibold text-slate-900">{l.description}</p>
                     <p className="text-xs text-slate-500">{labelOf(CATEGORY_LABEL, String(l.category))}</p>
@@ -303,16 +326,16 @@ function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
 function SplitSummary({ receipt }: { receipt: ReceiptAnalysisResult }) {
   const total = receipt.grandTotal;
   const parts = [
-    { key: "expense", label: "Gider matrahı (770)", value: receipt.deductibleExpense, color: "bg-split-expense" },
+    { key: "expense", label: "Gider (770)", value: receipt.deductibleExpense, color: "bg-split-expense" },
     { key: "vat", label: "İndirilecek KDV (191)", value: receipt.deductibleVat, color: "bg-split-vat" },
-    { key: "kkeg", label: "KKEG (689)", value: receipt.kkegTotal, color: "bg-split-kkeg" },
+    { key: "kkeg", label: "Gider yazılamaz · KKEG (689)", value: receipt.kkegTotal, color: "bg-split-kkeg" },
   ];
   const binek = receipt.lineItems.some((l) => !l.isKkeg && l.kkegRatio > 0 && l.kkegRatio < 1);
   const sum = parts.reduce((s, p) => s + p.value, 0);
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <SectionTitle icon={Scale}>{binek ? "%70 / %30 Matrah + KDV Ayrımı (KDVK Md. 30/d)" : "Gider / KDV / KKEG Ayrımı"}</SectionTitle>
+      <SectionTitle icon={Scale}>{binek ? "Binek araç: %70 gider, %30 gider yazılamaz" : "Tutarın dağılımı"}</SectionTitle>
       <div className="p-4">
         {receipt.status === "invalid" || sum <= 0 ? (
           <p className="text-[15px] text-slate-600">Hatalı belgelerde vergi ayrımı yapılmaz; mükelleften düzeltilmiş belge beklenir.</p>
@@ -365,10 +388,10 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
   const balanced = entries.length > 0 && Math.abs(debit - credit) < 0.005;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <SectionTitle
-        icon={BookOpenCheck}
-        right={
+    <Collapsible
+      icon={BookOpenCheck}
+      title="Muhasebe kaydı (TDHP yevmiye)"
+      right={
           entries.length > 0 &&
           (balanced ? (
             <Badge tone="good" icon={CircleCheck}>
@@ -379,10 +402,8 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
               Dengesiz kayıt
             </Badge>
           ))
-        }
-      >
-        TDHP Yevmiye Fişi
-      </SectionTitle>
+      }
+    >
       {entries.length === 0 ? (
         <p className="p-4 text-[15px] text-slate-600">
           Bu belge için yevmiye kaydı üretilmedi{receipt.status === "invalid" ? " (Hatalı belge)." : "."}
@@ -400,7 +421,7 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {entries.map((e, i) => (
-                <tr key={i} className={cn(e.accountCode.startsWith("689") && "bg-orange-50/60")}>
+                <tr key={i} className={cn(e.accountCode.startsWith("689") && "bg-uyari-zemin/60")}>
                   <td className="px-4 py-2.5 font-mono font-semibold">{e.accountCode}</td>
                   <td className={cn("px-3 py-2.5", e.credit > 0 && "pl-8")}>{e.accountName}</td>
                   <td className="px-3 py-2.5 text-right tabular">{e.debit ? formatTL(e.debit) : ""}</td>
@@ -420,7 +441,7 @@ function JournalTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
           </table>
         </div>
       )}
-    </div>
+    </Collapsible>
   );
 }
 
@@ -431,10 +452,7 @@ function DefterBeyanTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
     ["KKEG (gider yazılmaz)", receipt.kkegTotal],
   ] as const;
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <SectionTitle icon={BookOpenCheck} right={<Badge tone="violet">İşletme Defteri</Badge>}>
-        Defter-Beyan Gider Özeti
-      </SectionTitle>
+    <Collapsible icon={BookOpenCheck} title="Defter-Beyan Gider Özeti" right={<Badge tone="violet">İşletme Defteri</Badge>}>
       {receipt.status === "invalid" ? (
         <p className="p-4 text-[15px] text-slate-600">Hatalı belge Defter-Beyan&apos;a aktarılmaz.</p>
       ) : (
@@ -465,20 +483,17 @@ function DefterBeyanTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
           </tfoot>
         </table>
       )}
-    </div>
+    </Collapsible>
   );
 }
 
 function WhatsappPreview({ text }: { text: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <p className="flex items-center gap-2 text-[15px] font-bold text-emerald-800">
-        <MessageCircle className="size-4" aria-hidden /> Mükellefe giden WhatsApp yanıtı
-      </p>
-      <div className="wa-wallpaper mt-3 rounded-lg p-3">
+    <Collapsible icon={MessageCircle} title="Mükellefe giden WhatsApp mesajı">
+      <div className="wa-wallpaper m-4 rounded-lg p-3">
         <p className="max-w-[85%] rounded-lg rounded-tl-none bg-white px-3 py-2 text-[15px] text-slate-900 shadow-sm">{text}</p>
       </div>
-    </div>
+    </Collapsible>
   );
 }
 

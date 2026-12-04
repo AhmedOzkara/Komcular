@@ -40,13 +40,13 @@ export const RECEIPT_STATUS: Record<ReceiptStatus, { label: string; tone: Tone; 
 };
 
 export const RECON_STATUS: Record<ReconciliationStatus, { label: string; tone: Tone }> = {
-  matched: { label: "Otomatik Mutabık", tone: "good" },
-  possible_match: { label: "Olası Eşleşme", tone: "warning" },
-  missing_receipt: { label: "Eksik Belge", tone: "critical" },
-  personal_card_331: { label: "Şahsi Kart · 331", tone: "violet" },
-  cash_100: { label: "Nakit · 100 Kasa", tone: "neutral" },
-  resolved_kkeg: { label: "Şahsi Harcama / KKEG", tone: "serious" },
-  resolved_lost: { label: "Fiş Kayıp", tone: "neutral" },
+  matched: { label: "Eşleşti", tone: "good" },
+  possible_match: { label: "Kontrol edin", tone: "warning" },
+  missing_receipt: { label: "Fişi yok", tone: "critical" },
+  personal_card_331: { label: "Şahsi kart (331)", tone: "violet" },
+  cash_100: { label: "Nakit (100 Kasa)", tone: "neutral" },
+  resolved_kkeg: { label: "Şahsi harcama (KKEG)", tone: "serious" },
+  resolved_lost: { label: "Fiş kayıp", tone: "neutral" },
 };
 
 export const LEDGER_LABEL: Record<LedgerType, string> = {

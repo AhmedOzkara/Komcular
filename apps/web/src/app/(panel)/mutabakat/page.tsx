@@ -1,24 +1,32 @@
 "use client";
 
-import { ArrowLeftRight, Download, FileSpreadsheet, FileUp, Landmark, MessageCircle, Send, Sparkles } from "lucide-react";
+import { CircleCheck, Download, Eye, FileSpreadsheet, FileUp, FileX, Landmark, MessageCircle, Send, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, RECON_ICONS, ReconStatusBadge, Spinner } from "@/components/ui";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReconStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText, saveFile } from "@/lib/api";
 import { cn, formatDate, formatTL } from "@/lib/format";
-import { RECON_STATUS, TONE_CLASSES, TONE_ICON_CLASSES } from "@/lib/labels";
+import { TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
 import type { ReconciliationStatus, ReconciliationTransaction } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
-type Filter = "all" | ReconciliationStatus;
+/** Sade filtre grupları: 7 teknik durum yerine 4 anlaşılır grup + tümü. */
+type Filter = "all" | "matched" | "check" | "missing" | "other";
 
-const SUMMARY_TILES: Array<{ status: ReconciliationStatus; hint: string }> = [
-  { status: "matched", hint: "Tutar + ±3 gün + satıcı eşleşti" },
-  { status: "possible_match", hint: "Müşavir onayı gerekli" },
-  { status: "missing_receipt", hint: "WhatsApp'tan sorulabilir" },
-  { status: "personal_card_331", hint: "Ortaklara Borçlar" },
-  { status: "cash_100", hint: "Ekstre aranmaz" },
+const GROUPS: Record<Exclude<Filter, "all">, ReconciliationStatus[]> = {
+  matched: ["matched"],
+  check: ["possible_match"],
+  missing: ["missing_receipt"],
+  other: ["personal_card_331", "cash_100", "resolved_kkeg", "resolved_lost"],
+};
+
+const TILES: Array<{ key: Filter; label: string; hint: string; tone: Tone }> = [
+  { key: "all", label: "Tüm harcamalar", hint: "Ekstre ve nakit fişler", tone: "neutral" },
+  { key: "matched", label: "Eşleşti", hint: "Fişi bulundu, sorun yok", tone: "good" },
+  { key: "check", label: "Kontrol edin", hint: "Benzer fiş var, emin değiliz", tone: "warning" },
+  { key: "missing", label: "Fişi yok", hint: "Mükellefe sorabilirsiniz", tone: "critical" },
+  { key: "other", label: "Diğer", hint: "Şahsi kart, nakit, yanıtlanan", tone: "neutral" },
 ];
 
 const SAMPLE_CSV = [
@@ -48,14 +56,9 @@ export default function ReconciliationPage() {
   const askedTx = new Set(
     (messages.data ?? []).flatMap((m) => (m.buttons ?? []).map((b) => b.id.split(":")[1]).filter(Boolean)),
   );
-  const count = (s: ReconciliationStatus) => transactions.filter((t) => t.reconciliationStatus === s).length;
-  const resolvedCount = count("resolved_kkeg") + count("resolved_lost");
-  const visible =
-    filter === "all"
-      ? transactions
-      : filter === "resolved_kkeg"
-        ? transactions.filter((t) => t.reconciliationStatus === "resolved_kkeg" || t.reconciliationStatus === "resolved_lost")
-        : transactions.filter((t) => t.reconciliationStatus === filter);
+  const inFilter = (f: Filter, s: ReconciliationStatus) => f === "all" || GROUPS[f].includes(s);
+  const count = (f: Filter) => transactions.filter((t) => inFilter(f, t.reconciliationStatus)).length;
+  const visible = transactions.filter((t) => inFilter(filter, t.reconciliationStatus));
 
   async function loadDemo() {
     if (!companyId) return;
@@ -98,7 +101,7 @@ export default function ReconciliationPage() {
       toast({
         tone: "success",
         title: "WhatsApp'tan soruldu",
-        description: `${tx.description} (${formatTL(tx.amount)}) için 3 hızlı yanıt butonlu mesaj gönderildi.`,
+        description: `${tx.description} (${formatTL(tx.amount)}) için mükellefe mesaj gönderildi.`,
       });
       refresh();
     } catch (e) {
@@ -111,10 +114,10 @@ export default function ReconciliationPage() {
   const statementActions = (
     <>
       <Button size="lg" icon={Sparkles} loading={busy === "demo"} disabled={busy !== null} onClick={loadDemo}>
-        Demo Ekstre Yükle
+        Örnek ekstre yükle
       </Button>
       <Button size="lg" variant="secondary" icon={FileUp} loading={busy === "csv"} disabled={busy !== null} onClick={() => fileRef.current?.click()}>
-        CSV Yükle
+        Ekstre dosyası yükle
       </Button>
       <input
         ref={fileRef}
@@ -134,14 +137,14 @@ export default function ReconciliationPage() {
     <>
       <PageHeader
         title="Ekstre Kontrolü"
-        description="Banka / kredi kartı ekstresi fişlerle otomatik eşleşir: ±3 gün provizyon kayması, taksitli harcamalar, nakit (100) ve şahsi kart (331) ayrımı."
+        description="Banka ve kart ekstresindeki harcamalar, gelen fişlerle otomatik eşleştirilir. Fişi olmayanları mükellefe WhatsApp'tan sorabilirsiniz."
         actions={statementActions}
       />
 
       {recon.error && <ErrorBanner message={recon.error} onRetry={recon.reload} />}
 
       {recon.loading ? (
-        <Spinner label="Mutabakat yükleniyor…" />
+        <Spinner label="Ekstre yükleniyor…" />
       ) : transactions.length === 0 ? (
         <Card>
           <EmptyState
@@ -149,14 +152,14 @@ export default function ReconciliationPage() {
             title="Henüz ekstre yüklenmedi"
             description={
               <>
-                {company.name} için banka / kredi kartı ekstresini CSV olarak yükleyin ya da tek tıkla demo ekstreyi kullanın. Beklenen
-                sütunlar: <code className="rounded bg-slate-100 px-1 text-sm">date,description,amount,cardLast4,installmentInfo,paymentType</code>
+                {company.name} için bankadan aldığınız ekstreyi (CSV) yükleyin ya da örnek ekstreyle deneyin. Dosyanın biçimini görmek
+                için örnek dosyayı indirebilirsiniz.
               </>
             }
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button size="lg" icon={Sparkles} loading={busy === "demo"} disabled={busy !== null} onClick={loadDemo}>
-                  Demo Ekstre Yükle
+                  Örnek ekstre yükle
                 </Button>
                 <Button
                   size="lg"
@@ -172,85 +175,51 @@ export default function ReconciliationPage() {
         </Card>
       ) : (
         <>
-          <div className="mb-5 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="flex items-center gap-2 text-sm font-semibold text-slate-600">
-                <ArrowLeftRight className="size-4 text-brand-700" aria-hidden /> Toplam işlem
-              </p>
-              <p className="mt-2 text-4xl font-bold tabular">{recon.data?.summary.totalTransactions ?? transactions.length}</p>
-              <p className="text-sm text-slate-500">{resolvedCount > 0 ? `${resolvedCount} kalem WhatsApp'tan çözüldü` : "Ekstre + nakit fişler"}</p>
-            </div>
-            {SUMMARY_TILES.map(({ status, hint }) => {
-              const meta = RECON_STATUS[status];
-              const Icon = RECON_ICONS[status];
-              const value =
-                status === "matched"
-                  ? recon.data?.summary.matched
-                  : status === "possible_match"
-                    ? recon.data?.summary.possibleMatch
-                    : status === "missing_receipt"
-                      ? recon.data?.summary.missingReceipt
-                      : status === "personal_card_331"
-                        ? recon.data?.summary.personalCard331
-                        : count(status);
+          <div className="mb-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
+            {TILES.map((t) => {
+              const active = filter === t.key;
+              const n = count(t.key);
+              const Icon = t.key === "matched" ? CircleCheck : t.key === "check" ? Eye : t.key === "missing" ? FileX : FileSpreadsheet;
               return (
                 <button
-                  key={status}
+                  key={t.key}
                   type="button"
-                  onClick={() => setFilter(filter === status ? "all" : status)}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setFilter(t.key)}
                   className={cn(
-                    "rounded-xl border bg-white p-4 text-left shadow-sm transition hover:shadow-md",
-                    filter === status ? "border-brand-500 ring-2 ring-brand-200" : "border-slate-200",
+                    "rounded-xl border bg-white p-4 text-left transition-colors hover:bg-gri-50",
+                    active ? "border-lacivert-950 ring-1 ring-lacivert-950" : "border-gri-200",
                   )}
                 >
-                  <span className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-sm font-semibold ring-1 ring-inset", TONE_CLASSES[meta.tone])}>
-                    <Icon className={cn("size-4", TONE_ICON_CLASSES[meta.tone])} aria-hidden />
-                    {meta.label}
-                  </span>
-                  <p className="mt-2 text-4xl font-bold tabular">{value ?? count(status)}</p>
-                  <p className="text-sm text-slate-500">{hint}</p>
+                  <p className="flex items-center gap-2 text-[15px] font-semibold text-lacivert-950">
+                    <Icon className={cn("size-4", n > 0 ? TONE_ICON_CLASSES[t.tone] : "text-gri-400")} aria-hidden />
+                    {t.label}
+                  </p>
+                  <p className="mt-1 text-3xl font-bold tabular text-lacivert-950">{n}</p>
+                  <p className="text-sm text-gri-600">{t.hint}</p>
                 </button>
               );
             })}
           </div>
 
           <Card>
-            <CardHeader
-              icon={FileSpreadsheet}
-              title="Ekstre satırları"
-              description="Durum kutucuklarına tıklayarak filtreleyin · mükellef yanıtları birkaç saniye içinde canlı yansır"
-              actions={
-                <div className="flex flex-wrap gap-1.5">
-                  {(["all", "matched", "possible_match", "missing_receipt", "personal_card_331", "cash_100", "resolved_kkeg"] as Filter[]).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      onClick={() => setFilter(f)}
-                      className={cn(
-                        "rounded-full px-3 py-1.5 text-sm font-semibold ring-1 ring-inset",
-                        filter === f ? "bg-brand-900 text-white ring-brand-900" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50",
-                      )}
-                    >
-                      {f === "all" ? "Tümü" : f === "resolved_kkeg" ? "WhatsApp ile çözülen" : RECON_STATUS[f].label}
-                    </button>
-                  ))}
-                </div>
-              }
-            />
+            <CardHeader title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
             {visible.length === 0 ? (
               <EmptyState icon={FileSpreadsheet} title="Bu filtrede işlem yok" />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1100px] text-[15px]">
+                <table className="w-full min-w-[860px] text-[15px]">
                   <thead className="bg-slate-50 text-left text-sm font-semibold text-slate-600">
                     <tr>
                       <th className="px-5 py-3">Tarih</th>
-                      <th className="px-3 py-3">Açıklama</th>
-                      <th className="px-3 py-3">Kart</th>
+                      <th className="px-3 py-3">Harcama</th>
                       <th className="px-3 py-3 text-right">Tutar</th>
                       <th className="px-3 py-3">Durum</th>
-                      <th className="px-3 py-3">Eşleşme gerekçesi</th>
-                      <th className="px-5 py-3 text-right">Aksiyon</th>
+                      <th className="px-3 py-3">Açıklama</th>
+                      <th className="px-5 py-3 text-right">
+                        <span className="sr-only">İşlem</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -258,29 +227,25 @@ export default function ReconciliationPage() {
                       const receipt = tx.matchedReceiptId ? receiptById.get(tx.matchedReceiptId) : undefined;
                       const asked = askedTx.has(tx.id);
                       return (
-                        <tr key={tx.id} className={cn(tx.reconciliationStatus === "missing_receipt" && "bg-red-50/40")}>
+                        <tr key={tx.id} className={cn(tx.reconciliationStatus === "missing_receipt" && "bg-hata-zemin/40")}>
                           <td className="whitespace-nowrap px-5 py-3.5 align-top tabular">{formatDate(tx.date)}</td>
                           <td className="px-3 py-3.5 align-top">
                             <p className="font-semibold text-slate-900">{tx.description}</p>
-                            <div className="mt-1 flex flex-wrap gap-1.5">
-                              <span className="font-mono text-xs text-slate-400">{tx.id}</span>
+                            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-gri-600">
+                              {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : "Nakit"}
                               {tx.installmentInfo && <Badge tone="brand">Taksit {tx.installmentInfo}</Badge>}
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-3.5 align-top font-mono text-sm">
-                            {tx.cardLast4 ? `****${tx.cardLast4}` : "—"}
+                            </p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-3.5 text-right align-top font-semibold tabular">{formatTL(tx.amount)}</td>
                           <td className="px-3 py-3.5 align-top">
                             <ReconStatusBadge status={tx.reconciliationStatus} />
-                            {tx.matchScore > 0 && <p className="mt-1 text-xs text-slate-500 tabular">Skor {tx.matchScore}/100</p>}
                           </td>
                           <td className="max-w-[420px] px-3 py-3.5 align-top text-sm text-slate-700">
                             {tx.matchReason}
                             {tx.matchedReceiptId && (
                               <Link
                                 href={`/fisler?id=${encodeURIComponent(tx.matchedReceiptId)}`}
-                                className="mt-1 block font-semibold text-brand-700 hover:underline"
+                                className="mt-1 block font-semibold text-lacivert-700 hover:underline"
                               >
                                 →{" "}
                                 {receipt ? (
@@ -304,12 +269,12 @@ export default function ReconciliationPage() {
                                   disabled={asking !== null}
                                   onClick={() => ask(tx)}
                                 >
-                                  {asked ? "Tekrar Sor" : "WhatsApp'tan Sor"}
+                                  {asked ? "Tekrar sor" : "WhatsApp'tan sor"}
                                 </Button>
-                                {asked && <span className="text-xs font-medium text-amber-700">Yanıt bekleniyor…</span>}
+                                {asked && <span className="text-xs font-medium text-uyari-yazi">Yanıt bekleniyor…</span>}
                               </div>
                             ) : (
-                              <span className="text-sm text-slate-400">—</span>
+                              null
                             )}
                           </td>
                         </tr>
