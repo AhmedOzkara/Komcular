@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS receipts (
   original_data   TEXT NOT NULL,                 -- AI/motorun ilk çıktısı (KKEG kararı geri alınabilsin)
   accountant_note TEXT,
   decided_at      TEXT,
+  pre_decision    TEXT,                          -- ilk karardan önceki { status, data } (geri alma için)
   created_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_receipts_company_status ON receipts(company_id, status);
@@ -102,6 +103,7 @@ function openDatabase(): Database.Database {
   conn.pragma("journal_mode = WAL");
   conn.pragma("foreign_keys = ON");
   conn.exec(SCHEMA);
+  ensureColumn(conn, "receipts", "pre_decision", "TEXT");
   ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
   return conn;
 }

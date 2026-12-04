@@ -1327,3 +1327,111 @@ describe("Muse eşzamanlılık sınırlayıcısı", () => {
     assert.deepEqual(limiter.stats, { active: 0, waiting: 0 });
   });
 });
+
+// ---------------------------------------------------------------- karar geri alma (#23)
+
+describe("karar geri alma (#23)", () => {
+  const receipt = async (id: string) => {
+    const { json } = await api("GET", "/api/receipts?status=all");
+    return json.receipts.find((r: any) => r.id === id);
+  };
+  const undo = (id: string) => api("POST", `/api/receipts/${id}/undo-decision`);
+  const company = async (id: string) => (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === id);
+
+  test("hazırlık: demo sıfırla", async () => {
+    assert.equal((await api("POST", "/api/demo/reset")).status, 200);
+  });
+
+  test("ön onaylı fiş → onayla → geri al → pre_approved, not ve tarih boş; sayaçlar eski haline döner", async () => {
+    const before = await receipt("rcp_1001");
+    const countsBefore = await company("cmp_teknoyildiz");
+    await api("PATCH", "/api/receipts/rcp_1001/decision", { decision: "approved", accountantNote: "kontrol edildi" });
+    assert.equal((await company("cmp_teknoyildiz")).counts.approved, countsBefore.counts.approved + 1);
+
+    const { status, json } = await undo("rcp_1001");
+    assert.equal(status, 200);
+    assert.equal(json.id, "rcp_1001");
+    assert.equal(json.status, "pre_approved");
+    assert.equal(json.accountantNote, null);
+    assert.equal(json.decidedAt, null);
+    assert.deepEqual(json.journalEntries, before.journalEntries);
+
+    const after = await company("cmp_teknoyildiz");
+    assert.deepEqual(after.counts, countsBefore.counts);
+    assert.equal(after.kdvClosingPercent, countsBefore.kdvClosingPercent);
+  });
+
+  test("binek araç fişi → KKEG Yap → geri al → yevmiye %70/%30 ilk haline döner, Borç = Alacak", async () => {
+    const before = await receipt("rcp_1001");
+    const kkeg = await api("PATCH", "/api/receipts/rcp_1001/decision", { decision: "approved", overrideKkeg: true });
+    assert.equal(kkeg.json.kkegTotal, 2400);
+    assert.ok(kkeg.json.journalEntries.every((e: any) => e.debit === 0 || e.accountCode.startsWith("689")));
+
+    const { json } = await undo("rcp_1001");
+    assert.equal(json.status, "pre_approved");
+    assert.equal(json.kkegTotal, 720);
+    assert.equal(json.deductibleExpense, 1400);
+    assert.deepEqual(json.journalEntries, before.journalEntries);
+    assert.deepEqual(json.lineItems, before.lineItems);
+    assert.ok(!json.flags.some((f: any) => f.code === "ACCOUNTANT_KKEG_OVERRIDE"));
+    assertBalanced(json.journalEntries);
+  });
+
+  test("reddet → geri al → önceki durum (needs_review ve invalid)", async () => {
+    await api("PATCH", "/api/receipts/rcp_1007/decision", { decision: "rejected" });
+    assert.equal((await undo("rcp_1007")).json.status, "needs_review");
+
+    const rej = await api("PATCH", "/api/receipts/rcp_1005/decision", { decision: "rejected" });
+    assert.equal(rej.status, 200);
+    assert.equal((await undo("rcp_1005")).json.status, "invalid");
+  });
+
+  test("ardışık kararlarda (onay → ret) geri alma ilk karardan önceki hale döner; ikinci geri alma 409", async () => {
+    await api("PATCH", "/api/receipts/rcp_1002/decision", { decision: "approved" });
+    await api("PATCH", "/api/receipts/rcp_1002/decision", { decision: "rejected" });
+    assert.equal((await undo("rcp_1002")).json.status, "pre_approved");
+    assert.equal((await undo("rcp_1002")).status, 409);
+  });
+
+  test("karar verilmemiş fiş → 409; olmayan fiş → 404 (mevcut hata biçimi)", async () => {
+    const none = await undo("rcp_1004");
+    assert.equal(none.status, 409);
+    assert.deepEqual(none.json, { error: true, message: "Bu fişte geri alınacak bir karar yok." });
+
+    const missing = await undo("rcp_9999");
+    assert.equal(missing.status, 404);
+    assert.equal(missing.json.error, true);
+  });
+
+  test("toplu onay → tek fişi geri al → yalnızca o fiş döner", async () => {
+    const bulk = await api("POST", "/api/receipts/bulk-approve", { companyId: "cmp_teknoyildiz", receiptIds: ["rcp_1001", "rcp_1002", "rcp_1004"] });
+    assert.equal(bulk.json.approvedCount, 3);
+
+    assert.equal((await undo("rcp_1002")).json.status, "pre_approved");
+    assert.equal((await receipt("rcp_1001")).status, "approved");
+    assert.equal((await receipt("rcp_1004")).status, "approved");
+    assert.equal((await receipt("rcp_1002")).decidedAt, null);
+  });
+
+  test("bu özellikten önce verilmiş karar (seed, anlık görüntü yok) motorun ilk analizine döner", async () => {
+    const seeded = await receipt("rcp_1003");
+    assert.equal(seeded.status, "approved");
+    const { json } = await undo("rcp_1003");
+    assert.equal(json.status, "pre_approved");
+    assert.equal(json.decidedAt, null);
+    assert.deepEqual(json.journalEntries, seeded.journalEntries);
+  });
+
+  test("geri alınan ret mutabakata yansır: fiş ekstre satırıyla yeniden eşleşir", async () => {
+    await api("POST", "/api/demo/reset");
+    await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    const opet = async () =>
+      (await api("GET", "/api/reconciliation?companyId=cmp_teknoyildiz")).json.transactions.find((t: any) => t.description.includes("OPET"));
+    assert.equal((await opet()).reconciliationStatus, "matched");
+
+    await api("PATCH", "/api/receipts/rcp_1001/decision", { decision: "rejected" });
+    assert.equal((await opet()).reconciliationStatus, "missing_receipt");
+    await undo("rcp_1001");
+    assert.equal((await opet()).reconciliationStatus, "matched");
+  });
+});

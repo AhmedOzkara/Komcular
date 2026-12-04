@@ -130,6 +130,7 @@ interface ReceiptRow {
   original_data: string;
   accountant_note: string | null;
   decided_at: string | null;
+  pre_decision: string | null;
 }
 
 const rowToReceipt = (r: ReceiptRow): StoredReceipt => ({
@@ -242,10 +243,63 @@ export function decideReceipt(
   const data = decision === "approved" && overrideKkeg ? applyFullKkeg(original, company.ledgerType, company.companyCardLast4) : original;
 
   db.prepare(
-    `UPDATE receipts SET status = @status, data = @data, accountant_note = @note, decided_at = @decidedAt
+    `UPDATE receipts SET status = @status, data = @data, accountant_note = @note, decided_at = @decidedAt,
+                         pre_decision = @preDecision
      WHERE id = @id`,
-  ).run({ id, status: decision, data: JSON.stringify(data), note: accountantNote, decidedAt: nowIso() });
+  ).run({
+    id,
+    status: decision,
+    data: JSON.stringify(data),
+    note: accountantNote,
+    decidedAt: nowIso(),
+    preDecision: preDecisionSnapshot(row),
+  });
   return getReceipt(id);
+}
+
+const DECIDED_STATUSES: ReadonlySet<ReceiptStatus> = new Set(["approved", "rejected"]);
+const AI_STATUSES: ReadonlySet<ReceiptStatus> = new Set(["pre_approved", "needs_review", "invalid"]);
+
+interface PreDecision {
+  status: ReceiptStatus;
+  data: string;
+}
+
+/**
+ * Karar öncesi anlık görüntü yalnızca ilk kararda alınır: onay → ret gibi ardışık kararlarda
+ * geri alma, fişi müşavirin ilk kararından önceki (karar verilmemiş) haline döndürür.
+ */
+function preDecisionSnapshot(row: Pick<ReceiptRow, "status" | "data" | "pre_decision">): string | null {
+  if (row.pre_decision) return row.pre_decision;
+  if (DECIDED_STATUSES.has(row.status)) return null; // görüntüsüz eski karar: geri almada original_data kullanılır
+  return JSON.stringify({ status: row.status, data: row.data } satisfies PreDecision);
+}
+
+export type UndoDecisionResult =
+  | { ok: true; receipt: StoredReceipt }
+  | { ok: false; reason: "not_found" | "no_decision" };
+
+/** Müşavirin kararını (onay / KKEG / ret) geri alır; fiş karardan önceki haline döner. */
+export function undoDecision(id: string): UndoDecisionResult {
+  const row = db.prepare("SELECT * FROM receipts WHERE id = ?").get(id) as ReceiptRow | undefined;
+  if (!row) return { ok: false, reason: "not_found" };
+  if (!DECIDED_STATUSES.has(row.status)) return { ok: false, reason: "no_decision" };
+
+  // Görüntü yoksa (bu özellikten önce verilmiş karar, ör. seed) motorun ilk analizi kullanılır:
+  // ilk karardan önce fişin verisi her zaman ilk analizle aynıdır.
+  let before: PreDecision;
+  if (row.pre_decision) {
+    before = JSON.parse(row.pre_decision) as PreDecision;
+  } else {
+    const original = JSON.parse(row.original_data) as ReceiptAnalysisResult;
+    before = { status: AI_STATUSES.has(original.status) ? original.status : "needs_review", data: row.original_data };
+  }
+
+  db.prepare(
+    `UPDATE receipts SET status = @status, data = @data, accountant_note = NULL, decided_at = NULL, pre_decision = NULL
+     WHERE id = @id`,
+  ).run({ id, status: before.status, data: before.data });
+  return { ok: true, receipt: getReceipt(id)! };
 }
 
 export interface BulkApproveResult {
@@ -260,14 +314,20 @@ export function bulkApprove(companyId: string, receiptIds: string[]): BulkApprov
   return db.transaction(() => {
     const result: BulkApproveResult = { ok: true, approvedCount: 0, approvedIds: [], skipped: [] };
     const select = db.prepare(
-      "SELECT company_id, status, json_extract(original_data, '$.status') AS original_status FROM receipts WHERE id = ?",
+      `SELECT id, company_id, status, data, pre_decision,
+              json_extract(original_data, '$.status') AS original_status
+       FROM receipts WHERE id = ?`,
     );
     const approve = db.prepare(
-      `UPDATE receipts SET status = 'approved', accountant_note = @note, decided_at = @decidedAt WHERE id = @id`,
+      `UPDATE receipts SET status = 'approved', accountant_note = @note, decided_at = @decidedAt,
+                           pre_decision = @preDecision
+       WHERE id = @id`,
     );
     const decidedAt = nowIso();
     for (const id of new Set(receiptIds)) {
-      const row = select.get(id) as (Pick<ReceiptRow, "company_id" | "status"> & { original_status: ReceiptStatus | null }) | undefined;
+      const row = select.get(id) as
+        | (Pick<ReceiptRow, "id" | "company_id" | "status" | "data" | "pre_decision"> & { original_status: ReceiptStatus | null })
+        | undefined;
       if (!row || row.company_id !== companyId) {
         result.skipped.push({ id, reason: "Bu mükellefe ait fiş bulunamadı." });
       } else if (row.status === "invalid" || row.original_status === "invalid") {
@@ -275,7 +335,7 @@ export function bulkApprove(companyId: string, receiptIds: string[]): BulkApprov
       } else if (row.status !== "pre_approved") {
         result.skipped.push({ id, reason: `Sadece ön onaylı fişler toplu onaylanabilir (mevcut durum: ${row.status}).` });
       } else {
-        approve.run({ id, note: "Ön onaylı havuzdan toplu onaylandı.", decidedAt });
+        approve.run({ id, note: "Ön onaylı havuzdan toplu onaylandı.", decidedAt, preDecision: preDecisionSnapshot(row) });
         result.approvedIds.push(id);
       }
     }
