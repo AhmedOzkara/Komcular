@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { CoreAnalyzeInput, ReceiptAnalysisResult } from "./index.ts";
-import { extractReceiptWithMuseGlimmer, type MuseUsage } from "./museGlimmerClient.ts";
+import { extractReceiptWithMuseGlimmer, normalizeReceiptDate, type MuseUsage } from "./museGlimmerClient.ts";
+import { isValidTckn, isValidVkn, vknFromMersis } from "./taxId.ts";
 
 const input: CoreAnalyzeInput = {
   imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+/sAAAAASUVORK5CYII=",
@@ -27,9 +28,10 @@ const normal = {
   documentType: "okc_fisi",
   hasNonFiscalNotice: false,
   merchantName: "Örnek Satıcı",
-  merchantVkn: "6440012345",
+  merchantVkn: "6440012348",
   receiptNo: "0042",
-  receiptDate: "2026-12-03",
+  // Tarih kontrolü bir yıldan eski belgeleri incelemeye gönderdiği için fikstür bugüne göre hesaplanır.
+  receiptDate: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10),
   plateDetected: null as string | null,
   paymentMethod: "cash",
   cardLast4: null as string | null,
@@ -99,7 +101,7 @@ test("normal fiş: satır okuma, JSON yeniden denemesi, nakit ve ön onay", asyn
   assert.equal(payload.messages[1].content[1].image_url.url, `data:image/png;base64,${input.imageBase64}`);
   assert.equal(result.status, "pre_approved");
   assert.equal(result.hasNonFiscalNotice, false);
-  assert.equal(result.merchantVkn, "6440012345");
+  assert.equal(result.merchantVkn, "6440012348");
   assert.equal(result.subtotal, 100);
   assert.equal(result.lineItems[0].vatAmount, 20);
   assertJournal(result, [["770.03", 100, 0], ["191.20", 20, 0], ["100", 0, 120]]);
@@ -246,8 +248,8 @@ test("KDV yuvarlaması: doğrulanan bir kuruş fark ilgili oran grubunda kalır"
 
 test("mükerrer: görüntü özeti veya VKN, tarih, fiş no ve toplam eşleşmesi", async (context) => {
   const requests = stubMuse(context, normal);
-  const fingerprint = { receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: "6440012345",
-    receiptDate: "2026-12-03", receiptNo: "0042", grandTotal: 120 };
+  const fingerprint = { receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: "6440012348",
+    receiptDate: normal.receiptDate, receiptNo: "0042", grandTotal: 120 };
   const byHash = await analyze({ ...input, existingFingerprints: [{ ...fingerprint, imageHash: input.imageHash, receiptNo: "0050" }] });
   assert.equal(requests.mock.callCount(), 0);
   const byFields = await analyze({ ...input, existingFingerprints: [fingerprint] });
@@ -297,9 +299,9 @@ test("Bilanço: gider satırları kategoriye göre TDHP alt hesaplarında toplan
 });
 
 test("şahıs işletmesi: 11 haneli satıcı TCKN'si mükerrer kontrolde kullanılır", async (context) => {
-  const receipt = { ...normal, merchantVkn: "12345678901" };
+  const receipt = { ...normal, merchantVkn: "12345678950" };
   stubMuse(context, receipt);
-  assert.equal((await analyze()).merchantVkn, "12345678901");
+  assert.equal((await analyze()).merchantVkn, "12345678950");
   const duplicate = await analyze({ ...input, existingFingerprints: [{
     receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: receipt.merchantVkn,
     receiptNo: receipt.receiptNo, receiptDate: receipt.receiptDate, grandTotal: receipt.grandTotal,
@@ -308,6 +310,175 @@ test("şahıs işletmesi: 11 haneli satıcı TCKN'si mükerrer kontrolde kullan�
 
   receipt.merchantVkn = "123456789012";
   assert.equal((await analyze()).merchantVkn, "");
+});
+
+test("VKN/TCKN sağlaması: yanlış okunan numara incelemeye gider, MERSİS'ten doğrulanan VKN kullanılır", async (context) => {
+  assert.ok(isValidVkn("6440012348"));
+  assert.ok(!isValidVkn("6440012345"));
+  assert.ok(isValidTckn("12345678950"));
+  assert.ok(!isValidTckn("02121234567"), "fişteki telefon numarası TCKN sayılmaz");
+  assert.equal(vknFromMersis("0644001234800001"), "6440012348");
+  assert.equal(vknFromMersis("644001234800001"), "6440012348", "baştaki sıfırı basılmamış MERSİS");
+  assert.equal(vknFromMersis("0644001234500001"), null);
+
+  const receipt = { ...normal, merchantVkn: "6440012345" as string | null, merchantMersisNo: null as string | null };
+  stubMuse(context, receipt);
+  const misread = await analyze();
+  assert.equal(misread.status, "needs_review");
+  assert.equal(misread.merchantVkn, "6440012345");
+  assert.ok(misread.flags.some(({ code, severity }) => code === "INVALID_TAX_ID" && severity === "warning"));
+
+  receipt.merchantMersisNo = "0644-0012-3480-0001";
+  const recovered = await analyze();
+  assert.equal(recovered.status, "pre_approved");
+  assert.equal(recovered.merchantVkn, "6440012348");
+  assert.ok(recovered.flags.some(({ code, severity }) => code === "TAX_ID_FROM_MERSIS" && severity === "info"));
+
+  Object.assign(receipt, { merchantVkn: null, merchantMersisNo: null });
+  const missing = await analyze();
+  assert.equal(missing.status, "needs_review");
+  assert.ok(missing.flags.some(({ code }) => code === "MISSING_TAX_ID"));
+});
+
+test("tarih: basılı gün/ay/yıl kodla çevrilir; ileri veya bir yıldan eski tarih incelemeye gider", async (context) => {
+  assert.equal(normalizeReceiptDate("01/10/2026"), "2026-10-01");
+  assert.equal(normalizeReceiptDate("1.10.2026 19:11"), "2026-10-01");
+  assert.equal(normalizeReceiptDate("03-10-26"), "2026-10-03");
+  assert.equal(normalizeReceiptDate("2026-10-03"), "2026-10-03");
+  assert.equal(normalizeReceiptDate("31/02/2026"), null);
+  assert.equal(normalizeReceiptDate("26..2026"), null);
+
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000);
+  const printed = (date: Date) =>
+    `${String(date.getUTCDate()).padStart(2, "0")}/${String(date.getUTCMonth() + 1).padStart(2, "0")}/${date.getUTCFullYear()}`;
+  const receipt = { ...normal, receiptDate: printed(day(-2)) };
+  stubMuse(context, receipt);
+  const recent = await analyze();
+  assert.equal(recent.receiptDate, day(-2).toISOString().slice(0, 10));
+  assert.equal(recent.status, "pre_approved");
+  for (const offset of [5, -400]) {
+    receipt.receiptDate = printed(day(offset));
+    const result = await analyze();
+    assert.equal(result.status, "needs_review");
+    assert.ok(result.flags.some(({ code }) => code === "DATE_OUT_OF_RANGE"));
+  }
+});
+
+test("indirim ve ürün iptali satırları ilgili ürünün tutarından düşülür", async (context) => {
+  const receipt = {
+    ...normal, subtotal: null as number | null, vatTotal: 25, grandTotal: 150,
+    lineItems: [
+      line("CLEAR MEN ŞAMP.", 249, 20, "personal", true), line("Poşet", 1, 20, "other"),
+      line("%40 Makyaj, Yüz Bakım, Şampuan indirimi", -100, 20, "personal", true),
+    ],
+  };
+  stubMuse(context, receipt);
+  const personal = await analyze();
+  assert.equal(personal.status, "pre_approved");
+  assert.ok(personal.flags.some(({ code }) => code === "DISCOUNT_LINES_MERGED"));
+  assert.deepEqual(personal.lineItems.map(({ description, grossAmount }) => [description, grossAmount]),
+    [["CLEAR MEN ŞAMP.", 149], ["Poşet", 1]]);
+  // Fişteki ürünlerin hepsi şahsi olduğu için poşet bedeli de KKEG'dir.
+  assertJournal(personal, [["689.02", 150, 0], ["100", 0, 150]]);
+
+  // Ara toplamdan sonra listelenen ürün indirimi, adı geçen ürüne düşülür; iptal edilen ürün satırı kalkar.
+  Object.assign(receipt, {
+    vatTotal: 0.66, grandTotal: 50,
+    lineItems: [
+      line("NESTLE BİTTER ÇİK.", 77, 1, "food"), line("ROKA DEMET", 19.95, 1, "food"), line("ÇUBUK KRAKER", 9.5, 1, "food"),
+      line("ÜRÜN İPTAL ROKA DEMET", -19.95, 1, "food"), line("ALIŞVERİŞ POŞETİ", 1, 20, "other"),
+      line("NESTLE BİTTER ÇİK. indirim", -37.5, 1, "food"),
+    ],
+  });
+  const market = await analyze();
+  assert.equal(market.status, "pre_approved");
+  assert.deepEqual(market.lineItems.map(({ grossAmount }) => grossAmount), [39.5, 9.5, 1]);
+  assert.equal(market.vatTotal, 0.66);
+
+  // Aynı KDV oranında düşülecek ürün yoksa tutarlar doğrulanmaz.
+  Object.assign(receipt, { vatTotal: 0.1, grandTotal: 5, lineItems: [line("Ekmek", 10, 1, "food"), line("İndirim", -5, 20, "other")] });
+  const unmatched = await analyze();
+  assert.equal(unmatched.status, "needs_review");
+  assert.ok(unmatched.flags.some(({ code }) => code === "MATH_MISMATCH"));
+});
+
+test("başlığı bilgi fişi olan belge, model uyarıyı kaçırsa da mali değeri olmayan belge sayılır", async (context) => {
+  const receipt = { ...normal, documentTitle: "Earşiv Bilgi Fişi" };
+  stubMuse(context, receipt);
+  const info = await analyze();
+  assert.equal(info.status, "invalid");
+  assert.equal(info.hasNonFiscalNotice, true);
+  assert.equal(info.flags[0].code, "NON_FISCAL_DOCUMENT");
+
+  receipt.documentTitle = "E-ARŞİV FATURA";
+  assert.equal((await analyze()).status, "pre_approved");
+});
+
+test("e-Arşiv fatura numarası GİB biçimine ve belge yılına uymuyorsa incelemeye gider", async (context) => {
+  const year = normal.receiptDate.slice(0, 4);
+  const receipt = { ...normal, documentType: "e_arsiv", receiptNo: `ABC${year}000012345` };
+  stubMuse(context, receipt);
+  assert.equal((await analyze()).status, "pre_approved");
+
+  // Seri harfi rakam okunup hane kaydığında yıl alanı bozulur; bir hane düştüğünde biçim tutmaz.
+  for (const misread of ["1231202600012345", `ABC${year}00012345`]) {
+    receipt.receiptNo = misread;
+    const result = await analyze();
+    assert.equal(result.status, "needs_review", misread);
+    assert.ok(result.flags.some(({ code }) => code === "INVALID_RECEIPT_NO"), misread);
+  }
+
+  // Uzunluğu GİB numarasından belirgin farklı belge numaraları ve ÖKC fiş numaraları denetlenmez.
+  for (const [documentType, receiptNo] of [["e_arsiv", "12345678901234567890"], ["okc_fisi", "0045"]]) {
+    Object.assign(receipt, { documentType, receiptNo });
+    assert.equal((await analyze()).status, "pre_approved", receiptNo);
+  }
+});
+
+test("geçersiz KDV oranı (%1 → 21) belgedeki KDV toplamı tutarsa düzeltilir, tutmazsa incelemeye gider", async (context) => {
+  // "%1" oranı 21 okunmuş; basılı TOPKDV 2,82 = %1 satırlar (2,65) + %20 poşet (0,17).
+  const receipt = {
+    ...normal, subtotal: null as number | null, vatTotal: 2.82, grandTotal: 269,
+    lineItems: [line("KAKAOLU SÜT", 19, 21, "food"), line("DÖNER", 239, 21, "food"), line("ALIŞVERİŞ POŞETİ", 1, 20, "other"),
+      line("GOFRET", 10, 21, "food")],
+  };
+  stubMuse(context, receipt);
+  const repaired = await analyze();
+  assert.equal(repaired.status, "pre_approved");
+  assert.deepEqual(repaired.lineItems.map(({ vatRate }) => vatRate), [1, 1, 20, 1]);
+  assert.equal(repaired.vatTotal, 2.82);
+  assert.ok(repaired.flags.some(({ code }) => code === "VAT_RATE_CORRECTED"));
+
+  receipt.vatTotal = 5;
+  const unverified = await analyze();
+  assert.equal(unverified.status, "needs_review");
+  assert.ok(unverified.flags.some(({ code }) => code === "MATH_MISMATCH"));
+  assert.ok(!unverified.flags.some(({ code }) => code === "VAT_RATE_CORRECTED"));
+});
+
+test("VKN doğrulanamayan belgede aynı tarih, fiş no ve tutar olası mükerrer olarak incelemeye gider", async (context) => {
+  const receipt = { ...normal, merchantVkn: null as string | null };
+  stubMuse(context, receipt);
+  const fingerprint = { receiptId: "rcp_existing", imageHash: "old-hash", merchantVkn: "6440012348",
+    receiptDate: normal.receiptDate, receiptNo: "0042", grandTotal: 120 };
+  const unreadVkn = await analyze({ ...input, existingFingerprints: [fingerprint] });
+  assert.equal(unreadVkn.status, "needs_review");
+  assert.ok(unreadVkn.flags.some(({ code }) => code === "POSSIBLE_DUPLICATE"));
+
+  receipt.merchantVkn = "6440012348";
+  const earlierUnread = await analyze({ ...input, existingFingerprints: [{ ...fingerprint, merchantVkn: "" }] });
+  assert.ok(earlierUnread.flags.some(({ code }) => code === "POSSIBLE_DUPLICATE"));
+
+  // İki VKN de doğrulanmış ve farklıysa belgeler farklı satıcılarındır.
+  const otherSeller = await analyze({ ...input, existingFingerprints: [{ ...fingerprint, merchantVkn: "1234567890" }] });
+  assert.equal(otherSeller.status, "pre_approved");
+});
+
+test("token sınırında kesilen Muse yanıtı aynı istekle tekrar denenmez", async (context) => {
+  const calls = stubMuse(context, () =>
+    Response.json({ choices: [{ message: { content: '{"documentType":"okc_fisi","lineItems":[' }, finish_reason: "length" }] }));
+  await assert.rejects(analyze(), /uzunluk sınırında kesildi/);
+  assert.equal(calls.mock.callCount(), 1);
 });
 
 test("OpenRouter 400 hatası: kısa sağlayıcı mesajı gösterilir, tekrar denenmez ve anahtar gizlenir", async (context) => {
@@ -360,9 +531,9 @@ test("NVIDIA bekleyen isteğin geçici sorgu hatasından sonra aynı iş sorgula
   assert.equal(String(calls.mock.calls[2].arguments[0]), String(calls.mock.calls[1].arguments[0]));
 });
 
-test("Retry-After 25 saniyelik istek süresini aşarsa yeni çağrı yapılmaz", async (context) => {
+test("Retry-After istek süresini aşarsa yeni çağrı yapılmaz", async (context) => {
   const calls = stubMuse(context, () => new Response(null, { status: 502, headers: { "Retry-After": "60" } }));
-  await assert.rejects(analyze(), /HTTP 502.*25 saniye/);
+  await assert.rejects(analyze(), /HTTP 502.*45 saniye/);
   assert.equal(calls.mock.callCount(), 1);
 });
 

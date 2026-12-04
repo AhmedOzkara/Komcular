@@ -43,9 +43,13 @@ export interface ExtractedLine {
 
 export interface ExtractedReceipt {
   documentType: DocumentType;
+  /** Belgede basılı başlık; mali değeri olmayan belge türlerini kodla da yakalamak için. */
+  documentTitle?: string | null;
   hasNonFiscalNotice: boolean;
   merchantName: string | null;
   merchantVkn: string | null;
+  /** MERSİS numarası VKN'yi içerir; okunan VKN'yi doğrulamak ve kurtarmak için kullanılır. */
+  merchantMersisNo?: string | null;
   receiptNo: string | null;
   receiptDate: string | null;
   plateDetected: string | null;

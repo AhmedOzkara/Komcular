@@ -1,3 +1,4 @@
+import { isValidTaxId, vknFromMersis } from "./taxId.ts";
 import type { CoreAnalyzeInput, DefterBeyanEntry, ExtractedLine, ExtractedReceipt, JournalEntry,
   LineCategory, PaymentMethod, ReceiptAnalysisResult, ReceiptFingerprint, ReceiptFlag } from "./types.ts";
 
@@ -46,6 +47,125 @@ function normalizePlate(plate: string) {
   return plate.toUpperCase().replace(/\s/g, "");
 }
 
+function asciiUpper(text: string) {
+  return text.toLocaleUpperCase("tr-TR").replace(/İ/g, "I").replace(/Ş/g, "S").replace(/Ğ/g, "G")
+    .replace(/Ü/g, "U").replace(/Ö/g, "O").replace(/Ç/g, "C");
+}
+
+// Başlıkta bu ifadeler geçen belgeler gider ve KDV indirimine dayanak olamaz (bilgi fişi, adisyon, ayrıntı fişi...).
+const nonFiscalTitle = /BILGIFISI|ADISYON|AYRINTIFISI|SIPARISFISI|MALIDEGERIYOK|PROFORMA/;
+
+function isNonFiscalTitle(title: string | null | undefined) {
+  return !!title && nonFiscalTitle.test(asciiUpper(title).replace(/[^A-Z0-9]/g, ""));
+}
+
+const DAY_MS = 86_400_000;
+
+/** İleri tarihli ya da bir yıldan eski belge: tarih yanlış okunmuş olabilir veya dönem kontrol edilmeli. */
+function dateOutOfRange(date: string): string | null {
+  if (!date) return null;
+  // Türkiye saati ve gece yarısı yüklemeleri için bir gün pay bırakılır.
+  if (date > new Date(Date.now() + DAY_MS + 3 * 3_600_000).toISOString().slice(0, 10)) return `Belge tarihi (${date}) ileri bir tarih; tarih yanlış okunmuş olabilir.`;
+  if (date < new Date(Date.now() - 365 * DAY_MS).toISOString().slice(0, 10)) return `Belge tarihi (${date}) bir yıldan eski; tarihi ve dönemi kontrol edin.`;
+  return null;
+}
+
+/**
+ * GİB e-Arşiv fatura numarası 16 karakterdir: 3 karakterlik seri + 4 haneli yıl + 9 haneli sıra (örn. ABC2026000000123).
+ * Uzunluğu belirgin biçimde farklı numaralar (ör. bazı yazarkasaların bastığı uzun belge numaraları) bu biçimde olmadığı için
+ * yalnız 16'ya yakın uzunluktaki numaralar denetlenir; bir hanenin eksik, fazla veya yanlış okunmasını yakalamak içindir.
+ */
+function invoiceNumberWarning(receipt: ExtractedReceipt, date: string): string | null {
+  const number = receipt.receiptNo?.replace(/\s/g, "").toUpperCase() ?? "";
+  if (receipt.documentType !== "e_arsiv" || number.length < 14 || number.length > 18) return null;
+  const year = /^[A-Z0-9]{3}(\d{4})\d{9}$/.exec(number)?.[1];
+  if (year && (!date || year === date.slice(0, 4))) return null;
+  return `e-Arşiv fatura numarası (${number}) GİB biçimine (seri + yıl + 9 hane) veya belge yılına uymuyor; bir karakteri yanlış okunmuş olabilir.`;
+}
+
+type TaxIdCheck ={ vkn: string | null; flag?: [code: string, severity: ReceiptFlag["severity"], message: string] };
+
+function checkTaxId(receipt: ExtractedReceipt): TaxIdCheck {
+  const read = receipt.merchantVkn;
+  const fromMersis = vknFromMersis(receipt.merchantMersisNo);
+  if (read && isValidTaxId(read)) {
+    return fromMersis && read.length === 10 && fromMersis !== read
+      ? { vkn: read, flag: ["INVALID_TAX_ID", "warning", `Satıcı VKN'si (${read}) belgedeki MERSİS numarasıyla uyuşmuyor; fişten kontrol edin.`] }
+      : { vkn: read };
+  }
+  if (fromMersis) {
+    const detail = read ? `Okunan VKN (${read}) sağlama kontrolünden geçmedi; ` : "";
+    return { vkn: fromMersis, flag: ["TAX_ID_FROM_MERSIS", "info", `${detail}VKN belgedeki MERSİS numarasından alındı.`] };
+  }
+  return read
+    ? { vkn: read, flag: ["INVALID_TAX_ID", "warning", `Satıcı VKN/TCKN'si (${read}) sağlama kontrolünden geçmedi; bir hanesi yanlış okunmuş olabilir.`] }
+    : { vkn: null, flag: ["MISSING_TAX_ID", "warning", "Satıcı VKN/TCKN'si okunamadı."] };
+}
+
+const genericDiscountWords = new Set(["INDIRIM", "INDIRIMI", "INDIR", "IPTAL", "URUN", "URUNU", "KAMPANYA", "KUPON", "MONEY", "KARTA", "KART"]);
+
+/**
+ * İndirim, kupon ve ürün iptali satırlarını (negatif tutar) aynı KDV oranındaki ilgili ürün satırından düşer.
+ * Önce açıklaması ortak kelime içeren, yoksa en yakın önceki ürün seçilir. Uygun ürün yoksa satırlar olduğu gibi bırakılır
+ * ve tutar doğrulaması incelemeye gönderir.
+ */
+function foldDiscounts(lines: ExtractedLine[]): { lines: ExtractedLine[]; folded: boolean } | null {
+  if (!lines.some((line) => (line.grossAmount ?? 0) < 0)) return null;
+  const result: ExtractedLine[] = [];
+  const emptied = new Set<number>();
+  for (const line of lines) {
+    const discount = toCents(line.grossAmount);
+    if (discount === null || discount >= 0) {
+      result.push(line);
+      continue;
+    }
+    const words = asciiUpper(line.description).split(/[^A-Z0-9]+/).filter((word) => word.length >= 4 && !genericDiscountWords.has(word));
+    const candidates = result.flatMap((item, index) => {
+      const gross = toCents(item.grossAmount);
+      return item.vatRate === line.vatRate && gross !== null && gross > 0 && gross + discount >= 0 ? [index] : [];
+    });
+    const named = candidates.findLast((index) => words.some((word) => asciiUpper(result[index].description).includes(word)));
+    const target = named ?? candidates.at(-1);
+    if (target === undefined) return null;
+    const gross = (toCents(result[target].grossAmount) as number) + discount;
+    result[target] = { ...result[target], grossAmount: gross / 100 };
+    if (gross === 0) emptied.add(target);
+  }
+  return { lines: result.filter((_, index) => !emptied.has(index)), folded: true };
+}
+
+const validVatRates = new Set([0, 1, 8, 10, 18, 20]);
+
+/**
+ * Türkiye'de KDV oranı 0, 1, 10 veya 20'dir (eski belgelerde 8, 18). "%1" gibi basılan oranın yüzde işareti rakam okunursa
+ * 21 gibi geçersiz bir oran çıkar; baştaki fazla hane atılarak düzeltilir. Çağıran, düzeltmeyi yalnız basılı KDV toplamı
+ * yeni oranlarla tuttuğunda kullanır.
+ */
+function repairVatRates(lines: ExtractedLine[]): { lines: ExtractedLine[]; changes: string[] } | null {
+  const changes = new Set<string>();
+  const repaired = lines.map((line) => {
+    if (line.vatRate === null || validVatRates.has(line.vatRate) || !Number.isInteger(line.vatRate) || line.vatRate < 10) return line;
+    const rate = Number(String(line.vatRate).slice(1));
+    if (!validVatRates.has(rate)) return line;
+    changes.add(`%${line.vatRate} → %${rate}`);
+    return { ...line, vatRate: rate };
+  });
+  return changes.size ? { lines: repaired, changes: [...changes] } : null;
+}
+
+function isBag(line: ExtractedLine) {
+  return /POSET|TORBA/.test(asciiUpper(line.description).replace(/[^A-Z]/g, ""));
+}
+
+/** Fişteki ürünlerin tamamı şahsi harcamaysa (KKEG), aynı alışverişin poşet bedeli de şahsidir. */
+function bagsFollowPersonalPurchase(lines: ExtractedLine[]): ExtractedLine[] {
+  const products = lines.filter((line) => !isBag(line));
+  if (products.length === 0 || products.length === lines.length || products.some((line) => kkegRatio(line, undefined) !== 1)) {
+    return lines;
+  }
+  return lines.map((line) => (isBag(line) ? { ...line, isAlcoholOrPersonal: true } : line));
+}
+
 export function findImageDuplicate(input: CoreAnalyzeInput): ReceiptFingerprint | undefined {
   const hash = input.imageHash.trim().toLowerCase();
   if (!hash) return undefined;
@@ -59,6 +179,20 @@ function findDocumentDuplicate(input: CoreAnalyzeInput, receipt: ExtractedReceip
     record.merchantVkn.replace(/\s/g, "") === receipt.merchantVkn &&
     record.receiptDate.trim() === date && record.receiptNo.trim().toUpperCase() === number &&
     toCents(record.grandTotal) === total,
+  );
+}
+
+/**
+ * Belgelerden birinin VKN'si okunamamış ya da sağlamadan geçmemişse kesin eşleşme yapılamaz. Tarih, fiş no ve toplam
+ * tutuyorsa belge reddedilmez, mükerrer olup olmadığına mali müşavir karar verir.
+ */
+function findPossibleDuplicate(input: CoreAnalyzeInput, receipt: ExtractedReceipt, date: string, total: number) {
+  const number = receipt.receiptNo?.trim().toUpperCase();
+  if (!date || !number) return undefined;
+  const unverified = (vkn: string | null) => !isValidTaxId(vkn?.replace(/\s/g, "") ?? "");
+  return input.existingFingerprints.find((record) =>
+    (unverified(receipt.merchantVkn) || unverified(record.merchantVkn)) &&
+    record.receiptDate.trim() === date && record.receiptNo.trim().toUpperCase() === number && toCents(record.grandTotal) === total,
   );
 }
 
@@ -200,10 +334,14 @@ function journalDraft(rows: Array<{ line: ExtractedLine; allocation: Allocation 
   ];
 }
 
-export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedReceipt | null, imageDuplicate?: ReceiptFingerprint,
+export function evaluateReceipt(input: CoreAnalyzeInput, extracted: ExtractedReceipt | null, imageDuplicate?: ReceiptFingerprint,
   printed?: QrInvoiceEvidence): TaxResult {
-  const lines = receipt?.lineItems ?? [];
-  const hasNonFiscalNotice = receipt?.hasNonFiscalNotice ?? false;
+  const taxId = extracted ? checkTaxId(extracted) : null;
+  const discounts = extracted ? foldDiscounts(extracted.lineItems) : null;
+  const receipt = extracted && {
+    ...extracted, merchantVkn: taxId?.vkn ?? null, lineItems: bagsFollowPersonalPurchase(discounts?.lines ?? extracted.lineItems),
+  };
+  const hasNonFiscalNotice = (receipt?.hasNonFiscalNotice ?? false) || isNonFiscalTitle(receipt?.documentTitle);
   const grand = toCents(receipt?.grandTotal ?? imageDuplicate?.grandTotal ?? null) ?? 0;
   const printedSubtotal = toCents(receipt?.subtotal ?? null);
   const printedVat = toCents(receipt?.vatTotal ?? null);
@@ -215,6 +353,9 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
   const payment = receipt ? resolvePayment(receipt, input.company.companyCardLast4) : "unknown";
   const plate = receipt?.plateDetected ?? null;
   const vehicle = plate ? input.company.vehicles.find((item) => normalizePlate(item.plate) === normalizePlate(plate)) : undefined;
+  const rateRepair = receipt && !printed ? repairVatRates(receipt.lineItems) : null;
+  const ratesRepaired = !!rateRepair && reconcileAmounts(rateRepair.lines, grand, subtotal, vat, vehicle?.vehicleType) !== null;
+  const lines = (ratesRepaired ? rateRepair?.lines : receipt?.lineItems) ?? [];
   const flags: ReceiptFlag[] = [];
   const flag = (code: string, severity: ReceiptFlag["severity"], message: string) => flags.push({ code, severity, message });
   let whatsappAutoReply = "";
@@ -234,6 +375,18 @@ export function evaluateReceipt(input: CoreAnalyzeInput, receipt: ExtractedRecei
     flag("VUK_2026_LIMIT_EXCEEDED", "error", `${total} TL tutarındaki ÖKC fişi 2026 için 12.000,00 TL sınırını aşıyor.`);
     whatsappAutoReply = `Fişinizin tutarı ${total} TL ve 12.000,00 TL sınırını aşıyor. Lütfen bu işlem için düzenlenen faturayı gönderin.`;
   } else if (receipt) {
+    if (taxId?.flag) flag(...taxId.flag);
+    const dateWarning = dateOutOfRange(receiptDate);
+    if (dateWarning) flag("DATE_OUT_OF_RANGE", "warning", dateWarning);
+    const numberWarning = printed ? null : invoiceNumberWarning(receipt, receiptDate);
+    if (numberWarning) flag("INVALID_RECEIPT_NO", "warning", numberWarning);
+    if (findPossibleDuplicate(input, receipt, receiptDate, grand)) {
+      flag("POSSIBLE_DUPLICATE", "warning", "Aynı tarih, fiş no ve tutarda bir belge daha önce yüklenmiş; VKN doğrulanamadığı için mükerrer olup olmadığını kontrol edin.");
+    }
+    if (discounts?.folded) flag("DISCOUNT_LINES_MERGED", "info", "İndirim ve iptal satırları ilgili ürün satırlarından düşüldü.");
+    if (ratesRepaired) {
+      flag("VAT_RATE_CORRECTED", "info", `Geçersiz okunan KDV oranı belgedeki KDV toplamıyla doğrulanarak düzeltildi (${rateRepair?.changes.join(", ")}).`);
+    }
     if (receipt.documentType === "okc_fisi" && lines.some((line) => line.category === "electronics")) {
       flag("INVOICE_RECOMMENDED_FOR_ASSET", "warning", "Demirbaş olabilecek kalem için fatura istenmesi önerilir.");
     }
