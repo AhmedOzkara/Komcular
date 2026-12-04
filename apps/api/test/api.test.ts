@@ -1488,3 +1488,22 @@ describe("KKEG Yap: tutarı okunamayan satır / satırsız belge", () => {
     assert.equal(r.kkegTotal, 0);
   });
 });
+
+describe("seed: #15 alanları ve okunamayan belge", () => {
+  test("rcp_1003 (e-Arşiv) karekoddan okunmuş görünür: extractionMethod qr, aiUsage null", async () => {
+    const { json } = await api("GET", "/api/receipts?companyId=cmp_teknoyildiz");
+    const r = json.receipts.find((x: any) => x.id === "rcp_1003");
+    assert.equal(r.documentType, "e_arsiv");
+    assert.equal(r.extractionMethod, "qr");
+    assert.equal(r.aiUsage, null);
+    // Diğer seed fişleri bu alanları taşımaz (isteğe bağlı alan; eski istemciler kırılmaz).
+    assert.ok(json.receipts.filter((x: any) => x.id !== "rcp_1003").every((x: any) => !("extractionMethod" in x)));
+  });
+
+  test("rcp_1022 (bulanık fiş) satıcı adı boş kalmaz, yine Hatalı", async () => {
+    const { json } = await api("GET", "/api/receipts?companyId=cmp_bogazici");
+    const r = json.receipts.find((x: any) => x.id === "rcp_1022");
+    assert.equal(r.merchantName, "Okunamayan belge");
+    assert.equal(r.status, "invalid");
+  });
+});

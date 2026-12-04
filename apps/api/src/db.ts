@@ -253,6 +253,8 @@ function seedDemoData(): void {
       source: s.source,
       imageUrl: SEED_IMAGE_URL,
       createdAt: s.createdAt,
+      ...(s.extractionMethod && { extractionMethod: s.extractionMethod }),
+      ...(s.extractionMethod === "qr" && { aiUsage: null }), // karekoddan okunan fişte yapay zekâ kullanılmaz
     };
     insertReceipt(Number(s.id.slice("rcp_".length)), receipt, {
       status: s.decision?.status ?? analysis.status,

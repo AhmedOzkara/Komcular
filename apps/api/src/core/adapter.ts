@@ -69,7 +69,12 @@ const AI_STATUSES = new Set<ReceiptStatus>(["pre_approved", "needs_review", "inv
  * (aksi halde müşavir onaylasa bile fiş muhasebe programına aktarılamaz).
  */
 function sanitize(r: ReceiptAnalysisResult, input: CoreAnalyzeInput): ReceiptAnalysisResult {
-  const lineItems = Array.isArray(r.lineItems) ? r.lineItems : [];
+  // Gerçek core okuyamadığı KDV oranı / miktar için null döner; arayüzde boş "%" görünmesin.
+  const lineItems = (Array.isArray(r.lineItems) ? r.lineItems : []).map((l) => ({
+    ...l,
+    vatRate: l.vatRate ?? 0,
+    quantity: l.quantity ?? 1,
+  }));
   let journalEntries = Array.isArray(r.journalEntries) ? r.journalEntries : [];
   const defterBeyan = (r as { defterBeyanEntries?: unknown }).defterBeyanEntries;
   if (input.company.ledgerType === "isletme" && journalEntries.length === 0 && Array.isArray(defterBeyan)) {

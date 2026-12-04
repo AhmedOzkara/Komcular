@@ -3,7 +3,7 @@
 // seed sırasında deterministik kurallarla hesaplanır (bkz. db.ts → seedDemoData).
 import { line } from "./core/mockCore";
 import type { ReceiptDraft } from "./core/mockTaxEngine";
-import type { CompanyProfile, ReceiptSource } from "./types";
+import type { CompanyProfile, ExtractionMethod, ReceiptSource } from "./types";
 
 export const SEED_CREATED_AT = "2026-12-01T06:00:00Z";
 export const SEED_IMAGE_URL = "/assets/sample-receipt.svg";
@@ -52,6 +52,8 @@ export interface SeedReceipt {
   draft: ReceiptDraft;
   /** Aynı görselin tekrar gönderilmesini simüle etmek için (mükerrer senaryosu). */
   sameImageAs?: string;
+  /** #15: "qr" → frontend "Karekoddan okundu" rozetini gösterir (aiUsage null). */
+  extractionMethod?: ExtractionMethod;
   decision?: { status: "approved" | "rejected"; note: string; decidedAt: string };
 }
 
@@ -123,6 +125,7 @@ export const SEED_RECEIPTS: SeedReceipt[] = [
     companyId: "cmp_teknoyildiz",
     source: "web_upload",
     createdAt: "2026-12-01T10:05:00Z",
+    extractionMethod: "qr",
     draft: okc({
       documentType: "e_arsiv",
       merchantName: "BULUTBIL BILISIM HIZMETLERI A.S.",
@@ -341,7 +344,13 @@ export const SEED_RECEIPTS: SeedReceipt[] = [
     companyId: "cmp_bogazici",
     source: "whatsapp",
     createdAt: "2026-12-03T18:25:00Z",
-    draft: okc({ documentType: "unknown", paymentMethod: "unknown", readabilityScore: 31, lineItems: [] }),
+    draft: okc({
+      documentType: "unknown",
+      merchantName: "Okunamayan belge",
+      paymentMethod: "unknown",
+      readabilityScore: 31,
+      lineItems: [],
+    }),
   },
   {
     id: "rcp_1023",
