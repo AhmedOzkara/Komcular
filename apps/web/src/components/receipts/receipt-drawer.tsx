@@ -635,31 +635,36 @@ function DecisionBar({
         placeholder="Müşavir notu (opsiyonel)"
         className="h-11 min-w-0 basis-full flex-1 rounded-lg sm:basis-auto sm:min-w-[220px] border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
       />
-      <Button
-        variant="success"
-        size="lg"
-        icon={CircleCheck}
-        loading={busy === "approve"}
-        disabled={busy !== null || isInvalid}
-        title={isInvalid ? "Hatalı belge onaylanamaz; mükelleften düzeltilmiş belge bekleniyor." : undefined}
-        onClick={() => decide("approve")}
-      >
-        Onayla
-      </Button>
-      <Button
-        variant="warning"
-        size="lg"
-        icon={UserX}
-        loading={busy === "kkeg"}
-        disabled={busy !== null || isDuplicate}
-        title={isDuplicate ? "Mükerrer belge KKEG yapılamaz; reddedin." : "Belgenin tamamını KKEG (689) olarak onayla"}
-        onClick={() => decide("kkeg")}
-      >
-        KKEG Yap
-      </Button>
-      <Button variant="danger" size="lg" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
-        Reddet
-      </Button>
+      {/* Telefonda üç karar düğmesi tek satırda eşit genişlikte. */}
+      <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:gap-3">
+        <Button
+          variant="success"
+          size="lg"
+          className="min-w-0 px-2 sm:px-5"
+          icon={CircleCheck}
+          loading={busy === "approve"}
+          disabled={busy !== null || isInvalid}
+          title={isInvalid ? "Hatalı belge onaylanamaz; mükelleften düzeltilmiş belge bekleniyor." : undefined}
+          onClick={() => decide("approve")}
+        >
+          Onayla
+        </Button>
+        <Button
+          variant="warning"
+          size="lg"
+          className="min-w-0 px-2 sm:px-5"
+          icon={UserX}
+          loading={busy === "kkeg"}
+          disabled={busy !== null || isDuplicate}
+          title={isDuplicate ? "Mükerrer belge KKEG yapılamaz; reddedin." : "Belgenin tamamını KKEG (689) olarak onayla"}
+          onClick={() => decide("kkeg")}
+        >
+          KKEG Yap
+        </Button>
+        <Button variant="danger" size="lg" className="min-w-0 px-2 sm:px-5" icon={Ban} loading={busy === "reject"} disabled={busy !== null} onClick={() => decide("reject")}>
+          Reddet
+        </Button>
+      </div>
     </div>
   );
 }
