@@ -16,7 +16,7 @@ import { cn } from "@/lib/format";
 
 /*
  * Açılış sayfası. Panelle aynı tasarım jetonları (lacivert, gri, durum renkleri, kart gölgesi) ve aynı
- * bileşenler kullanılır; görseller ürünün kendi ekranlarıdır. Rakamlar docs/cost-report.md ölçümünden.
+ * bileşenler kullanılır; görseller ürünün kendi ekranlarıdır.
  * Kural: tek ana buton rengi (lacivert-950), altın yalnız logoda.
  */
 
@@ -26,13 +26,6 @@ const NAV: Array<[string, string]> = [
   ["#ozellikler", "Özellikler"],
   ["#guvenlik", "Güvenlik"],
   ["#paketler", "Paketler"],
-];
-
-const METRICS: Array<{ value: string; label: string }> = [
-  { value: "%97,1", label: "Okuma doğruluğu: VKN, tarih, fiş no, toplam ve KDV" },
-  { value: "13 sn", label: "Fiş başına medyan okuma süresi" },
-  { value: "0", label: "Yanlış okunup uyarısız ön onaya düşen fiş" },
-  { value: "4", label: "Muhasebe programına hazır dosya: Luca, Logo, Mikro, Zirve" },
 ];
 
 const STEPS: Array<{ n: string; title: string; text: string; visual: ReactNode }> = [
@@ -178,27 +171,6 @@ export default function WelcomePage() {
               <p className="mt-4 text-sm text-gri-600">Örnek mükelleflerle hemen deneyin, kurulum gerekmez.</p>
             </div>
             <HeroPreview />
-          </div>
-        </section>
-
-        {/* ---------------- Ölçüm ---------------- */}
-        <section aria-labelledby="olcum-baslik" className="border-b border-cizgi">
-          <div className="mx-auto max-w-6xl px-6 py-14">
-            <h2 id="olcum-baslik" className="sr-only">
-              Ölçülen sonuçlar
-            </h2>
-            <dl className="grid grid-cols-2 gap-y-10 lg:grid-cols-4 lg:divide-x lg:divide-cizgi">
-              {METRICS.map((m, i) => (
-                <div key={m.value + m.label} className={cn("pr-6", i > 0 && "lg:pl-8")}>
-                  <dt className="sr-only">{m.label}</dt>
-                  <dd className="text-4xl font-semibold tracking-tight tabular">{m.value}</dd>
-                  <dd className="mt-2 max-w-[15rem] text-[15px] leading-snug text-gri-600">{m.label}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-10 text-[13px] text-gri-500">
-              Ölçüm: Aralık 2026, gerçek 57 belge (49 WhatsApp fotoğrafı, 8 PDF fatura), elle hazırlanmış cevap anahtarıyla.
-            </p>
           </div>
         </section>
 
