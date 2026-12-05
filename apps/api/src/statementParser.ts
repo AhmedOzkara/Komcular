@@ -448,7 +448,9 @@ function parseStatementTable(records: TableRecord[], companyCardLast4: string[],
 
   const skipped: SkippedRow[] = [];
   const outside: string[] = [...preamble];
-  const drafts: Array<ParsedStatementRow & { line: number; explicitType: StatementPaymentType | null; explicitSign: boolean }> = [];
+  const drafts: Array<
+    ParsedStatementRow & { line: number; explicitType: StatementPaymentType | null; explicitSign: boolean; plusSign: boolean }
+  > = [];
   for (const rec of body) {
     const date = parseDate(field(rec, "date"), monthFirst);
     const { amount, raw: rawAmount, explicitSign } = amountOf(rec);
@@ -478,23 +480,29 @@ function parseStatementTable(records: TableRecord[], companyCardLast4: string[],
       installmentTotal: null,
       explicitType: parsePaymentType(field(rec, "paymentType")),
       explicitSign,
+      plusSign: !explicitSign && rawAmount.trim().startsWith("+"),
       paymentType: paymentTypeFor(cardLast4, companyCardLast4),
       kind: classifyTransaction(description),
     });
   }
 
-  // Tek tutar sütununda bazı bankalar harcamaları eksi yazar: satırların çoğu negatifse işaretler çevrilir.
-  const signed = drafts.filter((d) => !d.explicitSign);
-  const negatives = signed.filter((d) => d.amount < 0).length;
-  const flip = negatives > signed.length - negatives;
+  // Tek tutar sütununda harcamalar en sık görülen işaretle yazılır (çoğunlukla işaretsiz, bazı bankalarda eksi);
+  // farklı işaretli satırlar (ör. "+" ile yazılan kart ödemesi) alacaktır. Ayrı borç / alacak sütununda işaret kesindir.
+  type Sign = "" | "-" | "+";
+  const signOf = (d: (typeof drafts)[number]): Sign => (d.amount < 0 ? "-" : d.plusSign ? "+" : "");
+  const signCounts = new Map<Sign, number>();
+  for (const d of drafts) if (!d.explicitSign) signCounts.set(signOf(d), (signCounts.get(signOf(d)) ?? 0) + 1);
+  const expenseSign = (["", "-", "+"] as Sign[]).reduce((best, s) => ((signCounts.get(s) ?? 0) > (signCounts.get(best) ?? 0) ? s : best), "");
 
   const rows: ParsedStatementRow[] = [];
   const credits: Array<{ line: number; row: ParsedStatementRow }> = [];
-  for (const { line, explicitType, explicitSign, ...d } of drafts) {
-    const amount = flip && !explicitSign ? -d.amount : d.amount;
-    const row = { ...d, amount: Math.abs(amount), paymentType: explicitType ?? d.paymentType };
-    if (amount > 0) rows.push(row);
-    else credits.push({ line, row });
+  for (const draft of drafts) {
+    const { line, explicitType, explicitSign, plusSign: _plusSign, ...d } = draft;
+    const row = { ...d, amount: Math.abs(d.amount), paymentType: explicitType ?? d.paymentType };
+    // Karta yapılan ödeme ("ÖDEMENİZ İÇİN TEŞEKKÜRLER", "KART BORÇ ÖDEME") işareti ne olursa olsun harcama değildir.
+    const credit = (explicitSign ? d.amount < 0 : signOf(draft) !== expenseSign) || isCardPayment(d.description);
+    if (credit) credits.push({ line, row });
+    else rows.push(row);
   }
   for (const { line, row } of credits) {
     const refund = creditRow(row, rows);

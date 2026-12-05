@@ -112,10 +112,10 @@ export interface ReceiptAnalysisResult {
   imageHash: string;
   status: ReceiptStatus;
   documentType: DocumentType;
-  merchantName: string;
-  merchantVkn: string;
-  receiptNo: string;
-  receiptDate: string;
+  merchantName: string | null;
+  merchantVkn: string | null;
+  receiptNo: string | null;
+  receiptDate: string | null;
   plateDetected: string | null;
   paymentMethod: PaymentMethod;
   cardLast4: string | null;
@@ -255,7 +255,7 @@ export interface StatementInfo {
 export interface ReceiptWithoutTransaction {
   receiptId: string;
   merchantName: string | null;
-  receiptDate: string;
+  receiptDate: string | null;
   grandTotal: number;
   cardLast4: string | null;
   reason: string;
@@ -291,6 +291,12 @@ export interface WhatsappMessage {
   deliveryError?: string | null;
   /** Ekip onaylı: gelen mesajı gönderen numaranın etiketi ("Şoför"). */
   senderLabel?: string | null;
+}
+
+/** POST /api/reconciliation/:txId/request-via-whatsapp yanıtı: mükellefe giden mesaj (gönderim durumu delivery'de). */
+export interface RequestViaWhatsappResponse {
+  ok: boolean;
+  message: WhatsappMessage;
 }
 
 /** POST /api/whatsapp/simulate-document yanıtı (ekip onaylı). */
@@ -336,6 +342,8 @@ export interface OkResponse {
 export interface ExportedFile {
   filename: string;
   blob: Blob;
+  /** skipUnbalanced ile Borç = Alacak denetiminden geçemediği için dosyaya alınmayan belge sayısı. */
+  skippedCount?: number;
 }
 
 // ---- Hatırlatma önerileri ve mükellef özeti (yol haritası 2.1 / 2.2; ekip onaylı) ----

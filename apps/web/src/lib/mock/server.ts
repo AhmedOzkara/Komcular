@@ -18,6 +18,7 @@ import type {
   ReceiptDecisionRequest,
   ReceiptSource,
   ReconciliationResult,
+  RequestViaWhatsappResponse,
   WhatsappAction,
   WhatsappMessage,
 } from "@/lib/types";
@@ -244,8 +245,10 @@ function withStats(base: CompanyBase): Company {
   };
 }
 
-function pushMessage(companyId: string, message: Omit<WhatsappMessage, "id" | "createdAt">) {
-  companyState(companyId).messages.push({ ...message, id: nextId("msg"), createdAt: new Date().toISOString() });
+function pushMessage(companyId: string, message: Omit<WhatsappMessage, "id" | "createdAt">): WhatsappMessage {
+  const stored: WhatsappMessage = { ...message, id: nextId("msg"), createdAt: new Date().toISOString() };
+  companyState(companyId).messages.push(stored);
+  return stored;
 }
 
 // ---------------------------------------------------------------------------
@@ -327,12 +330,12 @@ function applyCorrection(previous: ReceiptAnalysisResult, body: ReceiptCorrectio
 
 function draftFromReceipt(r: ReceiptAnalysisResult): ReceiptDraft {
   return {
-    shortName: r.merchantName.split(" ")[0] ?? r.merchantName,
+    shortName: (r.merchantName ?? "").split(" ")[0] ?? "",
     documentType: r.documentType,
-    merchantName: r.merchantName,
-    merchantVkn: r.merchantVkn,
-    receiptNo: r.receiptNo,
-    receiptDate: r.receiptDate,
+    merchantName: r.merchantName ?? "",
+    merchantVkn: r.merchantVkn ?? "",
+    receiptNo: r.receiptNo ?? "",
+    receiptDate: r.receiptDate ?? "",
     plateDetected: r.plateDetected,
     paymentMethod: r.paymentMethod,
     cardLast4: r.cardLast4,
@@ -384,7 +387,9 @@ function buildExport(
 ): { filename: string; content: string; mime: string } {
   const selected = receipts
     .filter((r) => !isInvalidReceipt(r) && (r.status === "approved" || (includePreApproved && r.status === "pre_approved")))
-    .sort((a, b) => a.receiptDate.localeCompare(b.receiptDate));
+    .sort((a, b) => (a.receiptDate ?? "").localeCompare(b.receiptDate ?? ""))
+    // Aktarılan belgeler hatalı değildir; yine de boş alanlar dosyaya "null" diye yazılmasın.
+    .map((r) => ({ ...r, receiptDate: r.receiptDate ?? "", receiptNo: r.receiptNo ?? "", merchantName: r.merchantName ?? "", merchantVkn: r.merchantVkn ?? "" }));
   if (selected.length === 0) {
     throw new MockHttpError(
       includePreApproved ? "Aktarılacak onaylı veya ön onaylı belge yok." : "Aktarılacak onaylı belge yok. Önce fişleri onaylayın.",
@@ -696,14 +701,16 @@ export const mockServer = {
   getReconciliation: (companyId: string): Promise<ReconciliationResult> =>
     respond(() => reconciliationFor(companyId)),
 
-  requestViaWhatsapp: (txId: string): Promise<OkResponse> =>
+  requestViaWhatsapp: (txId: string): Promise<RequestViaWhatsappResponse> =>
     respond(() => {
       const s = getState();
       for (const company of s.companies) {
         const tx = reconciliationFor(company.id).transactions.find((t) => t.id === txId);
         if (!tx) continue;
-        pushMessage(company.id, {
+        const message = pushMessage(company.id, {
           direction: "outbound",
+          delivery: "simulated",
+          transactionId: tx.id,
           text: `${formatDate(tx.date)} tarihli ${tx.description} (${tl(tx.amount)}) harcamanızın belgesi eksik. Lütfen seçiniz:`,
           buttons: [
             { id: `upload_receipt:${tx.id}`, label: "Fatura Yükle" },
@@ -712,7 +719,7 @@ export const mockServer = {
           ],
         });
         save();
-        return { ok: true, message: "WhatsApp mesajı gönderildi." };
+        return { ok: true, message };
       }
       throw new MockHttpError(`İşlem bulunamadı: ${txId}`, 404);
     }),
@@ -756,10 +763,11 @@ export const mockServer = {
       return { ok: true, message: "Yanıt işlendi." };
     }),
 
-  exportFile: (companyId: string, format: ExportFormat, includePreApproved: boolean): Promise<ExportedFile> =>
+  exportFile: (companyId: string, format: ExportFormat, includePreApproved: boolean, period?: string | null): Promise<ExportedFile> =>
     respond(() => {
       const company = companyBase(companyId);
-      const { filename, content, mime } = buildExport(company, companyState(companyId).receipts, format, includePreApproved);
+      const receipts = companyState(companyId).receipts.filter((r) => !period || (r.receiptDate ?? "").startsWith(`${period}-`));
+      const { filename, content, mime } = buildExport(company, receipts, format, includePreApproved);
       return { filename, blob: new Blob([content], { type: mime }) };
     }, 500),
 };

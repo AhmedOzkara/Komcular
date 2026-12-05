@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReconStatusBadge, Spinner } from "@/components/ui";
-import { api, errorText, saveFile } from "@/lib/api";
+import { api, deliveryOutcome, errorText, saveFile } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatTL } from "@/lib/format";
 import { TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
 import type { ReconciliationStatus, ReconciliationTransaction, StatementInfo } from "@/lib/types";
@@ -147,12 +147,13 @@ export default function ReconciliationPage() {
   async function ask(tx: ReconciliationTransaction) {
     setAsking(tx.id);
     try {
-      await api.requestViaWhatsapp(tx.id);
-      toast({
-        tone: "success",
-        title: "WhatsApp'tan soruldu",
-        description: `${tx.description} (${formatTL(tx.amount)}) için mükellefe mesaj gönderildi.`,
-      });
+      const res = await api.requestViaWhatsapp(tx.id);
+      const outcome = deliveryOutcome(res.message);
+      toast(
+        outcome.failed
+          ? { tone: "error", title: "Mesaj mükellefe ulaşmadı", description: `${tx.description} (${formatTL(tx.amount)}): ${outcome.note}` }
+          : { tone: "success", title: "WhatsApp'tan soruldu", description: `${tx.description} (${formatTL(tx.amount)}). ${outcome.note}` },
+      );
       refresh();
     } catch (e) {
       toast({ tone: "error", title: "Mesaj gönderilemedi", description: errorText(e) });

@@ -1,4 +1,5 @@
 // Veri erişim katmanı: şirketler ve fişler.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config";
@@ -177,13 +178,18 @@ export function getReceipt(id: string): StoredReceipt | undefined {
   return row && rowToReceipt(row);
 }
 
-export function fingerprintsFor(companyId: string): ReceiptFingerprint[] {
+/**
+ * Mükerrer kontrolü için şirketin fişleri. `beforeReceiptId` verilirse yalnız o fişten önce gelenler döner: düzeltilen
+ * bir fiş, kendisinden sonra yüklenmiş kopyasının "mükerreri" sayılmamalı (mükerrer olan her zaman sonra gelendir).
+ */
+export function fingerprintsFor(companyId: string, opts: { beforeReceiptId?: string } = {}): ReceiptFingerprint[] {
+  const before = opts.beforeReceiptId ? " AND seq < (SELECT seq FROM receipts WHERE id = @before)" : "";
   const rows = db
     .prepare(
       `SELECT id, image_hash, merchant_vkn, receipt_date, receipt_no, grand_total
-       FROM receipts WHERE company_id = ? ORDER BY seq`,
+       FROM receipts WHERE company_id = @companyId${before} ORDER BY seq`,
     )
-    .all(companyId) as Array<{
+    .all({ companyId, ...(opts.beforeReceiptId ? { before: opts.beforeReceiptId } : {}) }) as Array<{
     id: string;
     image_hash: string;
     merchant_vkn: string | null;
@@ -201,7 +207,7 @@ export function fingerprintsFor(companyId: string): ReceiptFingerprint[] {
   }));
 }
 
-/** Analiz sonucunu kaydeder: rcp_<seq> kimliğini ayırır, görseli uploads/ altına yazar. */
+/** Analiz sonucunu kaydeder: rcp_<seq> kimliğini ayırır, görseli uploads/ altına (rcp_<seq>_<rastgele>.<ext>) yazar. */
 export function createReceipt(args: {
   analysis: ReceiptAnalysisResult;
   companyId: string;
@@ -213,7 +219,9 @@ export function createReceipt(args: {
   return db.transaction(() => {
     const { next } = db.prepare("SELECT COALESCE(MAX(seq), 1000) + 1 AS next FROM receipts").get() as { next: number };
     const id = `rcp_${next}`;
-    const fileName = `${id}.${args.ext}`;
+    // /uploads oturum istemeden servis edilir (<img> başlık gönderemez); fiş kimlikleri sıralı olduğundan dosya adına
+    // tahmin edilemez bir ek konur: adresi bilmeyen kimse başka fişlerin görsellerini deneyerek indiremez (KVKK).
+    const fileName = `${id}_${crypto.randomBytes(16).toString("hex")}.${args.ext}`;
     const receipt: ReceiptAnalysisResult = {
       ...args.analysis,
       id,

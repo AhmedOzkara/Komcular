@@ -230,7 +230,7 @@ function SyntheticReceipt({ receipt, className, plain = false }: { receipt: Rece
         <p className="mt-2">{payment}</p>
         {isOkc && (
           <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Z NO: 0{receipt.receiptNo.slice(-2) || "01"}</span>
+            <span>Z NO: 0{(receipt.receiptNo ?? "").slice(-2) || "01"}</span>
             <span className="rounded border border-slate-500 px-1 font-bold text-slate-700">MF</span>
             <span>EKU NO: 0001</span>
           </div>

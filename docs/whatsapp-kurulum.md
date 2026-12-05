@@ -3,7 +3,7 @@
 Komcular'ın WhatsApp altyapısı hazır. Yapılması gereken tek şey Meta'dan anahtarları almak ve `.env` dosyasına yazmak. Anahtar yoksa sistem simülatörde çalışır, hiçbir şey çökmez.
 
 Hazır olanlar:
-- **Webhook:** `GET` ve `POST /api/webhook/whatsapp`. `WHATSAPP_APP_SECRET` doluysa her isteğin imzası doğrulanır.
+- **Webhook:** `GET` ve `POST /api/webhook/whatsapp`. `WHATSAPP_APP_SECRET` doluysa her isteğin imzası doğrulanır; WhatsApp bağlıyken boş bırakılırsa POST istekleri 401 ile reddedilir (zorunlu).
 - **Gelen belgeler:** fotoğraf, PDF, e-Fatura XML/ZIP ve Excel/CSV ekstre. Belge, gönderen numaranın tanımlı olduğu mükellefe işlenir.
 - **Giden mesajlar:** analiz sonucu, eksik belge talebi (butonlu) ve hatırlatmalar.
 - **Butonlu yanıtlar:** "Fiş yükleyeceğim", "Şahsi harcama", "Fiş kayıp".

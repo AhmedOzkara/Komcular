@@ -308,10 +308,13 @@ export function renderExport(
 export function buildExport(
   company: CompanyProfile,
   format: ExportFormat,
-  options: { includePreApproved: boolean; skipUnbalanced?: boolean },
+  options: { includePreApproved: boolean; skipUnbalanced?: boolean; period?: string },
 ): ExportFile {
   const statuses: ReceiptStatus[] = options.includePreApproved ? ["approved", "pre_approved"] : ["approved"];
-  const receipts = listReceipts({ companyId: company.id, statuses, excludeOriginallyInvalid: true });
+  // period ("2026-12"): yalnız o ayın belgeleri; aynı fişler her ay yeniden aktarılıp programda çiftlenmesin.
+  const inPeriod = (r: { receiptDate: string | null; createdAt: string }) =>
+    !options.period || (r.receiptDate ?? istanbulDate(new Date(r.createdAt))).startsWith(`${options.period}-`);
+  const receipts = listReceipts({ companyId: company.id, statuses, excludeOriginallyInvalid: true }).filter(inPeriod);
   return renderExport(company, format, receipts, new Date(), { skipUnbalanced: options.skipUnbalanced });
 }
 

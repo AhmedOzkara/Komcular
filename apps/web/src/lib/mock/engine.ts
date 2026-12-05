@@ -631,7 +631,7 @@ export function reconcile(
   resolutions: Record<string, Resolution>,
   idBase: number,
 ): ReconciliationResult {
-  const candidates = receipts.filter((r) => r.status !== "rejected" && r.paymentMethod !== "cash");
+  const candidates = receipts.filter((r) => r.status !== "rejected" && r.paymentMethod !== "cash" && !!r.receiptDate);
   type Pair = { row: number; receipt: ReceiptAnalysisResult; score: number; parts: string[] };
   const pairs: Pair[] = [];
 
@@ -648,7 +648,7 @@ export function reconcile(
         parts.push(`Taksit ${inst.n}/${inst.total}: ${formatTL(row.amount)} × ${inst.total} = ${formatTL(r.grandTotal)} belge tutarı`);
       } else continue;
 
-      const diff = dayDiff(row.date, r.receiptDate);
+      const diff = dayDiff(row.date, r.receiptDate!);
       if (diff === 0) {
         score += 30;
         parts.push("aynı gün");
@@ -661,7 +661,7 @@ export function reconcile(
       } else {
         parts.push(`tarih farkı ${diff} gün (±3 gün penceresi dışında)`);
       }
-      if (merchantSimilar(row.description, r.merchantName)) {
+      if (merchantSimilar(row.description, r.merchantName ?? "")) {
         score += 20;
         parts.push("satıcı eşleşti");
       }
@@ -745,7 +745,7 @@ export function reconcile(
   });
 
   for (const r of receipts) {
-    if (r.paymentMethod !== "cash" || r.status === "rejected" || r.status === "invalid") continue;
+    if (r.paymentMethod !== "cash" || r.status === "rejected" || r.status === "invalid" || !r.receiptDate) continue;
     transactions.push({
       id: `tx_cash_${r.id}`,
       date: r.receiptDate,

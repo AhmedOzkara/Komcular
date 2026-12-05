@@ -10,7 +10,7 @@ import { TourTarget } from "@/components/tour";
 import { WhatsappPhonesEditor } from "@/components/whatsapp-phones-editor";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
-import { KDV_DUE_DATE, daysUntil, openWork } from "@/lib/company";
+import { daysUntil, kdvPeriod, openWork } from "@/lib/company";
 import { cn, formatDate, formatPhone, formatTL } from "@/lib/format";
 import { LEDGER_LABEL, TONE_CLASSES, TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
 import type { Company, ReceiptAnalysisResult } from "@/lib/types";
@@ -31,7 +31,7 @@ export default function DashboardPage() {
     <>
       <PageHeader
         title="Genel Bakış"
-        description={`${company.name} · Aralık 2026 KDV dönemi`}
+        description={`${company.name} · ${kdvPeriod().label} KDV dönemi`}
         actions={
           <Link
             href="/fisler?yukle=1"
@@ -124,10 +124,11 @@ function ClosingCard({ company }: { company: Company }) {
   const pct = Math.max(0, Math.min(100, company.kdvClosingPercent));
   const open = openWork(company);
   // AppProvider yalnızca tarayıcıda render eder; bugünün tarihi güvenle okunur.
-  const daysLeft = daysUntil(KDV_DUE_DATE);
+  const period = kdvPeriod();
+  const daysLeft = daysUntil(period.dueDate);
   return (
     <Card className="flex flex-col">
-      <CardHeader icon={CalendarCheck} title="Bu ayın KDV işleri" description="Aralık 2026 dönemi" />
+      <CardHeader icon={CalendarCheck} title="Bu ayın KDV işleri" description={`${period.label} dönemi`} />
       <div className="flex flex-1 flex-col p-5">
         <div className="flex flex-1 flex-col justify-center py-2">
           <div className="flex items-baseline gap-2">
@@ -149,7 +150,7 @@ function ClosingCard({ company }: { company: Company }) {
           {[
             ["Onaylanan", String(company.counts.approved)],
             ["Bekleyen iş", String(open)],
-            ["Son gün", formatDate(KDV_DUE_DATE)],
+            ["Son gün", formatDate(period.dueDate)],
           ].map(([k, v]) => (
             <div key={k} className="px-4 py-3">
               <dt className="text-[13px] font-medium text-gri-600">{k}</dt>

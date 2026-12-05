@@ -102,7 +102,7 @@ Hangi mesaj gerçekten gönderilir:
 | :--- | :--- |
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | İkisi de doluysa gerçek gönderim açılır (`/api/health` → `whatsappConfigured: true`) |
 | `WHATSAPP_VERIFY_TOKEN` | Meta webhook doğrulama token'ı |
-| `WHATSAPP_APP_SECRET` | Doluysa webhook'ta `X-Hub-Signature-256` imzası doğrulanır (önerilir) |
+| `WHATSAPP_APP_SECRET` | Webhook'ta `X-Hub-Signature-256` imzası doğrulanır. WhatsApp bağlıyken **zorunlu**: boşsa webhook POST'ları 401 alır |
 | `WHATSAPP_TEST_RECIPIENT` | Doluysa giden tüm mesajlar bu numaraya gider (Meta test modu yalnızca doğrulanmış numaralara izin verir) |
 | `WHATSAPP_DEFAULT_COMPANY_ID` | Kayıtsız numaradan gelen mesajların bağlanacağı mükellef (demo telefonu için) |
 | `WHATSAPP_GRAPH_VERSION` | Varsayılan `v23.0` |

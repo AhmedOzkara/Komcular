@@ -106,14 +106,22 @@ export function officeInfo(): OfficeInfo {
     plan: "trial",
     trial_ends_at: null,
   };
-  const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const count = (from: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${from}`).get() as { n: number }).n;
+  // Örnek (şifresiz) profiller deneme turu için kalır ama kayıttan sonra paketin kullanıcı sınırına sayılmaz; yoksa
+  // 3 kişilik deneme paketi kayıt anında dolar ve büro tek bir çalışan bile ekleyemez.
+  const users = hasRegisteredOffice() ? count("users WHERE password_hash IS NOT NULL") : count("users");
   return {
     name: row.name,
     plan: planById(row.plan) ?? PLANS[0],
     trialEndsAt: row.plan === "trial" ? row.trial_ends_at : null,
-    usage: { users: count("users"), companies: count("companies") },
+    usage: { users, companies: count("companies") },
     authMode: authMode(),
   };
+}
+
+/** Kayıt olmuş (şifreli) bir büro sahibi var mı? Yoksa kurulum yalnız örnek verilerle deneme modundadır. */
+export function hasRegisteredOffice(): boolean {
+  return !!db.prepare("SELECT 1 FROM users WHERE role = 'owner' AND password_hash IS NOT NULL").get();
 }
 
 /** Yeni mükellef eklenmeden önce: paketin mükellef sınırı. */
@@ -219,7 +227,7 @@ export function register(body: Record<string, unknown>): SessionResult {
   const name = text(body.name, "Ad soyad", 80);
   const mail = email(body.email);
   const pass = password(body.password);
-  if (db.prepare("SELECT 1 FROM users WHERE role = 'owner' AND password_hash IS NOT NULL").get()) {
+  if (hasRegisteredOffice()) {
     throw new HttpError(409, "Bu kurulumda büro zaten kayıtlı. Büro sahibinden sizi kullanıcı olarak eklemesini isteyin.");
   }
   if (emailTaken(mail)) throw new HttpError(409, "Bu e-posta ile kayıtlı bir kullanıcı var.");

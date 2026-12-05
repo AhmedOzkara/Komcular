@@ -100,9 +100,11 @@ export default function ReceiptsPage() {
   };
   const q = searchKey(query.trim());
   const visible = (filter === "all" ? receipts : receipts.filter((r) => r.status === filter))
-    .filter((r) => !q || searchKey(`${r.merchantName} ${r.receiptNo} ${formatTL(r.grandTotal)} ${r.grandTotal}`).includes(q))
+    .filter((r) => !q || searchKey(`${r.merchantName ?? ""} ${r.receiptNo ?? ""} ${formatTL(r.grandTotal)} ${r.grandTotal}`).includes(q))
     .sort((a, b) => {
-      const diff = sort.key === "total" ? a.grandTotal - b.grandTotal : a.receiptDate.localeCompare(b.receiptDate) || a.createdAt.localeCompare(b.createdAt);
+      // Okunamayan belgenin tarihi yoktur (null): tarihe göre sıralamada en eskilerin yanında durur.
+      const byDate = (a.receiptDate ?? "").localeCompare(b.receiptDate ?? "") || a.createdAt.localeCompare(b.createdAt);
+      const diff = sort.key === "total" ? a.grandTotal - b.grandTotal : byDate;
       return sort.dir === "asc" ? diff : -diff;
     });
   // "Sorunsuzların hepsini onayla" yalnızca geçerli Ön Onaylılar için; kutucukla seçim karar bekleyen tüm fişlerde.
