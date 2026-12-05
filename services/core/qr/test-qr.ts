@@ -247,3 +247,56 @@ test("QR modülü yüklenemese de Core Muse ile analiz eder", async (context) =>
   assert.equal(result.documentType, "okc_fisi");
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+/** Büyük beyaz bir fotoğrafın köşesine basılmış karekod: aynı karede başka fişler de olabilir. */
+async function photoWithQr(payload: string) {
+  const qr = PNG.sync.read(await QRCode.toBuffer(payload, { scale: 3 }));
+  const photo = new PNG({ width: 1000, height: 1000 });
+  photo.data.fill(255);
+  PNG.bitblt(qr, photo, 0, 0, qr.width, qr.height, 40, 40);
+  return PNG.sync.write(photo);
+}
+
+test("aynı fotoğrafta karekodlu fatura ve karekodsuz fiş: ikisi de döner, fatura karekodla birleşir", async (context) => {
+  const fetch = stubMuse(context);
+  const fromPhoto: ExtractedReceipt = {
+    ...okc, documentType: "e_arsiv", merchantName: "Örnek Yayınevi", merchantVkn: invoice.vkntckn, receiptNo: "QRX2O26OOOOOOOO1",
+    receiptDate: invoice.tarih, grandTotal: 230, subtotal: 200, vatTotal: 30, paymentMethod: "cash",
+    lineItems: [{ description: "Kitap", quantity: 1, grossAmount: 230, vatRate: 10, category: "other", isAlcoholOrPersonal: false }],
+  };
+  fetch.mock.mockImplementation(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ receipts: [okc, fromPhoto] }) } }] }));
+  const { analyzeReceiptsWithCore } = await import("../index.ts");
+  const results = await analyzeReceiptsWithCore({ ...input, imageBase64: (await photoWithQr(JSON.stringify(invoice))).toString("base64") });
+
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(results.map((result) => result.extractionMethod), ["ai", "qr+ai"]);
+  const [market, qrInvoice] = results;
+  assert.equal(market.receiptNo, "0042");
+  assert.equal(market.grandTotal, 120);
+  // Tutarlar ve numara karekoddan, ödeme ve satıcı adı fotoğraftan.
+  assert.equal(qrInvoice.receiptNo, invoice.no);
+  assert.deepEqual([qrInvoice.subtotal, qrInvoice.vatTotal, qrInvoice.grandTotal], [200.01, 30, 230.01]);
+  assert.equal(qrInvoice.merchantName, "Örnek Yayınevi");
+  assert.equal(qrInvoice.paymentMethod, "cash");
+  assert.ok(!qrInvoice.flags.some(({ code }) => code === "UNKNOWN_PAYMENT_METHOD"));
+});
+
+test("karekodlu fotoğrafta yapay zekâ karekodlu faturayı bulamazsa fatura yine karekoddan eklenir", async (context) => {
+  const fetch = stubMuse(context);
+  fetch.mock.mockImplementation(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ receipts: [okc] }) } }] }));
+  const { analyzeReceiptsWithCore } = await import("../index.ts");
+  const results = await analyzeReceiptsWithCore({ ...input, imageBase64: (await photoWithQr(JSON.stringify(invoice))).toString("base64") });
+
+  assert.deepEqual(results.map((result) => [result.extractionMethod, result.receiptNo]), [["ai", "0042"], ["qr", invoice.no]]);
+  assert.equal(results[1].aiUsage, null);
+});
+
+test("karekodlu fotoğrafta yapay zekâ hata verirse karekoddan okunan fatura kaybolmaz", async (context) => {
+  const fetch = stubMuse(context);
+  fetch.mock.mockImplementation(async () => new Response("geçersiz istek", { status: 400 }));
+  const { analyzeReceiptsWithCore } = await import("../index.ts");
+  const results = await analyzeReceiptsWithCore({ ...input, imageBase64: (await photoWithQr(JSON.stringify(invoice))).toString("base64") });
+
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(results.map((result) => [result.extractionMethod, result.receiptNo, result.grandTotal]), [["qr", invoice.no, 230.01]]);
+});

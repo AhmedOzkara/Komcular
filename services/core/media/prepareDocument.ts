@@ -15,8 +15,13 @@ export interface PreparedDocument {
   kind: DocumentKind;
   /** Analizde kullanılacak sayfalar; ilki aynı zamanda belgenin önizleme görselidir. */
   pages: PreparedPage[];
-  /** PDF'e gömülü e-Arşiv karekodlarından okunan, GİB biçimine uyan içerikler (sayfa sırasıyla). */
+  /** PDF'e gömülü e-Arşiv karekodlarından okunan, GİB biçimine uyan içerikler (sayfa sırasıyla; görsellerde boş). */
   qrPayloads: string[];
+  /**
+   * Karekodsuz olup ayrı bir belge olabilecek PDF sayfası sayısı (devam sayfaları sayılmaz). Karekod okunduysa ve bu
+   * sıfırsa yapay zekâ çağrılmaz.
+   */
+  pagesNeedingAi: number;
 }
 
 /** PDF'in yalnız ilk sayfaları okunur: e-Arşiv fatura genelde tek sayfadır, kalan sayfalar kota harcamasın. */
@@ -144,9 +149,12 @@ const pdfAssets = (folder: string) =>
   `${fileURLToPath(new URL(folder, import.meta.resolve("pdfjs-dist/package.json"))).replaceAll("\\", "/")}/`;
 
 type Matrix = number[];
+type PdfPage = Awaited<ReturnType<Awaited<ReturnType<PdfJs["getDocument"]>["promise"]>["getPage"]>>;
+type OperatorList = { fnArray: number[]; argsArray: unknown[][] };
+interface PdfImage { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }
 
 /** Sayfadaki her görselin sayfa koordinatındaki dönüşüm matrisi (karekod adayları). */
-function imagePlacements(operators: { fnArray: number[]; argsArray: unknown[][] }, { OPS, Util }: PdfJs): Matrix[] {
+function imagePlacements(operators: OperatorList, { OPS, Util }: PdfJs): Matrix[] {
   let matrix: Matrix = [1, 0, 0, 1, 0, 0];
   const stack: Matrix[] = [];
   const placements: Matrix[] = [];
@@ -166,45 +174,142 @@ function imagePlacements(operators: { fnArray: number[]; argsArray: unknown[][] 
   return placements;
 }
 
-const readQrCode = (): typeof import("jsqr").default => require("jsqr");
+/** Görselin çizim matrisinden, ölçek 1 sayfa görüntüsündeki kutusu. */
+function deviceBox(matrix: Matrix, base: { transform: number[] }, { Util }: PdfJs) {
+  const device = Util.transform(base.transform, matrix);
+  const xs = [device[4], device[4] + device[0], device[4] + device[2], device[4] + device[0] + device[2]];
+  const ys = [device[5], device[5] + device[1], device[5] + device[3], device[5] + device[1] + device[3]];
+  return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
 
-/**
- * e-Arşiv PDF'inde karekod küçük bir gömülü görseldir; tüm sayfada aramak yerine her kare görselin bulunduğu alan
- * yüksek çözünürlükte ayrıca çizilip okunur.
- */
-async function readPdfQr(page: import("pdfjs-dist/types/src/display/api").PDFPageProxy, lib: PdfJs): Promise<string | null> {
-  const placements = imagePlacements(await page.getOperatorList(), lib);
-  const base = page.getViewport({ scale: 1 });
-  const { createCanvas } = canvas();
-  for (const matrix of placements) {
-    const device = lib.Util.transform(base.transform, matrix);
-    const xs = [device[4], device[4] + device[0], device[4] + device[2], device[4] + device[0] + device[2]];
-    const ys = [device[5], device[5] + device[1], device[5] + device[3], device[5] + device[1] + device[3]];
-    const width = Math.max(...xs) - Math.min(...xs);
-    const height = Math.max(...ys) - Math.min(...ys);
-    if (width < 30 || height < 30 || width / height > 1.3 || height / width > 1.3) continue;
-    const margin = 0.15 * Math.max(width, height);
-    for (const scale of [4, 6]) {
-      const left = Math.max(0, Math.min(...xs) - margin) * scale;
-      const top = Math.max(0, Math.min(...ys) - margin) * scale;
-      const crop = { width: Math.ceil((width + 2 * margin) * scale), height: Math.ceil((height + 2 * margin) * scale) };
-      const target = createCanvas(crop.width, crop.height);
-      const context = target.getContext("2d");
-      const viewport = page.getViewport({ scale, offsetX: -left, offsetY: -top });
-      await page.render({ canvas: target as unknown as HTMLCanvasElement, canvasContext: context as unknown as CanvasRenderingContext2D, viewport }).promise;
-      const pixels = context.getImageData(0, 0, crop.width, crop.height);
-      const code = readQrCode()(new Uint8ClampedArray(pixels.data), crop.width, crop.height);
-      if (code && parseEArchiveQr(code.data)) return code.data;
+const isSquare = (width: number, height: number, min: number) =>
+  width >= min && height >= min && width / height <= 1.3 && height / width <= 1.3;
+
+/** pdf.js görsel verisini (1 bit gri, RGB, RGBA) beyaz zemin ve kenar boşluğuyla RGBA'ya çevirir. */
+function imageToRgba({ width, height, kind, data }: PdfImage, pad: number) {
+  const outWidth = width + 2 * pad;
+  const out = new Uint8ClampedArray(outWidth * (height + 2 * pad) * 4).fill(255);
+  const rowBytes = (width + 7) >> 3;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const target = ((y + pad) * outWidth + x + pad) * 4;
+      const source = y * width + x;
+      if (kind === 1) {
+        out[target] = out[target + 1] = out[target + 2] = (data![y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0;
+      } else if (kind === 2) {
+        for (let channel = 0; channel < 3; channel++) out[target + channel] = data![source * 3 + channel];
+      } else {
+        const alpha = data![source * 4 + 3] / 255;
+        for (let channel = 0; channel < 3; channel++) out[target + channel] = data![source * 4 + channel] * alpha + 255 * (1 - alpha);
+      }
     }
   }
-  return null;
+  return { rgba: out, width: outWidth, height: height + 2 * pad };
+}
+
+/** pdf.js görsel nesnesi eşzamansız çözülür; hazır olunca döner, çözülemezse kısa sürede vazgeçilir. */
+function pdfObject(store: PdfPage["objs"], id: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 3000);
+    try {
+      store.get(id, (value: unknown) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    } catch {
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
+}
+
+/** Kare görsellerin ham pikselleri: karekod çizimdeki yumuşatmayla bozulmadan, kendi çözünürlüğünde okunur. */
+async function squareImages(page: PdfPage, operators: OperatorList, { OPS }: PdfJs): Promise<PdfImage[]> {
+  const images: PdfImage[] = [];
+  for (const [index, operator] of operators.fnArray.entries()) {
+    const [id, width, height] = operators.argsArray[index] ?? [];
+    if (operator !== OPS.paintImageXObject || typeof id !== "string" || !isSquare(Number(width), Number(height), 21)) continue;
+    const image = await pdfObject(id.startsWith("g_") ? page.commonObjs : page.objs, id) as PdfImage | null;
+    if (image?.data && [1, 2, 3].includes(image.kind ?? 0)) images.push(image);
+  }
+  return images;
+}
+
+/**
+ * e-Arşiv PDF'inde karekod çoğunlukla küçük bir gömülü görseldir. Sırasıyla denenir: görselin ham pikselleri, tüm sayfa
+ * (vektörle çizilmiş karekod) ve kare görsellerin bulunduğu alanın yüksek çözünürlükte ayrıca çizimi.
+ */
+async function readPdfQrs(page: PdfPage, lib: PdfJs, operators: OperatorList,
+  rendered: { rgba: Uint8ClampedArray; width: number; height: number }): Promise<string[]> {
+  const { readQrCodes } = await import("../qr/readQrCodes.ts");
+  const valid = (codes: Array<{ text: string }>) => [...new Set(codes.map(({ text }) => text).filter((text) => parseEArchiveQr(text)))];
+
+  const fromImages: string[] = [];
+  for (const image of await squareImages(page, operators, lib)) {
+    const { rgba, width, height } = imageToRgba(image, 8);
+    fromImages.push(...valid(await readQrCodes(rgba, width, height)));
+  }
+  if (fromImages.length > 0) return [...new Set(fromImages)];
+
+  const fromPage = valid(await readQrCodes(rendered.rgba, rendered.width, rendered.height));
+  if (fromPage.length > 0) return fromPage;
+
+  const base = page.getViewport({ scale: 1 });
+  const { createCanvas } = canvas();
+  for (const matrix of imagePlacements(operators, lib)) {
+    const box = deviceBox(matrix, base, lib);
+    const { width, height } = box;
+    if (!isSquare(width, height, 30)) continue;
+    const margin = 0.15 * Math.max(width, height);
+    const scale = 4;
+    const left = Math.max(0, box.left - margin) * scale;
+    const top = Math.max(0, box.top - margin) * scale;
+    const crop = { width: Math.ceil((width + 2 * margin) * scale), height: Math.ceil((height + 2 * margin) * scale) };
+    const target = createCanvas(crop.width, crop.height);
+    const context = target.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, crop.width, crop.height);
+    const viewport = page.getViewport({ scale, offsetX: -left, offsetY: -top });
+    await page.render({ canvas: target as unknown as HTMLCanvasElement, canvasContext: context as unknown as CanvasRenderingContext2D, viewport }).promise;
+    const pixels = context.getImageData(0, 0, crop.width, crop.height);
+    const found = valid(await readQrCodes(new Uint8ClampedArray(pixels.data), crop.width, crop.height));
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+
+/** e-Arşiv/e-Fatura numarası (ABC2026000000001) veya ETTN: sayfanın hangi belgeye ait olduğunu gösterir. */
+const DOCUMENT_ID = /\b([A-Z0-9]{3}20\d{11}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\b/gi;
+/** Bu kadar metni olan karekodsuz sayfa, okunmamış ayrı bir belge olabilir. */
+const STANDALONE_TEXT_LENGTH = 400;
+/** Sayfanın bu oranından büyük görsel çoğunlukla taranmış belgedir (fotoğraflı fiş). */
+const STANDALONE_IMAGE_RATIO = 0.25;
+
+interface PageEvidence { qrs: string[]; ids: Set<string>; textLength: number; imageRatio: number }
+
+/**
+ * Karekodsuz sayfalardan ayrı belge olabilecekleri sayar. Faturanın devam sayfası (iade bölümü, ödeme notu, aynı fatura
+ * numarası) sayılmaz; başka bir fatura numarası, uzun metin veya taranmış görsel içeren sayfa sayılır.
+ */
+function countPagesNeedingAi(evidence: PageEvidence[], qrPayloads: string[]) {
+  const known = new Set(qrPayloads.flatMap((payload) => {
+    const parsed = parseEArchiveQr(payload);
+    return parsed ? [parsed.receipt.receiptNo ?? "", parsed.ettn.toUpperCase()] : [];
+  }));
+  return evidence.filter(({ qrs, ids, textLength, imageRatio }) => {
+    if (qrs.length > 0) return false;
+    if ([...ids].some((id) => !known.has(id))) return true;
+    if ([...ids].some((id) => known.has(id))) return false;
+    return textLength >= STANDALONE_TEXT_LENGTH || imageRatio >= STANDALONE_IMAGE_RATIO;
+  }).length;
 }
 
 async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
   const lib = await pdfjs();
   const task = lib.getDocument({
     data: new Uint8Array(bytes),
-    isEvalSupported: false,
+    // Görseller ham piksel olarak kalsın (karekod okuma); Node'da zaten OffscreenCanvas yok.
+    isOffscreenCanvasSupported: false,
     verbosity: 0,
     standardFontDataUrl: pdfAssets("standard_fonts"),
     cMapUrl: pdfAssets("cmaps"),
@@ -219,6 +324,7 @@ async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
   try {
     const pages: PreparedPage[] = [];
     const qrPayloads: string[] = [];
+    const evidence: PageEvidence[] = [];
     const { createCanvas } = canvas();
     for (let number = 1; number <= Math.min(document.numPages, MAX_PDF_PAGES); number++) {
       const page = await document.getPage(number);
@@ -230,12 +336,22 @@ async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
       context.fillRect(0, 0, target.width, target.height);
       await page.render({ canvas: target as unknown as HTMLCanvasElement, canvasContext: context as unknown as CanvasRenderingContext2D, viewport }).promise;
       pages.push({ bytes: target.toBuffer("image/jpeg", JPEG_QUALITY), mimeType: "image/jpeg" });
-      const qr = await readPdfQr(page, lib).catch(() => null);
-      if (qr) qrPayloads.push(qr);
+      const pixels = context.getImageData(0, 0, target.width, target.height);
+      const operators = await page.getOperatorList();
+      const qrs = await readPdfQrs(page, lib, operators, { rgba: new Uint8ClampedArray(pixels.data), width: target.width, height: target.height })
+        .catch(() => []);
+      qrPayloads.push(...qrs.filter((qr) => !qrPayloads.includes(qr)));
+      const text = (await page.getTextContent()).items.map((item) => ("str" in item ? item.str : "")).join(" ");
+      const imageRatio = Math.max(0, ...imagePlacements(operators, lib).map((matrix) => {
+        const box = deviceBox(matrix, base, lib);
+        return (box.width * box.height) / (base.width * base.height);
+      }));
+      evidence.push({ qrs, ids: new Set([...text.matchAll(DOCUMENT_ID)].map((match) => match[1].toUpperCase())),
+        textLength: text.replace(/\s/g, "").length, imageRatio });
       page.cleanup();
     }
     if (pages.length === 0) throw new UnsupportedDocumentError("PDF'te sayfa bulunamadı.");
-    return { kind: "pdf", pages, qrPayloads };
+    return { kind: "pdf", pages, qrPayloads, pagesNeedingAi: countPagesNeedingAi(evidence, qrPayloads) };
   } finally {
     await task.destroy();
   }
@@ -253,10 +369,10 @@ export async function prepareReceiptDocument(bytes: Buffer): Promise<PreparedDoc
     } catch {
       throw new UnsupportedDocumentError("HEIC fotoğrafı açılamadı.");
     }
-    return { kind, pages: [await normalizeRaster(decoded)], qrPayloads: [] };
+    return { kind, pages: [await normalizeRaster(decoded)], qrPayloads: [], pagesNeedingAi: 0 };
   }
   try {
-    return { kind, pages: [await prepareImage(bytes, kind)], qrPayloads: [] };
+    return { kind, pages: [await prepareImage(bytes, kind)], qrPayloads: [], pagesNeedingAi: 0 };
   } catch {
     throw new UnsupportedDocumentError("Görsel açılamadı; dosya bozuk olabilir.");
   }

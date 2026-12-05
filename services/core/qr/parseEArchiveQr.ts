@@ -8,9 +8,12 @@ type ParsedEArchiveQr = QrInvoiceEvidence & {
 
 const maxCents = Math.floor(Number.MAX_SAFE_INTEGER / 100);
 
+/** Tutar: "1234.56", "1234,56" veya binlik ayırıcılı "1.234,56" / "1,234.56" (bazı sağlayıcılar Türkçe biçim basıyor). */
 function readAmount(value: unknown): number | null {
   if (typeof value !== "number" && typeof value !== "string") return null;
-  const decimal = String(value).trim();
+  let decimal = String(value).trim();
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(decimal)) decimal = decimal.replaceAll(".", "");
+  else if (/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(decimal)) decimal = decimal.replaceAll(",", "");
   if (!/^\d+(?:[.,]\d{1,2})?$/.test(decimal)) return null;
   const cents = Math.round(Number(decimal.replace(",", ".")) * 100);
   return cents <= maxCents ? cents : null;
@@ -23,8 +26,9 @@ function isDate(value: string) {
 }
 
 /**
- * Bazı e-Arşiv sağlayıcıları karekodu bozuk JSON ile basıyor: alanlar arasında virgül yok ya da değerlerin içinde
- * satır sonu var. Yalnızca bu iki biçim hatası onarılır; alan doğrulaması aynı sıkılıkta kalır.
+ * Bazı e-Arşiv sağlayıcıları karekodu bozuk JSON ile basıyor: alanlar arasında virgül yok, değerlerin içinde satır sonu
+ * var ya da alanların arasında anahtarı olmayan boş bir metin duruyor. Yalnızca bu biçim hataları onarılır; alan
+ * doğrulaması aynı sıkılıkta kalır.
  */
 function parseLenientJson(payload: string): unknown {
   const text = payload.trim();
@@ -33,7 +37,9 @@ function parseLenientJson(payload: string): unknown {
   } catch {
     try {
       // eslint-disable-next-line no-control-regex
-      return JSON.parse(text.replace(/"(\s*[\r\n]\s*)"/g, '",$1"').replace(/[\u0000-\u001f]+/g, " "));
+      return JSON.parse(text.replace(/"(\s*[\r\n]\s*)"/g, '",$1"').replace(/[\u0000-\u001f]+/g, " ")
+        // Virgülden sonra gelip ardından ":" yerine yine virgül veya "}" gelen metin anahtarsız bir artıktır.
+        .replace(/,\s*"[^":]*"\s*(?=[,}])/g, ""));
     } catch {
       return null;
     }

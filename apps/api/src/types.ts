@@ -247,4 +247,6 @@ export interface PreparedUpload {
   kind: "jpeg" | "png" | "webp" | "heic" | "pdf";
   pages: Array<{ bytes: Buffer; mimeType: "image/jpeg" | "image/png" | "image/webp" }>;
   qrPayloads: string[];
+  /** Karekodsuz olup ayrı belge olabilecek PDF sayfası sayısı; Core yapay zekânın gerekip gerekmediğine buna bakar. */
+  pagesNeedingAi?: number;
 }

@@ -154,6 +154,8 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 **İsteğe bağlı ek alanlar** (#15 ile ekip onaylı; eski istemciler kırılmaz):
 ```ts
 // Fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan (#10).
+// "qr+ai": aynı fotoğrafta başka fişler de olduğu için yapay zekâ da çalıştı; tutar, KDV, VKN, numara ve tarih
+// karekoddan, ödeme şekli ve satıcı adı fotoğraftan alındı.
 extractionMethod?: "qr" | "ai" | "qr+ai";
 // Yapay zekâ kullanım bilgisi (#16). Karekoddan okunduysa null.
 aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;

@@ -387,7 +387,7 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
 
 // services/core QR çözücüsünün bağımlılıkları (`services/core` içinde npm install) kurulu değilse core
 // QR'ı sessizce atlayıp Muse'a gider; bu durumda QR testi anlamsız olduğundan atlanır.
-const HAS_QR_DEPS = fs.existsSync(path.resolve(__dirname, "../../../services/core/node_modules/jsqr"));
+const HAS_QR_DEPS = fs.existsSync(path.resolve(__dirname, "../../../services/core/node_modules/zxing-wasm"));
 const EARSIV_QR_PNG = path.join(__dirname, "fixtures", "earsiv-qr.png");
 
 describe("gerçek core: e-Arşiv karekod ve eksik alanlar", { skip: !HAS_CORE && "services/core yok" }, () => {
