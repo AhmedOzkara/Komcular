@@ -137,6 +137,8 @@ export interface ReceiptAnalysisResult {
   accountantNote?: string | null;
   /** Backend ekstrası (sözleşmede yok): karar zamanı */
   decidedAt?: string | null;
+  /** Kararı veren kullanıcının adı (ekip onayı bekliyor). */
+  decidedBy?: string | null;
   /** Fişin nasıl okunduğu (#15 B). "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
   extractionMethod?: ExtractionMethod;
   /** Yapay zekâ kullanımı (#15 C). Karekoddan okunduysa null. */
@@ -377,4 +379,93 @@ export interface CompanySummary {
   topIssues: Array<{ code: string; message: string; count: number }>;
   reminders: ReminderSuggestion[];
   aiSummary: AiCompanySummary | null;
+}
+
+// ---- Büro, kullanıcılar ve paketler (yol haritası 3.1 / 3.3; ekip onayı bekliyor) ----
+
+export type UserRole = "owner" | "smmm" | "staff";
+
+export interface OfficeUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  /** Örnek profil: şifresiz, yalnız deneme modunda seçilir. */
+  isDemo: boolean;
+  companyIds: string[];
+  createdAt: string;
+}
+
+export interface Plan {
+  id: string;
+  kind: "trial" | "solo" | "office";
+  name: string;
+  description: string;
+  maxUsers: number;
+  maxCompanies: number;
+  monthlyPriceTl: number | null;
+  contactUs: boolean;
+  features: string[];
+}
+
+export interface OfficeInfo {
+  name: string;
+  plan: Plan;
+  trialEndsAt: string | null;
+  usage: { users: number; companies: number };
+  authMode: "optional" | "required";
+}
+
+export interface DemoProfile {
+  id: string;
+  name: string;
+  role: UserRole;
+  roleLabel: string;
+}
+
+/** GET /api/auth/me */
+export interface MeResponse {
+  user: OfficeUser | null;
+  office: OfficeInfo;
+  demoProfiles: DemoProfile[];
+  /** İstek bir oturum tokenıyla mı yapıldı (false: deneme modunda varsayılan profil). */
+  signedIn: boolean;
+}
+
+export interface SessionResponse {
+  token: string;
+  user: OfficeUser;
+  office: OfficeInfo;
+}
+
+export interface OfficeResponse {
+  office: OfficeInfo;
+  users: OfficeUser[];
+  me: OfficeUser;
+  roleLabels: Record<UserRole, string>;
+}
+
+// ---- Kurulum: mükellef listesini içe alma ve öneriler (yol haritası 3.5; ekip onayı bekliyor) ----
+
+export interface CompanyImportRow {
+  row: number;
+  name: string;
+  vkn: string;
+  action: "create" | "update" | "skip";
+  reason: string | null;
+  companyId: string | null;
+}
+
+export interface CompanyImportResult {
+  dryRun: boolean;
+  created: number;
+  updated: number;
+  skipped: number;
+  rows: CompanyImportRow[];
+  columns: Record<string, string>;
+}
+
+export interface SetupSuggestions {
+  cards: Array<{ last4: string; transactions: number; total: number }>;
+  plates: Array<{ plate: string; receipts: number; lastMerchant: string | null }>;
 }

@@ -87,6 +87,28 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 **Birden çok WhatsApp numarası** *(ek — ekip onayı bekliyor; eski istemciler kırılmaz)*: mükellef nesnesinde
 `whatsappPhones: Array<{ phone: string; label: string | null }>` döner (ör. `[{ "phone": "+905551112233", "label": "Kurucu ortak" }, { "phone": "+905551119988", "label": "Şoför" }]`). İlk numara ana numaradır ve `whatsappPhone` ile aynıdır. Bu numaraların herhangi birinden gelen belge mükellefe işlenir; yanıt mesajı gönderen numaraya, eksik belge talebi ana numaraya gider. İstekte `whatsappPhones` verilirse liste tümüyle değişir (en fazla 10 numara; öğe metin ya da `{ phone, label }` olabilir); yalnız `whatsappPhone` verilirse ana numara değişir, diğerleri korunur.
 
+Paketin mükellef sınırı doluysa yeni mükellef `409` döner *(ek — ekip onayı bekliyor)*.
+
+### `POST /api/companies/import` *(ek — ekip onayı bekliyor)*
+Mükellef listesini Excel (.xlsx/.xls) ya da CSV'den içe alır. **multipart/form-data:** `file`, `dryRun` (`"true"` varsayılan: yalnız önizler, hiçbir şey yazmaz; `"false"`: kaydeder).
+Başlık satırı ilk 10 satırda aranır; gerekli sütunlar **Unvan** ve **VKN**, yeni mükellef için **NACE** ve **Defter türü**. İsteğe bağlı: Faaliyet, WhatsApp (birden çok numara `;` ile), Kart (son 4 hane). Kayıtlı VKN güncellenir (numaraları korunur, yenileri eklenir). Satır hataları içe almayı durdurmaz. Eleman rolü `403`; başlık bulunamazsa `400`; dosya okunamazsa `415`.
+```ts
+{
+  dryRun: boolean; created: number; updated: number; skipped: number;
+  rows: Array<{ row: number; name: string; vkn: string; action: "create" | "update" | "skip"; reason: string | null; companyId: string | null }>;
+  columns: Record<string, string>;   // tanınan alan → dosyadaki başlık
+}
+```
+
+### `GET /api/companies/:id/setup-suggestions` *(ek — ekip onayı bekliyor)*
+Kurulum önerileri: ekstrede görülen ama şirket kartı olarak tanımlı olmayan kartlar ve fişlerde görülen kayıtsız plakalar. Müşavir `POST /api/companies` ile tek tıkla ekler.
+```ts
+{
+  cards: Array<{ last4: string; transactions: number; total: number }>;
+  plates: Array<{ plate: string; receipts: number; lastMerchant: string | null }>;
+}
+```
+
 ### `GET /api/companies/:id/summary` *(ek — ekip onayı bekliyor)*
 Mükellefin tek bakışta durumu. Tüm rakamlar kodla hesaplanır (yapay zekâ çağrılmaz).
 ```ts
@@ -208,7 +230,7 @@ PDF ve HEIC yüklemelerinde `imageUrl` görsele çevrilmiş önizlemeyi (PDF'in 
 Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
 
 ### `PATCH /api/receipts/:id/decision`
-Mali müşavirin tek tık onayı / KKEG kararı / reddi:
+Mali müşavirin tek tık onayı / KKEG kararı / reddi. *(ek — ekip onayı bekliyor)* Karar, toplu onay ve geri alma yalnız `owner` ve `smmm` rolündedir; `staff` (eleman) `403` alır. Karar veren kullanıcının adı fişte `decidedBy: string | null` olarak döner (geri alınca `null`).
 ```json
 {
   "decision": "approved",
@@ -419,6 +441,40 @@ Yanıt: `{ ok: boolean; message: WhatsappMessage; suggestions: ReminderSuggestio
 - `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv" | "excel_xlsx"`
 - `excel_xlsx` *(ek — ekip onayı bekliyor)*: büroya özel çalışma kitabı. Sayfalar: **Özet** (KDV oranına göre indirilebilir matrah ve indirilecek KDV, kategoriye göre tutar ve KKEG, durum sayıları), **Belgeler**, **Satırlar**, **Yevmiye** (yalnız Borç = Alacak denetiminden geçen belgeler; geçmeyenler dosyayı engellemez, Özet'te yazılır). İşletme defterinde de üretilir. Metin hücreleri formül olarak yorumlanmaz.
 - Sadece `status === "approved"` (veya `includePreApproved=true`) fişlerin TDHP yevmiye satırlarını indirilebilir dosya (`Content-Disposition: attachment`) olarak döner.
+
+---
+
+## 6.1 Büro, Kullanıcılar, Oturum ve Paketler *(ek — ekip onayı bekliyor)*
+
+Kurulum başına tek büro vardır (yerel sunucu). Roller: `"owner"` (büro sahibi), `"smmm"` (mali müşavir), `"staff"` (eleman; belge yükler, mesajlaşır, **kesin karar veremez**).
+
+**Kimlik doğrulama:** `Authorization: Bearer <token>`. Sunucu ortam değişkeni `AUTH_MODE`:
+- `optional` (varsayılan; demo ve eski istemciler kırılmaz): token yoksa istek ilk büro sahibi adına çalışır.
+- `required`: token yoksa `401`. Açık uçlar: `/api/health`, `/api/auth/*`, `/api/plans`, `/api/webhook/whatsapp`.
+
+```ts
+interface OfficeUser { id: string; name: string; email: string; role: "owner" | "smmm" | "staff"; isDemo: boolean; companyIds: string[]; createdAt: string }
+interface Plan { id: "trial" | "solo_25" | "solo_75" | "solo_150" | "office_5" | "office_plus"; kind: "trial" | "solo" | "office"; name: string; description: string; maxUsers: number; maxCompanies: number; monthlyPriceTl: number | null; contactUs: boolean; features: string[] }
+interface OfficeInfo { name: string; plan: Plan; trialEndsAt: string | null; usage: { users: number; companies: number }; authMode: "optional" | "required" }
+```
+`monthlyPriceTl` KDV hariç aylık fiyattır; deneme ve "iletişime geçin" paketinde `null`.
+
+| Uç | Açıklama |
+| :--- | :--- |
+| `POST /api/auth/register` | `{ officeName, name, email, password }` → `201 { token, user, office }`. Kurulumu devralır, 14 günlük deneme başlar. Şifreli büro sahibi zaten varsa `409`. |
+| `POST /api/auth/login` | `{ email, password }` → `{ token, user, office }`. Hatalı girişte `401`; e-posta başına 15 dakikada 10 hatalı denemeden sonra `429`. |
+| `POST /api/auth/demo-login` | `{ userId }` → `{ token, user, office }`. Yalnız `optional` modda ve şifresiz (demo) profiller için. |
+| `POST /api/auth/logout` | Oturumu kapatır. |
+| `GET /api/auth/me` | `{ user: OfficeUser \| null, office: OfficeInfo, demoProfiles: Array<{ id, name, role, roleLabel }>, signedIn: boolean }` |
+| `GET /api/plans` | `{ plans: Plan[], priceNote: string }` (fiyatlar anketten sonra kesinleşecek örnek fiyatlardır) |
+| `GET /api/office` | `{ office: OfficeInfo, users: OfficeUser[], me: OfficeUser, roleLabels }` |
+| `POST /api/office/plan` | `{ planId }` → `{ office }`. Yalnız büro sahibi. Kullanım yeni paketin sınırını aşıyorsa ya da "iletişime geçin" paketinde `409`. |
+| `POST /api/office/users` | `{ name, email, role, password? }` → `201 { user, temporaryPassword: string \| null }` (şifre verilmezse geçici şifre üretilir). Yalnız büro sahibi. Kullanıcı sınırı doluysa `409`. |
+| `PATCH /api/office/users/:id` | `{ name?, role? }` → `{ user }`. Yalnız büro sahibi. Son büro sahibinin rolü değiştirilemez. |
+| `DELETE /api/office/users/:id` | Kullanıcıyı ve oturumlarını siler; son büro sahibi silinemez. |
+| `PUT /api/office/users/:id/companies` | `{ companyIds: string[] }` → `{ user }`. Sorumluluk paneli içindir; erişimi kısıtlamaz. |
+
+`POST /api/demo/reset` `required` modda yalnız büro sahibine açıktır.
 
 ---
 

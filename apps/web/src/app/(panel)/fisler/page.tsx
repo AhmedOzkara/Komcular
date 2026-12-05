@@ -43,7 +43,7 @@ function mainNote(flags: ReceiptFlag[]): ReceiptFlag | null {
 }
 
 export default function ReceiptsPage() {
-  const { company, version, refresh, toast } = useApp();
+  const { company, version, refresh, toast, canDecide } = useApp();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -219,7 +219,15 @@ export default function ReceiptsPage() {
         description="DefterdarAI gelen fişleri kontrol eder; son onay sizdedir."
         actions={
           <>
-            <Button variant="secondary" size="lg" icon={CheckCheck} loading={bulkBusy} disabled={approvable.length === 0} onClick={() => approveAll()}>
+            <Button
+              variant="secondary"
+              size="lg"
+              icon={CheckCheck}
+              loading={bulkBusy}
+              disabled={approvable.length === 0 || !canDecide}
+              title={canDecide ? undefined : "Kesin onay mali müşavirdedir; eleman profili onaylayamaz."}
+              onClick={() => approveAll()}
+            >
               Sorunsuzların hepsini onayla ({approvable.length})
             </Button>
             <Button size="lg" icon={Upload} onClick={() => setParams({ upload: true })}>
@@ -324,13 +332,13 @@ export default function ReceiptsPage() {
               size="sm"
               icon={CheckCheck}
               loading={bulkBusy}
-              disabled={checkedApprovable.length === 0}
-              title="Seçilenlerden yalnızca geçerli Ön Onaylı fişler onaylanır"
+              disabled={checkedApprovable.length === 0 || !canDecide}
+              title={canDecide ? "Seçilenlerden yalnızca geçerli Ön Onaylı fişler onaylanır" : "Kesin onay mali müşavirdedir; eleman profili onaylayamaz."}
               onClick={() => approveAll(checkedApprovable)}
             >
               Seçilenleri onayla ({checkedApprovable.length})
             </Button>
-            <Button size="sm" variant="danger" icon={Ban} disabled={bulkBusy} onClick={() => setRejectOpen(true)}>
+            <Button size="sm" variant="danger" icon={Ban} disabled={bulkBusy || !canDecide} onClick={() => setRejectOpen(true)}>
               Seçilenleri reddet ({checkedIds.length})
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())}>

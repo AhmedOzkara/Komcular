@@ -143,6 +143,8 @@ export interface AiUsage {
 export interface StoredReceipt extends ReceiptAnalysisResult {
   accountantNote: string | null;
   decidedAt: string | null;
+  /** Kararı veren kullanıcının adı (ekip onayı bekliyor). */
+  decidedBy?: string | null;
 }
 
 // ---- Banka & kredi kartı ekstre mutabakatı (API_CONTRACT.md §4) ----

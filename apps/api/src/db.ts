@@ -5,7 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { config } from "./config";
 import { evaluateDraft } from "./core/mockTaxEngine";
-import { SEED_COMPANIES, SEED_CREATED_AT, SEED_IMAGE_URL, SEED_RECEIPTS } from "./seedData";
+import { SEED_ASSIGNMENTS, SEED_COMPANIES, SEED_CREATED_AT, SEED_IMAGE_URL, SEED_OFFICE_NAME, SEED_RECEIPTS, SEED_USERS } from "./seedData";
 import type {
   CompanyProfile,
   CoreCompany,
@@ -131,6 +131,39 @@ CREATE TABLE IF NOT EXISTS company_summaries (
   note        TEXT,
   created_at  TEXT NOT NULL
 );
+
+-- Büro (yol haritası 3.1): her kurulum tek büroya hizmet eder (yerel sunucu / KVKK). Paket ve deneme süresi burada.
+CREATE TABLE IF NOT EXISTS office (
+  id            INTEGER PRIMARY KEY CHECK (id = 1),
+  name          TEXT NOT NULL,
+  plan          TEXT NOT NULL,
+  trial_ends_at TEXT,
+  created_at    TEXT NOT NULL
+);
+
+-- Büro kullanıcıları. owner: büro sahibi (SMMM) · smmm: mali müşavir · staff: eleman (kesin onay veremez).
+-- password_hash NULL ise örnek (demo) profildir: yalnız AUTH_MODE=optional iken şifresiz seçilebilir.
+CREATE TABLE IF NOT EXISTS users (
+  id            TEXT PRIMARY KEY,                  -- usr_<n>
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  role          TEXT NOT NULL CHECK (role IN ('owner', 'smmm', 'staff')),
+  password_hash TEXT,
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash  TEXT PRIMARY KEY,                    -- sha256(token); token yalnız istemcide
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at  TEXT NOT NULL
+);
+
+-- Hangi kullanıcı hangi mükellefe bakıyor (sorumluluk paneli; erişimi kısıtlamaz).
+CREATE TABLE IF NOT EXISTS company_assignments (
+  company_id  TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (company_id, user_id)
+);
 `;
 
 /** Eski dev.db dosyalarına sonradan eklenen sütunları ekler (CREATE TABLE IF NOT EXISTS bunu yapmaz). */
@@ -152,6 +185,7 @@ function openDatabase(): Database.Database {
   ensureColumn(conn, "statement_transactions", "statement_id", "TEXT");
   ensureColumn(conn, "companies", "whatsapp_contacts", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(conn, "whatsapp_messages", "sender_label", "TEXT");
+  ensureColumn(conn, "receipts", "decided_by", "TEXT");
   conn.exec("CREATE INDEX IF NOT EXISTS idx_tx_statement ON statement_transactions(statement_id)");
   adoptLegacyStatementRows(conn);
   return conn;
@@ -323,9 +357,19 @@ const seedHash = (key: string) => crypto.createHash("sha256").update(`seed:${key
 const plusSeconds = (iso: string, seconds: number) =>
   new Date(Date.parse(iso) + seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+function seedOffice(): void {
+  const trialEnds = new Date(Date.now() + 14 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  db.prepare("INSERT INTO office (id, name, plan, trial_ends_at, created_at) VALUES (1, ?, 'trial', ?, ?)").run(SEED_OFFICE_NAME, trialEnds, SEED_CREATED_AT);
+  const insertUser = db.prepare("INSERT INTO users (id, name, email, role, password_hash, created_at) VALUES (?, ?, ?, ?, NULL, ?)");
+  for (const u of SEED_USERS) insertUser.run(u.id, u.name, u.email, u.role, SEED_CREATED_AT);
+  const assign = db.prepare("INSERT INTO company_assignments (company_id, user_id) VALUES (?, ?)");
+  for (const [companyId, userIds] of Object.entries(SEED_ASSIGNMENTS)) for (const userId of userIds) assign.run(companyId, userId);
+}
+
 function seedDemoData(): void {
   const companies = new Map(SEED_COMPANIES.map((c) => [c.id, c]));
   for (const c of SEED_COMPANIES) insertCompany(c, SEED_CREATED_AT);
+  seedOffice();
 
   const fingerprints = new Map<string, ReceiptFingerprint[]>();
   const whatsappReceipts: ReceiptAnalysisResult[] = [];
@@ -389,7 +433,7 @@ function clearUploads(): void {
 export function resetDemoData(): void {
   db.transaction(() => {
     db.exec(
-      "DELETE FROM reminders; DELETE FROM company_summaries; DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM statements; DELETE FROM receipts; DELETE FROM companies;",
+      "DELETE FROM sessions; DELETE FROM company_assignments; DELETE FROM users; DELETE FROM office; DELETE FROM reminders; DELETE FROM company_summaries; DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM statements; DELETE FROM receipts; DELETE FROM companies;",
     );
     seedDemoData();
   })();
@@ -399,7 +443,11 @@ export function resetDemoData(): void {
 /** Sunucu açılışında: veritabanı boşsa seed yükler. */
 export function ensureSeeded(): boolean {
   const { n } = db.prepare("SELECT COUNT(*) AS n FROM companies").get() as { n: number };
-  if (n > 0) return false;
+  if (n > 0) {
+    // Büro tabloları sonradan eklendi: eski dev.db'de büro yoksa örnek büro ve profiller eklenir.
+    if (!db.prepare("SELECT 1 FROM office").get()) db.transaction(seedOffice)();
+    return false;
+  }
   db.transaction(seedDemoData)();
   return true;
 }

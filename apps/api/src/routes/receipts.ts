@@ -4,6 +4,7 @@ import { config } from "../config";
 import { HttpError, badRequest, notFound } from "../http";
 import { SUPPORTED_UPLOADS_TEXT, analyzeAndStoreReceipts } from "../receiptPipeline";
 import { reconcileCompany } from "../reconcile";
+import { requireDecisionRole } from "../office";
 import { bulkApprove, companyIdExists, decideReceipt, getCompanyProfile, listReceipts, undoDecision } from "../repo";
 import { RECEIPT_SOURCES, RECEIPT_STATUSES, type ReceiptSource, type ReceiptStatus } from "../types";
 import { notifyReceiptAnalyzed } from "../whatsapp";
@@ -55,6 +56,7 @@ receiptsRouter.get("/", (req, res) => {
 
 // PATCH /api/receipts/:id/decision  { decision, overrideKkeg?, accountantNote? }
 receiptsRouter.patch("/:id/decision", (req, res) => {
+  const user = requireDecisionRole(req);
   const body = (req.body ?? {}) as Record<string, unknown>;
   const decision = body.decision;
   if (decision !== "approved" && decision !== "rejected") {
@@ -69,7 +71,7 @@ receiptsRouter.patch("/:id/decision", (req, res) => {
   const note = text(body.accountantNote);
   if (note && note.length > 1000) throw badRequest("accountantNote en fazla 1000 karakter olabilir.");
 
-  const updated = decideReceipt(req.params.id, decision, body.overrideKkeg === true, note ?? null);
+  const updated = decideReceipt(req.params.id, decision, body.overrideKkeg === true, note ?? null, user.name);
   if (!updated) throw notFound(`Fiş bulunamadı: ${req.params.id}`);
   reconcileCompany(updated.companyId); // reddedilen fiş eşleşme adayı olmaktan çıkar
   res.json(updated);
@@ -78,6 +80,7 @@ receiptsRouter.patch("/:id/decision", (req, res) => {
 // POST /api/receipts/:id/undo-decision  (gövde yok)
 // Müşavirin son kararını (onay / KKEG / ret) geri alır; fiş karardan önceki haline döner.
 receiptsRouter.post("/:id/undo-decision", (req, res) => {
+  requireDecisionRole(req);
   const result = undoDecision(req.params.id);
   if (!result.ok && result.reason === "not_found") throw notFound(`Fiş bulunamadı: ${req.params.id}`);
   if (!result.ok) throw new HttpError(409, "Bu fişte geri alınacak bir karar yok.");
@@ -87,6 +90,7 @@ receiptsRouter.post("/:id/undo-decision", (req, res) => {
 
 // POST /api/receipts/bulk-approve  { companyId, receiptIds[] }
 receiptsRouter.post("/bulk-approve", (req, res) => {
+  const user = requireDecisionRole(req);
   const body = (req.body ?? {}) as Record<string, unknown>;
   const companyId = text(body.companyId);
   if (!companyId) throw badRequest("companyId zorunludur.");
@@ -98,5 +102,5 @@ receiptsRouter.post("/bulk-approve", (req, res) => {
   }
   if (ids.length > 1000) throw badRequest("Tek seferde en fazla 1000 fiş onaylanabilir.");
 
-  res.json(bulkApprove(companyId, ids as string[]));
+  res.json(bulkApprove(companyId, ids as string[], user.name));
 });

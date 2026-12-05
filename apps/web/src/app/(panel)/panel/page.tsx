@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useApp } from "@/components/app-provider";
 import { CompanySummaryCard } from "@/components/company-summary-card";
 import { RemindersCard } from "@/components/reminders-card";
+import { SetupSuggestionsPanel } from "@/components/setup-suggestions";
 import { WhatsappPhonesEditor } from "@/components/whatsapp-phones-editor";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -258,6 +259,7 @@ function CompanyCard({ company }: { company: Company }) {
           </div>
         ))}
       </dl>
+      <SetupSuggestionsPanel companyId={company.id} />
     </Card>
   );
 }

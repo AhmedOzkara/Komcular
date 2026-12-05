@@ -8,6 +8,19 @@ import type { CompanyProfile, ExtractionMethod, ReceiptSource } from "./types";
 export const SEED_CREATED_AT = "2026-12-01T06:00:00Z";
 export const SEED_IMAGE_URL = "/assets/sample-receipt.svg";
 
+// Örnek büro ve profiller (yol haritası 3.1). Adlar uydurmadır; şifreleri yoktur, yalnız deneme modunda seçilir.
+export const SEED_OFFICE_NAME = "Örnek Mali Müşavirlik Bürosu";
+export const SEED_USERS: Array<{ id: string; name: string; email: string; role: "owner" | "smmm" | "staff" }> = [
+  { id: "usr_1", name: "Ayşe Demir", email: "ayse@ornek-buro.test", role: "owner" },
+  { id: "usr_2", name: "Mehmet Kaya", email: "mehmet@ornek-buro.test", role: "smmm" },
+  { id: "usr_3", name: "Zeynep Arslan", email: "zeynep@ornek-buro.test", role: "staff" },
+];
+export const SEED_ASSIGNMENTS: Record<string, string[]> = {
+  cmp_teknoyildiz: ["usr_1", "usr_3"],
+  cmp_marmara: ["usr_2"],
+  cmp_bogazici: ["usr_2", "usr_3"],
+};
+
 export const SEED_COMPANIES: CompanyProfile[] = [
   {
     id: "cmp_teknoyildiz",

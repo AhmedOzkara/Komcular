@@ -140,6 +140,7 @@ interface ReceiptRow {
   accountant_note: string | null;
   decided_at: string | null;
   pre_decision: string | null;
+  decided_by?: string | null;
 }
 
 const rowToReceipt = (r: ReceiptRow): StoredReceipt => ({
@@ -149,6 +150,7 @@ const rowToReceipt = (r: ReceiptRow): StoredReceipt => ({
   status: r.status,
   accountantNote: r.accountant_note,
   decidedAt: r.decided_at,
+  decidedBy: r.decided_by ?? null,
 });
 
 export function listReceipts(filter: { companyId?: string; statuses?: ReceiptStatus[]; excludeOriginallyInvalid?: boolean }): StoredReceipt[] {
@@ -241,6 +243,7 @@ export function decideReceipt(
   decision: "approved" | "rejected",
   overrideKkeg: boolean,
   accountantNote: string | null,
+  decidedBy: string | null = null,
 ): StoredReceipt | undefined {
   const row = db.prepare("SELECT * FROM receipts WHERE id = ?").get(id) as ReceiptRow | undefined;
   if (!row) return undefined;
@@ -253,10 +256,11 @@ export function decideReceipt(
 
   db.prepare(
     `UPDATE receipts SET status = @status, data = @data, accountant_note = @note, decided_at = @decidedAt,
-                         pre_decision = @preDecision
+                         pre_decision = @preDecision, decided_by = @decidedBy
      WHERE id = @id`,
   ).run({
     id,
+    decidedBy,
     status: decision,
     data: JSON.stringify(data),
     note: accountantNote,
@@ -305,7 +309,7 @@ export function undoDecision(id: string): UndoDecisionResult {
   }
 
   db.prepare(
-    `UPDATE receipts SET status = @status, data = @data, accountant_note = NULL, decided_at = NULL, pre_decision = NULL
+    `UPDATE receipts SET status = @status, data = @data, accountant_note = NULL, decided_at = NULL, pre_decision = NULL, decided_by = NULL
      WHERE id = @id`,
   ).run({ id, status: before.status, data: before.data });
   return { ok: true, receipt: getReceipt(id)! };
@@ -319,7 +323,7 @@ export interface BulkApproveResult {
 }
 
 /** Sadece ilgili şirkete ait ve "pre_approved" durumdaki fişler onaylanır. */
-export function bulkApprove(companyId: string, receiptIds: string[]): BulkApproveResult {
+export function bulkApprove(companyId: string, receiptIds: string[], decidedBy: string | null = null): BulkApproveResult {
   return db.transaction(() => {
     const result: BulkApproveResult = { ok: true, approvedCount: 0, approvedIds: [], skipped: [] };
     const select = db.prepare(
@@ -329,7 +333,7 @@ export function bulkApprove(companyId: string, receiptIds: string[]): BulkApprov
     );
     const approve = db.prepare(
       `UPDATE receipts SET status = 'approved', accountant_note = @note, decided_at = @decidedAt,
-                           pre_decision = @preDecision
+                           pre_decision = @preDecision, decided_by = @decidedBy
        WHERE id = @id`,
     );
     const decidedAt = nowIso();
@@ -344,7 +348,7 @@ export function bulkApprove(companyId: string, receiptIds: string[]): BulkApprov
       } else if (row.status !== "pre_approved") {
         result.skipped.push({ id, reason: `Sadece ön onaylı fişler toplu onaylanabilir (mevcut durum: ${row.status}).` });
       } else {
-        approve.run({ id, note: "Ön onaylı havuzdan toplu onaylandı.", decidedAt, preDecision: preDecisionSnapshot(row) });
+        approve.run({ id, note: "Ön onaylı havuzdan toplu onaylandı.", decidedAt, decidedBy, preDecision: preDecisionSnapshot(row) });
         result.approvedIds.push(id);
       }
     }

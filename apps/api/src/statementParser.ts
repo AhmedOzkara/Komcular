@@ -337,6 +337,11 @@ interface TableRecord {
   fields: string[];
 }
 
+/** Ayracı kendisi bulup CSV'yi hücre tablosuna çevirir (boş satırlar atlanır). */
+export function parseCsvTable(text: string): string[][] {
+  return parseCsvRecords(text, detectDelimiter(text)).map((r) => r.fields);
+}
+
 /** RFC 4180: tırnaklı alanlar, "" kaçışı, alan içinde satır sonu. */
 function parseCsvRecords(text: string, delimiter: string): TableRecord[] {
   const records: TableRecord[] = [];
