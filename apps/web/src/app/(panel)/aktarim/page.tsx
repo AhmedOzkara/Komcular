@@ -175,7 +175,7 @@ export default function ExportPage() {
         </Card>
       </div>
 
-      <details className="group rounded-xl border border-cizgi bg-white shadow-kart">
+      <details data-cekim="aktarim-onizleme" className="group rounded-xl border border-cizgi bg-white shadow-kart">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-5 py-4 hover:bg-gri-50 [&::-webkit-details-marker]:hidden">
           <span>
             <span className="block text-lg font-bold text-lacivert-950">Dosyanın önizlemesi</span>

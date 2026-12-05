@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { AppProvider } from "@/components/app-provider";
 import { AppShell } from "@/components/app-shell";
+import { CekimStage } from "@/components/cekim/director";
 import { LogoMark } from "@/components/logo";
 
 function LoadingScreen() {
@@ -19,7 +20,9 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
   return (
     <Suspense fallback={<LoadingScreen />}>
       <AppProvider>
-        <AppShell>{children}</AppShell>
+        <CekimStage>
+          <AppShell>{children}</AppShell>
+        </CekimStage>
       </AppProvider>
     </Suspense>
   );
