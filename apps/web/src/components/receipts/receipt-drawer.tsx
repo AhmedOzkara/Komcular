@@ -577,7 +577,7 @@ function DecisionBar({
   receipt: ReceiptAnalysisResult;
   onDecided?: (receipt: ReceiptAnalysisResult, kind: Decision) => void;
 }) {
-  const { refresh, toast } = useApp();
+  const { refresh, toast, canDecide } = useApp();
   const { undo } = useUndoDecision();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<null | Decision | "undo">(null);
@@ -622,7 +622,7 @@ function DecisionBar({
   // Kısayollar: O onayla · K KKEG · R reddet. Yazı yazarken ya da fotoğraf görüntüleyici açıkken çalışmaz;
   // yanlış karar bildirimdeki "Geri al" ile döner.
   useEffect(() => {
-    if (final) return;
+    if (final || !canDecide) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || busy !== null) return;
       const target = e.target as HTMLElement | null;
@@ -656,13 +656,22 @@ function DecisionBar({
               : "Mali müşavir onayladı. Belge Luca / Logo / Mikro / Zirve aktarımına dahil edilir."}
           {receipt.accountantNote && (
             <span className="mt-0.5 block text-sm text-slate-500">
-              Not: “{receipt.accountantNote}”{receipt.decidedAt && ` · ${formatDateTime(receipt.decidedAt)}`}
+              Not: “{receipt.accountantNote}”{receipt.decidedBy && ` · ${receipt.decidedBy}`}{receipt.decidedAt && ` · ${formatDateTime(receipt.decidedAt)}`}
             </span>
           )}
         </span>
-        <Button variant="secondary" icon={RotateCcw} className="ml-auto" loading={busy === "undo"} disabled={busy !== null} onClick={undoDecision}>
+        <Button variant="secondary" icon={RotateCcw} className="ml-auto" loading={busy === "undo"} disabled={busy !== null || !canDecide} onClick={undoDecision}>
           Kararı geri al
         </Button>
+      </div>
+    );
+  }
+
+  if (!canDecide) {
+    return (
+      <div className="relative border-t border-cizgi bg-white px-5 py-4 text-[15px] text-slate-600 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] lg:px-6">
+        <p className="font-semibold text-lacivert-950">Kesin onay mali müşavirdedir.</p>
+        <p className="text-sm">Eleman profiliyle belgeyi inceleyebilir, mükelleften eksik belge isteyebilirsiniz; onay ve ret büro sahibi ya da mali müşavirdedir (VUK Mük. Md. 227).</p>
       </div>
     );
   }

@@ -29,6 +29,9 @@ export default function WelcomePage() {
       <header className="mx-auto flex w-full max-w-6xl items-center gap-3 px-6 py-6">
         <LogoMark size={40} />
         <Wordmark className="text-xl" />
+        <Link href="/giris" className="ml-auto text-[15px] font-semibold text-lacivert-700 hover:underline">
+          Giriş yap
+        </Link>
       </header>
 
       <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-12 px-6 pb-12 pt-4 lg:grid-cols-[1.1fr_1fr]">
@@ -47,7 +50,10 @@ export default function WelcomePage() {
             >
               Panele gir <ArrowRight className="size-5" aria-hidden />
             </Link>
-            <span className="text-[15px] text-gri-600">Örnek verilerle hemen deneyin, kurulum gerekmez.</span>
+            <Link href="/kayit" className="inline-flex h-13 items-center rounded-lg px-5 text-lg font-semibold text-lacivert-950 ring-1 ring-inset ring-gri-400 hover:bg-white">
+              Ücretsiz deneyin
+            </Link>
+            <span className="basis-full text-[15px] text-gri-600">Örnek verilerle hemen deneyin, kurulum gerekmez.</span>
           </div>
         </section>
 

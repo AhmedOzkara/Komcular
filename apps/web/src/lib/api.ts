@@ -8,10 +8,18 @@
  * asla useEffect / sayfa açılışında tetiklenmez.
  */
 import { API_URL, USE_MOCK } from "./config";
+import { expireSession, getToken, setToken } from "./session";
 import { mockServer } from "./mock/server";
 import type { MockScenarioKey } from "./mock/seed";
 import type {
   AiCompanySummary,
+  MeResponse,
+  OfficeInfo,
+  OfficeResponse,
+  OfficeUser,
+  Plan,
+  SessionResponse,
+  UserRole,
   Company,
   CompanyInput,
   CompanySummary,
@@ -76,11 +84,18 @@ function toApiError(res: Response, text: string, init?: RequestInit, path = ""):
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
+  const token = getToken();
+  const headers = new Headers(init?.headers);
+  if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  let res: Response;
   try {
-    return await fetch(`${API_URL}${path}`, init);
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
   } catch {
     throw new ApiError(`Sunucuya ulaşılamadı (${API_URL}). apps/api çalışıyor mu?`, 0);
   }
+  // Süresi dolmuş / silinmiş oturum: token bırakılır (giriş denemelerinin 401'i hariç).
+  if (res.status === 401 && token && !path.startsWith("/api/auth/")) expireSession();
+  return res;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -120,6 +135,18 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
   return plain ? plain[1].trim() : fallback;
 }
 
+const MOCK_PLAN: Plan = {
+  id: "trial", kind: "trial", name: "Ücretsiz deneme", description: "Örnek verilerle", maxUsers: 3, maxCompanies: 25,
+  monthlyPriceTl: null, contactUs: false, features: [],
+};
+/** Mock modda oturum yok: örnek büro sahibi. */
+const MOCK_ME: MeResponse = {
+  user: { id: "usr_1", name: "Örnek Müşavir", email: "", role: "owner", isDemo: true, companyIds: [], createdAt: "2026-12-01T06:00:00Z" },
+  office: { name: "Örnek Büro", plan: MOCK_PLAN, trialEndsAt: null, usage: { users: 1, companies: 3 }, authMode: "optional" },
+  demoProfiles: [],
+  signedIn: false,
+};
+
 /** Mock backend'de olmayan özellikler: arayüz bu kartları gizler (isEndpointMissing). */
 const MOCK_UNSUPPORTED = new ApiError("Bu özellik demo (mock) modunda yok; gerçek API ile çalışır.", 404, true);
 
@@ -151,6 +178,80 @@ export const api = {
     if (USE_MOCK) throw new ApiError("Demo (mock) modunda mükellef bilgisi değiştirilemez; gerçek API ile çalışır.", 400);
     const res = await request<{ company: Company }>("/api/companies", jsonBody("POST", input));
     return res.company;
+  },
+
+  // ---------------------------------------------------------------- oturum, büro, paketler (3.1 / 3.3)
+
+  /** GET /api/auth/me — mock modda sabit örnek büro sahibi. */
+  async me(): Promise<MeResponse> {
+    if (USE_MOCK) return MOCK_ME;
+    return request("/api/auth/me");
+  },
+
+  async login(email: string, password: string): Promise<SessionResponse> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const res = await request<SessionResponse>("/api/auth/login", jsonBody("POST", { email, password }));
+    setToken(res.token);
+    return res;
+  },
+
+  async register(input: { officeName: string; name: string; email: string; password: string }): Promise<SessionResponse> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const res = await request<SessionResponse>("/api/auth/register", jsonBody("POST", input));
+    setToken(res.token);
+    return res;
+  },
+
+  /** Örnek profil seçimi (Netflix tarzı), yalnız deneme modunda. */
+  async demoLogin(userId: string): Promise<SessionResponse> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const res = await request<SessionResponse>("/api/auth/demo-login", jsonBody("POST", { userId }));
+    setToken(res.token);
+    return res;
+  },
+
+  async logout(): Promise<void> {
+    if (!USE_MOCK && getToken()) await request("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    setToken(null);
+  },
+
+  getOffice(): Promise<OfficeResponse> {
+    if (USE_MOCK) return Promise.reject(MOCK_UNSUPPORTED);
+    return request("/api/office");
+  },
+
+  async getPlans(): Promise<{ plans: Plan[]; priceNote: string }> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    return request("/api/plans");
+  },
+
+  async choosePlan(planId: string): Promise<OfficeInfo> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    return (await request<{ office: OfficeInfo }>("/api/office/plan", jsonBody("POST", { planId }))).office;
+  },
+
+  addUser(input: { name: string; email: string; role: UserRole }): Promise<{ user: OfficeUser; temporaryPassword: string | null }> {
+    if (USE_MOCK) return Promise.reject(MOCK_UNSUPPORTED);
+    return request("/api/office/users", jsonBody("POST", input));
+  },
+
+  async updateUser(id: string, input: { name?: string; role?: UserRole }): Promise<OfficeUser> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    return (await request<{ user: OfficeUser }>(`/api/office/users/${encodeURIComponent(id)}`, jsonBody("PATCH", input))).user;
+  },
+
+  async deleteUser(id: string): Promise<void> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    await request(`/api/office/users/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  async setAssignments(userId: string, companyIds: string[]): Promise<OfficeUser> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    return (await request<{ user: OfficeUser }>(`/api/office/users/${encodeURIComponent(userId)}/companies`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ companyIds }),
+    })).user;
   },
 
   /** GET /api/companies/:id/summary — rakamlar koddan; kayıtlı yapay zekâ özeti varsa onunla. */

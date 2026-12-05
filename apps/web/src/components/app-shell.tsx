@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, Search, Users, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, BadgePercent, Building, FileDown, LayoutDashboard, MessageCircle, ReceiptText, RotateCcw, Search, Users, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -13,6 +13,8 @@ import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
 import { NewReceiptWatcher } from "./new-receipt-watcher";
 import { Button, ErrorBanner, Spinner } from "./ui";
+import { TourGuide } from "./tour";
+import { UserMenu } from "./user-avatar";
 
 interface NavItem {
   href: string;
@@ -33,6 +35,8 @@ const NAV: NavItem[] = [
   { href: "/mutabakat", label: "Ekstre Kontrolü", icon: ArrowLeftRight, badge: (c) => c.counts.missingStatements },
   { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { href: "/aktarim", label: "Programa Aktar", icon: FileDown },
+  { href: "/buro", label: "Büro ve Kullanıcılar", icon: Building },
+  { href: "/paketler", label: "Paketler", icon: BadgePercent },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -67,6 +71,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onSearch={() => setPaletteOpen(true)} />
         <NewReceiptWatcher />
+        <TourGuide />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} links={NAV.map(({ href, label, icon }) => ({ href, label, icon }))} />
         <main id="icerik" tabIndex={-1} className="odak-kapsayici mx-auto w-full max-w-[1400px] flex-1 px-4 py-8 sm:px-6 lg:px-10">
           {companiesError && <ErrorBanner message={`Mükellefler yüklenemedi: ${companiesError}`} onRetry={refresh} />}
@@ -217,6 +222,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
         >
           <span className="hidden sm:inline">Örnekleri sıfırla</span>
         </Button>
+        <UserMenu />
       </div>
 
       {/* Mobil / dar ekran menüsü */}

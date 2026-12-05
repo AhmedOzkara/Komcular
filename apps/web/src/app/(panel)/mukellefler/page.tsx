@@ -6,19 +6,29 @@ import { useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { RemindersCard } from "@/components/reminders-card";
 import { Button, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
+import { UserAvatar } from "@/components/user-avatar";
+import { api } from "@/lib/api";
 import { openWork, searchKey } from "@/lib/company";
 import { cn } from "@/lib/format";
 import { LEDGER_LABEL } from "@/lib/labels";
 import type { Company } from "@/lib/types";
+import { useApiData } from "@/lib/use-api-data";
 
 /** Portföy ekranı: müşavirin tüm mükellefleri, en çok iş bekleyen en üstte. */
 export default function CompaniesPage() {
-  const { companies, company: active, setCompanyId } = useApp();
+  const { companies, company: active, setCompanyId, me, version } = useApp();
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [mineOnly, setMineOnly] = useState(false);
+  // Sorumlular (yol haritası 3.1); mock modda uç yok, sütun gizlenir.
+  const office = useApiData("office", api.getOffice, { version });
+  const users = office.data?.users ?? [];
+  const assigneesOf = (id: string) => users.filter((u) => u.companyIds.includes(id));
+  const myIds = new Set(users.find((u) => u.id === me?.id)?.companyIds ?? []);
 
   const q = searchKey(query.trim());
   const list = companies
+    .filter((c) => !mineOnly || myIds.has(c.id))
     .filter((c) => !q || searchKey(`${c.name} ${c.vkn} ${c.naceDescription}`).includes(q))
     .sort((a, b) => openWork(b) - openWork(a) || a.kdvClosingPercent - b.kdvClosingPercent);
 
@@ -64,6 +74,25 @@ export default function CompaniesPage() {
           title="Tüm mükellefler"
           description="Tüm şirketlerdeki toplam iş"
           actions={
+            <>
+            {users.length > 0 && (
+              <div className="flex rounded-lg bg-gri-100 p-1 text-sm font-semibold" role="group" aria-label="Mükellef filtresi">
+                {[
+                  [false, "Tümü"],
+                  [true, `Bana atananlar (${myIds.size})`],
+                ].map(([value, label]) => (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    aria-pressed={mineOnly === value}
+                    onClick={() => setMineOnly(value as boolean)}
+                    className={cn("rounded-md px-3 py-1.5", mineOnly === value ? "bg-white text-lacivert-950 shadow-sm" : "text-gri-600 hover:text-lacivert-950")}
+                  >
+                    {label as string}
+                  </button>
+                ))}
+              </div>
+            )}
             <label className="relative w-full sm:w-72">
               <span className="sr-only">Mükellef ara</span>
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gri-500" aria-hidden />
@@ -80,6 +109,7 @@ export default function CompaniesPage() {
                 </button>
               )}
             </label>
+            </>
           }
         />
         {list.length === 0 ? (
@@ -99,6 +129,7 @@ export default function CompaniesPage() {
                   <th className="px-3 py-3 text-right">Bakılacak</th>
                   <th className="px-3 py-3 text-right">Hatalı</th>
                   <th className="px-3 py-3 text-right">Fişi yok</th>
+                  {users.length > 0 && <th className="px-3 py-3">Sorumlu</th>}
                   <th className="px-5 py-3" aria-label="Aç" />
                 </tr>
               </thead>
@@ -140,6 +171,19 @@ export default function CompaniesPage() {
                     <Count value={c.counts.needsReview} tone="text-uyari-yazi" />
                     <Count value={c.counts.invalid} tone="text-hata-yazi" />
                     <Count value={c.counts.missingStatements} tone="text-hata-yazi" />
+                    {users.length > 0 && (
+                      <td className="px-3 py-3.5">
+                        {assigneesOf(c.id).length === 0 ? (
+                          <span className="text-sm font-medium text-uyari-yazi">Atanmamış</span>
+                        ) : (
+                          <span className="flex -space-x-1.5" title={assigneesOf(c.id).map((u) => u.name).join(", ")}>
+                            {assigneesOf(c.id).map((u) => (
+                              <UserAvatar key={u.id} id={u.id} name={u.name} size={28} className="rounded-full ring-2 ring-white" />
+                            ))}
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-5 py-3.5 text-right">
                       <ArrowRight className="ml-auto size-5 text-gri-400 transition group-hover:translate-x-0.5 group-hover:text-lacivert-700" aria-hidden />
                     </td>

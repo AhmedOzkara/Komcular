@@ -1,11 +1,13 @@
 "use client";
 
 import { CircleCheck, Info, OctagonX, TriangleAlert, X } from "lucide-react";
-import { createContext, use, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { createContext, use, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { browser } from "react-dom";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/format";
-import type { Company, HealthResponse } from "@/lib/types";
+import { SESSION_EXPIRED_EVENT } from "@/lib/session";
+import type { Company, HealthResponse, OfficeInfo, OfficeUser } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 type ToastTone = "success" | "error" | "info" | "warning";
@@ -33,6 +35,13 @@ interface AppContextValue {
   health: HealthResponse | undefined;
   healthError: string | null;
   toast: (toast: Omit<Toast, "id">) => void;
+  /** Oturumdaki kullanıcı (deneme modunda token yoksa büro sahibi örnek profili). */
+  me: OfficeUser | null;
+  office: OfficeInfo | null;
+  /** Oturum tokenıyla mı çalışılıyor (false: deneme modunda varsayılan profil). */
+  signedIn: boolean;
+  /** Kesin onay / ret yetkisi: büro sahibi ve mali müşavir (eleman değil). */
+  canDecide: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -55,6 +64,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const companiesQuery = useApiData("companies", api.getCompanies, { version });
   const healthQuery = useApiData("health", api.health, { version });
+  const meQuery = useApiData("me", api.me, { version });
+  const router = useRouter();
 
   const companies = useMemo(() => companiesQuery.data ?? [], [companiesQuery.data]);
   const company = companies.find((c) => c.id === storedCompanyId) ?? companies[0] ?? null;
@@ -65,6 +76,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+
+  // Oturum düştü (401): veriler varsayılan profille ya da giriş ekranında yeniden yüklenir.
+  useEffect(() => {
+    const onExpired = () => setVersion((v) => v + 1);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
+  const me = meQuery.data?.user ?? null;
+  const mustSignIn = !!meQuery.data && !meQuery.data.user;
+  useEffect(() => {
+    if (mustSignIn) router.replace("/giris");
+  }, [mustSignIn, router]);
 
   const toast = useCallback((t: Omit<Toast, "id">) => {
     const id = ++toastSeq.current;
@@ -84,6 +107,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     health: healthQuery.data,
     healthError: healthQuery.error,
     toast,
+    me,
+    office: meQuery.data?.office ?? null,
+    signedIn: meQuery.data?.signedIn ?? false,
+    canDecide: !me || me.role !== "staff",
   };
 
   return (
