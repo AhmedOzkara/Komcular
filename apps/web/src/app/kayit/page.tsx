@@ -9,9 +9,7 @@ import { Button } from "@/components/ui";
 import { USE_MOCK, api, errorText } from "@/lib/api";
 
 const PERKS = [
-  "14 gün ücretsiz, kart bilgisi istenmez",
   "Örnek mükelleflerle kısa bir tur: ekranları kendiniz deneyin",
-  "Sonra tek başınıza (Solo) ya da büro olarak (Büro) paket seçin",
 ];
 
 /** Kayıt: büro adı + büro sahibi. Ardından deneme turu açılır. */
