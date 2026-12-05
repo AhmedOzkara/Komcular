@@ -59,7 +59,7 @@ whatsappRouter.post("/whatsapp/simulate-button", async (req, res) => {
   res.json(await applyButtonAction(companyId, transactionId, action, { simulated: true }));
 });
 
-// POST /api/whatsapp/simulate-document (multipart: companyId, file) — ekip onayı bekliyor.
+// POST /api/whatsapp/simulate-document (multipart: companyId, file) — ekip onaylı.
 // Simülatörden gönderilen dosya, gerçek WhatsApp'taki gibi içeriğine göre fiş, e-Fatura veya ekstre olarak işlenir.
 whatsappRouter.post("/whatsapp/simulate-document", upload.single("file"), async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;

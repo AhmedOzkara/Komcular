@@ -42,7 +42,7 @@ export interface CompanyCounts {
   missingStatements: number;
 }
 
-/** Mükellefe tanımlı WhatsApp numarası (ekip onayı bekliyor). İlk numara ana numaradır (whatsappPhone). */
+/** Mükellefe tanımlı WhatsApp numarası (ekip onaylı). İlk numara ana numaradır (whatsappPhone). */
 export interface WhatsAppContact {
   phone: string;
   /** Kim kullanıyor: "Şoför", "Muhasebe sorumlusu"... */
@@ -58,7 +58,7 @@ export interface Company {
   ledgerType: LedgerType;
   /** Ana numara: eksik belge talepleri ve hatırlatmalar buraya gider. */
   whatsappPhone: string | null;
-  /** Bu numaraların herhangi birinden gelen belge mükellefe işlenir (ekip onayı bekliyor). */
+  /** Bu numaraların herhangi birinden gelen belge mükellefe işlenir (ekip onaylı). */
   whatsappPhones: WhatsAppContact[];
   companyCardLast4: string[];
   vehicles: Vehicle[];
@@ -146,7 +146,7 @@ export interface ReceiptCorrectionEntry {
   note: string | null;
 }
 
-/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */
+/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onaylı). */
 export type ExtractionMethod = "qr" | "ai" | "qr+ai" | "xml";
 
 export interface AiUsage {
@@ -159,7 +159,7 @@ export interface AiUsage {
 export interface StoredReceipt extends ReceiptAnalysisResult {
   accountantNote: string | null;
   decidedAt: string | null;
-  /** Kararı veren kullanıcının adı (ekip onayı bekliyor). */
+  /** Kararı veren kullanıcının adı (ekip onaylı). */
   decidedBy?: string | null;
 }
 
@@ -173,7 +173,7 @@ export type ReconciliationStatus =
   | "cash_100"
   | "resolved_kkeg"
   | "resolved_lost"
-  /** Sözleşmeye ek (#15 onayı bekliyor): banka faizi/masrafı veya nakit avans; fiş/fatura aranmaz. */
+  /** Sözleşmeye ek (#15, ekip onaylı): banka faizi/masrafı veya nakit avans; fiş/fatura aranmaz. */
   | "no_receipt_needed";
 
 /**
@@ -209,9 +209,9 @@ export interface StatementTransaction {
   installmentInfo: string | null;
   /** Sözleşmeye ek: CSV'deki veya karttan çıkarılan ödeme tipi. */
   paymentType: StatementPaymentType;
-  /** Sözleşmeye ek (#15 onayı bekliyor): satır türü. */
+  /** Sözleşmeye ek (#15, ekip onaylı): satır türü. */
   transactionKind: StatementTransactionKind;
-  /** Sözleşmeye ek (#15 onayı bekliyor): taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
+  /** Sözleşmeye ek (#15, ekip onaylı): taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
   installmentTotal: number | null;
   reconciliationStatus: ReconciliationStatus;
   matchScore: number;
@@ -232,7 +232,7 @@ export interface ReconciliationSummary {
   noReceiptNeeded: number;
 }
 
-/** Yüklenmiş ekstre (Sözleşmeye ek, #15 onayı bekliyor). Yeni ekstre gelince eskisi 48 saat arşivde kalır. */
+/** Yüklenmiş ekstre (Sözleşmeye ek, #15, ekip onaylı). Yeni ekstre gelince eskisi 48 saat arşivde kalır. */
 export interface StatementInfo extends StatementSourceInfo {
   id: string;
   fileName: string | null;
@@ -256,7 +256,7 @@ export interface ReceiptWithoutTransaction {
 export interface ReconciliationResult {
   summary: ReconciliationSummary;
   transactions: StatementTransaction[];
-  // Sözleşmeye ek (#15 onayı bekliyor):
+  // Sözleşmeye ek (#15, ekip onaylı):
   statement?: StatementInfo | null;
   archivedStatements?: StatementInfo[];
   receiptsWithoutTransaction?: ReceiptWithoutTransaction[];
@@ -287,7 +287,7 @@ export interface WhatsAppMessage {
   transactionId: string | null;
   delivery: WhatsAppDelivery;
   deliveryError: string | null;
-  /** Gelen mesajı gönderen numaranın etiketi ("Şoför"); ekip onayı bekliyor. */
+  /** Gelen mesajı gönderen numaranın etiketi ("Şoför"); ekip onaylı. */
   senderLabel?: string | null;
 }
 
