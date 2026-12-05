@@ -1,7 +1,18 @@
 import { Router } from "express";
 import { HttpError, badRequest } from "../http";
 import { createCompany, findCompanyByVkn, getCompany, getCompanyProfile, listCompanies, updateCompany } from "../repo";
-import { LEDGER_TYPES, VEHICLE_TYPES, type CompanyProfile, type LedgerType, type Vehicle, type VehicleType } from "../types";
+import { contactsOf } from "../db";
+import {
+  LEDGER_TYPES,
+  VEHICLE_TYPES,
+  type CompanyProfile,
+  type LedgerType,
+  type Vehicle,
+  type VehicleType,
+  type WhatsAppContact,
+} from "../types";
+
+const MAX_PHONES = 10;
 
 export const companiesRouter = Router();
 
@@ -33,7 +44,7 @@ companiesRouter.post("/", (req, res) => {
       naceCode: input.naceCode ?? existing.naceCode,
       naceDescription: input.naceDescription ?? existing.naceDescription,
       ledgerType: input.ledgerType ?? existing.ledgerType,
-      whatsappPhone: input.whatsappPhone !== undefined ? input.whatsappPhone : existing.whatsappPhone,
+      ...mergePhones(existing, input),
       companyCardLast4: [...new Set([...existing.companyCardLast4, ...(input.companyCardLast4 ?? [])])],
       vehicles: mergeVehicles(existing.vehicles, input.vehicles ?? []),
     });
@@ -52,7 +63,7 @@ companiesRouter.post("/", (req, res) => {
     naceCode: input.naceCode!,
     naceDescription: input.naceDescription ?? "",
     ledgerType: input.ledgerType!,
-    whatsappPhone: input.whatsappPhone ?? null,
+    ...mergePhones({ whatsappPhone: null, whatsappPhones: [] }, input),
     companyCardLast4: [...new Set(input.companyCardLast4 ?? [])],
     vehicles: mergeVehicles([], input.vehicles ?? []),
   };
@@ -70,8 +81,29 @@ interface CompanyInput {
   naceDescription?: string;
   ledgerType?: LedgerType;
   whatsappPhone?: string | null;
+  whatsappPhones?: WhatsAppContact[];
   companyCardLast4?: string[];
   vehicles?: Vehicle[];
+}
+
+/**
+ * whatsappPhones verilirse liste tümüyle değişir (ilk numara ana numara olur). Yalnız whatsappPhone verilirse ana
+ * numara değişir, diğer numaralar korunur; null ise ana numara silinir.
+ */
+function mergePhones(
+  existing: Pick<CompanyProfile, "whatsappPhone" | "whatsappPhones">,
+  input: CompanyInput,
+): Pick<CompanyProfile, "whatsappPhone" | "whatsappPhones"> {
+  let list = contactsOf(existing);
+  if (input.whatsappPhones !== undefined) list = input.whatsappPhones;
+  if (input.whatsappPhone !== undefined) {
+    const rest = list.slice(1).filter((c) => c.phone !== input.whatsappPhone);
+    const primaryLabel = list[0]?.phone === input.whatsappPhone ? list[0].label : null;
+    list = input.whatsappPhone ? [{ phone: input.whatsappPhone, label: primaryLabel }, ...rest] : rest;
+  }
+  const phones = contactsOf({ whatsappPhone: null, whatsappPhones: list });
+  if (phones.length > MAX_PHONES) throw badRequest(`Bir mükellefe en fazla ${MAX_PHONES} WhatsApp numarası tanımlanabilir.`);
+  return { whatsappPhone: phones[0]?.phone ?? null, whatsappPhones: phones };
 }
 
 const optionalString = (body: Record<string, unknown>, key: string, max = 200): string | undefined => {
@@ -105,6 +137,20 @@ function parseCompanyInput(body: Record<string, unknown>): CompanyInput {
   if (body.whatsappPhone !== undefined) {
     const raw = optionalString(body, "whatsappPhone", 30);
     input.whatsappPhone = raw ? normalizePhone(raw) : null;
+  }
+
+  if (body.whatsappPhones !== undefined) {
+    const list = body.whatsappPhones;
+    if (!Array.isArray(list)) throw badRequest('whatsappPhones bir dizi olmalı: [{ "phone": "+905551112233", "label": "Şoför" }].');
+    input.whatsappPhones = list.map((item: unknown, i: number) => {
+      const entry = typeof item === "string" ? { phone: item } : ((item ?? {}) as Record<string, unknown>);
+      if (typeof entry.phone !== "string") throw badRequest(`whatsappPhones[${i}].phone metin olmalı.`);
+      if (entry.label != null && (typeof entry.label !== "string" || entry.label.trim().length > 40)) {
+        throw badRequest(`whatsappPhones[${i}].label en fazla 40 karakterlik metin olmalı.`);
+      }
+      const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : null;
+      return { phone: normalizePhone(entry.phone), label };
+    });
   }
 
   if (body.companyCardLast4 !== undefined) {

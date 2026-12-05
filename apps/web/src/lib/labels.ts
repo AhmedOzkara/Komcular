@@ -97,6 +97,12 @@ export const EXPORT_FORMATS: Array<{
   { format: "logo_xml", program: "Logo", fileType: "XML", description: "Logo GL_VOUCHERS mahsup fişi XML'i" },
   { format: "mikro_csv", program: "Mikro", fileType: "CSV", description: "Mikro muhasebe fişi içe aktarım CSV'si" },
   { format: "zirve_csv", program: "Zirve", fileType: "CSV", description: "Zirve yevmiye aktarım CSV'si" },
+  {
+    format: "excel_xlsx",
+    program: "Büroya özel Excel",
+    fileType: "Excel (.xlsx)",
+    description: "Özet (KDV oranına göre indirilecek KDV, KKEG), belgeler, satırlar ve yevmiye sayfaları",
+  },
 ];
 
 export function labelOf<T extends string>(map: Record<T, string>, key: string): string {

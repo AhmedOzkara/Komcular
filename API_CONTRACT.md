@@ -84,6 +84,9 @@ Jüri demosundan önce veritabanını 3 hazır şirket ve temiz örnek kayıtlar
 ### `POST /api/companies` (Yeni mükellef veya plaka/NACE ekleme)
 Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPhone`, `companyCardLast4[]`, `vehicles[]`
 
+**Birden çok WhatsApp numarası** *(ek — ekip onayı bekliyor; eski istemciler kırılmaz)*: mükellef nesnesinde
+`whatsappPhones: Array<{ phone: string; label: string | null }>` döner (ör. `[{ "phone": "+905551112233", "label": "Kurucu ortak" }, { "phone": "+905551119988", "label": "Şoför" }]`). İlk numara ana numaradır ve `whatsappPhone` ile aynıdır. Bu numaraların herhangi birinden gelen belge mükellefe işlenir; yanıt mesajı gönderen numaraya, eksik belge talebi ana numaraya gider. İstekte `whatsappPhones` verilirse liste tümüyle değişir (en fazla 10 numara; öğe metin ya da `{ phone, label }` olabilir); yalnız `whatsappPhone` verilirse ana numara değişir, diğerleri korunur.
+
 ---
 
 ## 3. Fiş / Fatura Analizi ve Yönetimi
@@ -91,7 +94,7 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 ### `POST /api/receipts/analyze`
 **Content-Type:** `multipart/form-data`
 - `companyId` (string, zorunlu)
-- `file` (zorunlu): jpg/png/webp fotoğraf, iPhone HEIC/HEIF fotoğrafı veya PDF (e-Arşiv fatura). En fazla 20 MB. Tür, uzantıdan değil içerikten belirlenir; desteklenmeyen veya açılamayan dosya `415` döner.
+- `file` (zorunlu): jpg/png/webp fotoğraf, iPhone HEIC/HEIF fotoğrafı, PDF (e-Arşiv fatura) veya e-Fatura / e-Arşiv XML'i (UBL-TR) ya da bu XML'leri içeren ZIP paketi *(XML/ZIP: ek — ekip onayı bekliyor)*. En fazla 20 MB. Tür, uzantıdan değil içerikten belirlenir; desteklenmeyen veya açılamayan dosya `415` döner.
 - `source` (`"web_upload" | "whatsapp" | "whatsapp_simulator"`, opsiyonel)
 
 **Response (`200 OK`):**
@@ -157,7 +160,8 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 // Fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan (#10).
 // "qr+ai": aynı fotoğrafta başka fişler de olduğu için yapay zekâ da çalıştı; tutar, KDV, VKN, numara ve tarih
 // karekoddan, ödeme şekli ve satıcı adı fotoğraftan alındı.
-extractionMethod?: "qr" | "ai" | "qr+ai";
+// "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ek — ekip onayı bekliyor).
+extractionMethod?: "qr" | "ai" | "qr+ai" | "xml";
 // Yapay zekâ kullanım bilgisi (#16). Karekoddan okunduysa null.
 aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
 ```
@@ -171,6 +175,8 @@ Bu alanları `services/core` üretir. `apps/api` bunları olduğu gibi saklar ve
 additionalReceipts?: ReceiptAnalysisResult[];
 ```
 PDF ve HEIC yüklemelerinde `imageUrl` görsele çevrilmiş önizlemeyi (PDF'in ilk sayfası, HEIC'in JPEG'i) gösterir.
+
+**e-Fatura / e-Arşiv XML** *(ek — ekip onayı bekliyor)*: satırlar, KDV oranları, satıcı/alıcı VKN, fatura no ve ödeme şekli (`PaymentMeansCode`: 10 nakit, 30/31/42 havale) doğrudan XML'den okunur; yapay zekâ çağrılmaz (`extractionMethod: "xml"`, `aiUsage: null`). Vergi motoru karekodlu faturadaki gibi çalışır (alıcı VKN'si mükellef değilse veya fatura tipi `SATIS` değilse inceleme). ZIP'teki her fatura ayrı kayıttır (`additionalReceipts`); okunamayan dosyalar ilk kaydın `EINVOICE_FILES_SKIPPED` uyarısında listelenir. Mükellefin kendi kestiği satış faturası `OWN_SALES_INVOICE` uyarısı alır. Dövizli fatura ve DTD/ENTITY içeren XML `415` döner. `imageUrl` faturadan üretilen SVG önizlemedir.
 
 ### `GET /api/receipts?companyId=cmp_teknoyildiz&status=all`
 Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
@@ -295,6 +301,8 @@ Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönder
 ### `GET /api/webhook/whatsapp` & `POST /api/webhook/whatsapp`
 Meta WhatsApp Cloud API resmi webhook doğrulama ve gelen mesaj/fotoğraf/buton işleyicisi.
 
+**Gelen belgeler** *(ek — ekip onayı bekliyor)*: `image` ve her `document` mesajı indirilir; tür içerikten belirlenir: fiş fotoğrafı / PDF fiş-fatura (yapay zekâ), e-Fatura XML / ZIP (yapay zekâsız) veya banka / kart ekstresi (Excel, CSV ya da ekstre ifadeleri geçen dijital PDF). Ekstre geçerli ekstre olur (öncekisi 48 saat saklanır) ve mükellefe "N harcamadan M tanesi eşleşti" özeti gider; eksik belgeleri mükellefe sormak müşavirin kararıdır.
+
 ### `GET /api/whatsapp/messages?companyId=cmp_teknoyildiz`
 Web arayüzündeki canlı WhatsApp Simülatörü / Mesaj Günlüğü için sohbet geçmişini döner:
 ```json
@@ -324,6 +332,15 @@ delivery?: "sent" | "simulated" | "failed" | "received";
 // sent: WhatsApp Cloud API ile gönderildi · simulated: token yok veya simülatör, gerçek mesaj gitmedi
 // failed: Cloud API hata verdi (bkz. deliveryError) · received: mükelleften gerçek WhatsApp ile geldi
 deliveryError?: string | null;
+senderLabel?: string | null;   // ek — ekip onayı bekliyor: gelen mesajı gönderen numaranın etiketi ("Şoför")
+```
+
+### `POST /api/whatsapp/simulate-document` *(ek — ekip onayı bekliyor)*
+**Content-Type:** `multipart/form-data` — `companyId`, `file`, isteğe bağlı `senderPhone` (mükellefe tanımlı numaralardan biri).
+Simülatörden gönderilen dosya, gerçek WhatsApp'taki gibi içeriğine göre işlenir. Yanıt:
+```ts
+{ ok: boolean; kind: "receipt" | "einvoice" | "statement" | "unsupported" | "failed";
+  receipts: ReceiptAnalysisResult[]; statementId: string | null; replies: WhatsappMessage[] }
 ```
 
 ### `POST /api/whatsapp/simulate-button`
@@ -342,7 +359,8 @@ Mükellef (gerçek WhatsApp veya web simülatöründen) hızlı yanıt butonuna 
 ## 6. Muhasebe Programı Aktarımı (Luca / Logo / Mikro / Zirve)
 
 ### `GET /api/export?companyId=cmp_teknoyildiz&format=luca_csv`
-- `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv"`
+- `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv" | "excel_xlsx"`
+- `excel_xlsx` *(ek — ekip onayı bekliyor)*: büroya özel çalışma kitabı. Sayfalar: **Özet** (KDV oranına göre indirilebilir matrah ve indirilecek KDV, kategoriye göre tutar ve KKEG, durum sayıları), **Belgeler**, **Satırlar**, **Yevmiye** (yalnız Borç = Alacak denetiminden geçen belgeler; geçmeyenler dosyayı engellemez, Özet'te yazılır). İşletme defterinde de üretilir. Metin hücreleri formül olarak yorumlanmaz.
 - Sadece `status === "approved"` (veya `includePreApproved=true`) fişlerin TDHP yevmiye satırlarını indirilebilir dosya (`Content-Disposition: attachment`) olarak döner.
 
 ---

@@ -87,13 +87,15 @@ export default function DashboardPage() {
   );
 }
 
-/** "9 belge okundu · 2 tanesi karekoddan" — karekodla okunanlarda yapay zekâ kullanılmaz. */
+/** "9 belge okundu · 2 tanesi karekoddan" — karekodla ve e-Fatura XML'inden okunanlarda yapay zekâ kullanılmaz. */
 function readingSummary(list: ReceiptAnalysisResult[]): string | undefined {
   if (list.length === 0) return undefined;
   const qr = list.filter((r) => r.extractionMethod === "qr").length;
+  const xml = list.filter((r) => r.extractionMethod === "xml").length;
   const tokens = list.reduce((sum, r) => sum + (r.aiUsage ? r.aiUsage.promptTokens + r.aiUsage.completionTokens : 0), 0);
   const parts = [`${list.length} belge okundu`];
   if (qr > 0) parts.push(`${qr} tanesi karekoddan, yapay zekâsız`);
+  if (xml > 0) parts.push(`${xml} tanesi e-Fatura XML'inden, yapay zekâsız`);
   if (tokens > 0) parts.push(`yapay zekâ: ${tokens.toLocaleString("tr-TR")} token`);
   return parts.join(" · ");
 }

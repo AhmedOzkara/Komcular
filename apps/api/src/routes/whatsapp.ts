@@ -1,16 +1,21 @@
 import { Router } from "express";
+import multer from "multer";
+import { config } from "../config";
 import { HttpError, badRequest, notFound, type RawBodyRequest } from "../http";
-import { companyIdExists } from "../repo";
+import { companyIdExists, getCompanyProfile } from "../repo";
 import { WHATSAPP_BUTTON_ACTIONS, type WhatsAppButtonAction } from "../types";
 import {
   applyButtonAction,
   handleWebhookPayload,
   listMessages,
+  simulateIncomingDocument,
   verifyWebhookChallenge,
   verifyWebhookSignature,
 } from "../whatsapp";
 
 export const whatsappRouter = Router();
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadBytes, files: 1 } });
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
@@ -52,4 +57,22 @@ whatsappRouter.post("/whatsapp/simulate-button", async (req, res) => {
   }
   if (!companyIdExists(companyId)) throw notFound(`Mükellef bulunamadı: ${companyId}`);
   res.json(await applyButtonAction(companyId, transactionId, action, { simulated: true }));
+});
+
+// POST /api/whatsapp/simulate-document (multipart: companyId, file) — ekip onayı bekliyor.
+// Simülatörden gönderilen dosya, gerçek WhatsApp'taki gibi içeriğine göre fiş, e-Fatura veya ekstre olarak işlenir.
+whatsappRouter.post("/whatsapp/simulate-document", upload.single("file"), async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const companyId = text(body.companyId);
+  if (!companyId) throw badRequest("companyId zorunludur.");
+  const company = getCompanyProfile(companyId);
+  if (!company) throw notFound(`Mükellef bulunamadı: ${companyId}`);
+  if (!req.file?.buffer?.length) throw badRequest("Dosya 'file' alanında gönderilmeli.");
+  const fileName = Buffer.from(req.file.originalname || "belge", "latin1").toString("utf8").replace(/[\\/]/g, "_").slice(0, 200);
+  // İsteğe bağlı: simülatörde hangi numaradan gönderildiği (ör. şoför); mükellefe tanımlı numara olmalı.
+  const senderDigits = (text(body.senderPhone) ?? "").replace(/\D/g, "");
+  const sender = senderDigits ? company.whatsappPhones.find((p) => p.phone.replace(/\D/g, "") === senderDigits) : undefined;
+  if (senderDigits && !sender) throw badRequest("senderPhone bu mükellefe tanımlı bir numara olmalı.");
+  const result = await simulateIncomingDocument(company, req.file.buffer, fileName, sender?.label ?? null);
+  res.json({ ok: result.kind !== "failed" && result.kind !== "unsupported", ...result });
 });

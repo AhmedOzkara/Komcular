@@ -23,7 +23,16 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
-import { ACCEPT_ATTR, MockScenarioSelect, canPreview, multiReceiptNote, validateImage } from "@/components/receipts/receipt-uploader";
+import {
+  ACCEPT_ATTR,
+  DOCUMENT_ACCEPT_ATTR,
+  MockScenarioSelect,
+  canPreview,
+  isDocumentFile,
+  multiReceiptNote,
+  validateDocument,
+  validateImage,
+} from "@/components/receipts/receipt-uploader";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
 import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
@@ -60,6 +69,8 @@ export default function WhatsappPage() {
   const [asking, setAsking] = useState<string | null>(null);
   const [awaitingTx, setAwaitingTx] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<ReceiptAnalysisResult | null>(null);
+  /** Simülatörde hangi numaradan gönderiliyor (mükellefe birden çok numara tanımlıysa). */
+  const [senderPhone, setSenderPhone] = useState<string | null>(null);
   // Backend'de mesaj ucu yokken simülatör konuşmasını yerelde tutar (yalnızca bu sekmede).
   const [localLog, setLocalLog] = useState<{ companyId: string; message: WhatsappMessage }[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -95,9 +106,9 @@ export default function WhatsappPage() {
       setPreview(null);
       return;
     }
-    const problem = validateImage(next);
+    const problem = USE_MOCK ? validateImage(next) : validateDocument(next);
     if (problem) {
-      toast({ tone: "error", title: "Fotoğraf gönderilemez", description: problem });
+      toast({ tone: "error", title: "Dosya gönderilemez", description: problem });
       return;
     }
     previewRef.current = canPreview(next) ? URL.createObjectURL(next) : null;
@@ -105,11 +116,42 @@ export default function WhatsappPage() {
     setPreview(previewRef.current);
   }
 
+  const phones = company.whatsappPhones ?? [];
+  const sender = phones.find((p) => p.phone === senderPhone) ?? phones[0];
+
+  /** Gerçek API: dosya, gerçek WhatsApp'taki gibi içeriğine göre fiş, e-Fatura veya ekstre olarak işlenir. */
+  async function sendDocument(target: File) {
+    const result = await api.simulateDocument({ companyId: companyId!, file: target, senderPhone: sender?.phone ?? null });
+    const reply = result.replies.at(-1)?.text;
+    if (result.receipts.length > 0) setLastReceipt(result.receipts[0]);
+    setAwaitingTx(null);
+    if (result.kind === "statement") {
+      toast({ tone: "success", title: "Mükellef ekstresini WhatsApp'tan gönderdi", description: reply ?? "Ekstre Kontrolü ekranı güncellendi." });
+    } else if (result.kind === "einvoice") {
+      toast({ tone: "success", title: `${result.receipts.length} e-Fatura alındı (yapay zekâ kullanılmadı)`, description: reply });
+    } else if (result.kind === "receipt") {
+      const first = result.receipts[0];
+      toast({
+        tone: first.status === "invalid" ? "error" : first.status === "needs_review" ? "warning" : "success",
+        title: `Mükellef fişi işlendi: ${RECEIPT_STATUS[first.status]?.label ?? first.status}`,
+        description: result.receipts.map((r) => `${r.merchantName} · ${formatTL(r.grandTotal)}`).join(" | "),
+      });
+    } else {
+      toast({ tone: "error", title: "Belge işlenemedi", description: reply });
+    }
+  }
+
   // Muse Glimmer yalnızca "Gönder" tıklanınca çağrılır.
   async function sendPhoto() {
     if (!file || !companyId || sending) return;
     setSending(true);
     try {
+      if (!USE_MOCK) {
+        await sendDocument(file);
+        pick(null);
+        refresh();
+        return;
+      }
       const receipt = await api.analyzeReceipt({ companyId, file, source: "whatsapp_simulator", mockScenario: scenario });
       setLastReceipt(receipt);
       setAwaitingTx(null);
@@ -186,8 +228,9 @@ export default function WhatsappPage() {
         title="WhatsApp"
         description={
           <>
-            Soldaki telefon, <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ı gibi çalışır ({formatPhone(company.whatsappPhone)}). Fiş
-            fotoğrafı gönderin; DefterdarAI fişi kontrol edip otomatik yanıt verir.
+            Soldaki telefon, <strong>{company.name}</strong> mükellefinin WhatsApp&apos;ı gibi çalışır ({formatPhone(sender?.phone ?? company.whatsappPhone)}
+            {sender?.label ? ` · ${sender.label}` : ""}). Fiş fotoğrafı, PDF, e-Fatura XML / ZIP ya da ekstre (PDF / Excel / CSV) gönderin;
+            DefterdarAI belgenin türünü kendisi anlar ve otomatik yanıt verir.
             {!health?.whatsappConfigured && " Bu ekran bir denemedir, gerçek mesaj gönderilmez."}
           </>
         }
@@ -234,7 +277,7 @@ export default function WhatsappPage() {
                 </p>
                 {messages.length === 0 && !sending && (
                   <p className="mx-auto mt-6 w-fit rounded-md bg-white/90 px-3 py-1.5 text-center text-sm text-slate-600 shadow-sm">
-                    Henüz mesaj yok. Ataş simgesiyle fiş fotoğrafı gönderin.
+                    Henüz mesaj yok. Ataş simgesiyle fiş, fatura veya ekstre gönderin.
                   </p>
                 )}
                 {messages.map((m, i) => (
@@ -265,7 +308,7 @@ export default function WhatsappPage() {
                           <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:120ms]" />
                           <span className="size-1.5 animate-bounce rounded-full bg-slate-400 [animation-delay:240ms]" />
                         </span>
-                        DefterdarAI fişi okuyor…
+                        DefterdarAI belgeyi okuyor…
                       </div>
                     </div>
                   </>
@@ -306,13 +349,13 @@ export default function WhatsappPage() {
                       "grid size-11 shrink-0 place-items-center rounded-full text-slate-600 hover:bg-slate-200 disabled:opacity-50",
                       awaitingTx && !file && "animate-pulse bg-emerald-100 text-emerald-700",
                     )}
-                    aria-label="Fotoğraf ekle"
+                    aria-label="Belge ekle"
                   >
                     <Paperclip className="size-5" />
                   </button>
                   <div className="flex h-11 flex-1 items-center gap-2 rounded-full bg-white px-4 text-[15px] text-slate-500">
                     <Camera className="size-4 shrink-0" aria-hidden />
-                    <span className="truncate">{file ? "Fotoğraf hazır — gönder" : "Fiş fotoğrafı ekleyin"}</span>
+                    <span className="truncate">{file ? (isDocumentFile(file) ? "Belge hazır — gönder" : "Fotoğraf hazır — gönder") : "Fiş, fatura veya ekstre ekleyin"}</span>
                   </div>
                   <button
                     type="button"
@@ -326,7 +369,7 @@ export default function WhatsappPage() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept={ACCEPT_ATTR}
+                    accept={USE_MOCK ? ACCEPT_ATTR : DOCUMENT_ACCEPT_ATTR}
                     className="sr-only"
                     onChange={(e) => {
                       pick(e.target.files?.[0] ?? null);
@@ -337,6 +380,24 @@ export default function WhatsappPage() {
               </div>
             </div>
           </div>
+          {phones.length > 1 && (
+            <label className="mx-auto mt-4 flex max-w-[410px] items-center gap-2 text-sm text-gri-700">
+              <span className="shrink-0 font-medium">Gönderen numara:</span>
+              <select
+                value={sender?.phone ?? ""}
+                onChange={(e) => setSenderPhone(e.target.value)}
+                disabled={sending}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-gri-300 bg-white px-2 text-sm"
+              >
+                {phones.map((p) => (
+                  <option key={p.phone} value={p.phone}>
+                    {formatPhone(p.phone)}
+                    {p.label ? ` · ${p.label}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="mx-auto mt-4 max-w-[410px]">
             <MockScenarioSelect value={scenario} onChange={setScenario} disabled={sending} compact />
           </div>
@@ -422,6 +483,7 @@ export default function WhatsappPage() {
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           {m.direction === "inbound" ? <Badge tone="good">Gelen</Badge> : <Badge tone="brand">Giden</Badge>}
+                          {m.senderLabel && <span className="mt-1 block text-xs text-gri-600">{m.senderLabel}</span>}
                           {m.delivery === "failed" && (
                             <Badge tone="critical" className="ml-1" title={m.deliveryError ?? undefined}>
                               Gönderilemedi
@@ -462,7 +524,8 @@ function ChatMessage({
   onPress: (b: WhatsappButton) => void;
 }) {
   const inbound = message.direction === "inbound";
-  const isPhoto = inbound && message.text.startsWith("📷");
+  const isPhoto = inbound && (message.text.startsWith("📷") || message.text.startsWith("🧾"));
+  const isDocument = inbound && (message.text.startsWith("📎") || message.text.startsWith("📊"));
   const photoSrc = isPhoto ? resolveImageUrl(message.imageUrl) : null;
   return (
     <>
@@ -479,6 +542,13 @@ function ChatMessage({
               inbound ? "rounded-tr-none bg-wa-out" : "rounded-tl-none bg-white",
             )}
           >
+            {message.senderLabel && <p className="mb-0.5 text-[12px] font-semibold text-emerald-800">{message.senderLabel}</p>}
+            {isDocument && (
+              <div className="mb-1 flex w-52 items-center gap-2 rounded-md bg-white/70 p-2 text-slate-700">
+                <FileText className="size-7 shrink-0 text-slate-500" aria-hidden />
+                <span className="text-[12.5px] font-medium">{message.text.startsWith("📊") ? "Ekstre" : "Belge"}</span>
+              </div>
+            )}
             {photoSrc ? (
               // eslint-disable-next-line @next/next/no-img-element -- backend'den gelen dış adres
               <img src={photoSrc} alt="Gönderilen fiş" className="mb-1 max-h-56 w-48 rounded-md bg-white object-contain" />

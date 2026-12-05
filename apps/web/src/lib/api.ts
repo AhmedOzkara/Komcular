@@ -12,6 +12,7 @@ import { mockServer } from "./mock/server";
 import type { MockScenarioKey } from "./mock/seed";
 import type {
   Company,
+  CompanyInput,
   ExportFormat,
   ExportedFile,
   HealthResponse,
@@ -21,6 +22,7 @@ import type {
   ReceiptSource,
   ReceiptStatus,
   ReconciliationResult,
+  SimulatedDocumentResult,
   WhatsappAction,
   WhatsappMessage,
 } from "./types";
@@ -136,6 +138,13 @@ export const api = {
     return res.companies;
   },
 
+  /** POST /api/companies — yeni mükellef (201) veya aynı id / VKN ile güncelleme (200). */
+  async saveCompany(input: CompanyInput): Promise<Company> {
+    if (USE_MOCK) throw new ApiError("Demo (mock) modunda mükellef bilgisi değiştirilemez; gerçek API ile çalışır.", 400);
+    const res = await request<{ company: Company }>("/api/companies", jsonBody("POST", input));
+    return res.company;
+  },
+
   /** GET /api/receipts?companyId=...&status=all */
   async getReceipts(companyId: string, status: ReceiptStatus | "all" = "all"): Promise<ReceiptAnalysisResult[]> {
     const res = USE_MOCK
@@ -228,6 +237,21 @@ export const api = {
     return res.messages;
   },
 
+  /**
+   * POST /api/whatsapp/simulate-document (multipart) — simülatörden dosya: içeriğine göre fiş, e-Fatura veya ekstre.
+   * Fiş fotoğrafında Muse Glimmer kotası harcar; yalnızca "Gönder" tıklanınca çağırın.
+   */
+  simulateDocument(input: { companyId: string; file: File; senderPhone?: string | null }): Promise<SimulatedDocumentResult> {
+    if (USE_MOCK) {
+      return Promise.reject(new ApiError("Demo (mock) modunda simülatör yalnız fiş fotoğrafı kabul eder; e-Fatura ve ekstre gerçek API ile çalışır.", 400));
+    }
+    const form = new FormData();
+    form.append("companyId", input.companyId);
+    form.append("file", input.file);
+    if (input.senderPhone) form.append("senderPhone", input.senderPhone);
+    return request("/api/whatsapp/simulate-document", { method: "POST", body: form });
+  },
+
   /** POST /api/whatsapp/simulate-button */
   simulateButton(input: { companyId: string; transactionId: string; action: WhatsappAction }): Promise<OkResponse> {
     if (USE_MOCK) return wrapMock(mockServer.simulateButton(input));
@@ -236,13 +260,16 @@ export const api = {
 
   /** GET /api/export?companyId=...&format=...(&includePreApproved=true) → indirilebilir dosya */
   async exportFile(companyId: string, format: ExportFormat, includePreApproved = false): Promise<ExportedFile> {
+    if (USE_MOCK && format === "excel_xlsx") {
+      throw new ApiError("Demo (mock) modunda Excel çalışma kitabı üretilmez; gerçek API ile çalışır.", 400);
+    }
     if (USE_MOCK) return wrapMock(mockServer.exportFile(companyId, format, includePreApproved));
     const qs = new URLSearchParams({ companyId, format });
     if (includePreApproved) qs.set("includePreApproved", "true");
     const path = `/api/export?${qs.toString()}`;
     const res = await send(path);
     if (!res.ok) throw toApiError(res, await res.text(), undefined, path);
-    const ext = format === "logo_xml" ? "xml" : "csv";
+    const ext = format === "logo_xml" ? "xml" : format === "excel_xlsx" ? "xlsx" : "csv";
     return {
       filename: filenameFromDisposition(res.headers.get("Content-Disposition"), `${format}_${companyId}.${ext}`),
       blob: await res.blob(),

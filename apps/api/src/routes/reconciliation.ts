@@ -1,22 +1,17 @@
 import { Router } from "express";
 import multer from "multer";
-import { extractPdfTextLines, UnsupportedUploadError } from "../core/adapter";
-import { badRequest, HttpError, notFound } from "../http";
+import { badRequest, notFound } from "../http";
 import {
-  decodeCsv,
   listStatements,
   loadDemoStatement,
   parseStatementCsv,
-  parseStatementPdf,
-  parseStatementSheets,
   reconcileCompany,
   restoreStatement,
-  saveStatement,
   STATEMENT_RETENTION_HOURS,
   type ParsedStatement,
 } from "../reconcile";
 import { getCompanyProfile } from "../repo";
-import { detectSpreadsheet, readSpreadsheet, SpreadsheetError } from "../spreadsheet";
+import { importParsedStatement, parseUploadedStatement } from "../statementUpload";
 import { requestMissingReceipt } from "../whatsapp";
 
 export const reconciliationRouter = Router();
@@ -27,34 +22,6 @@ const upload = multer({
 });
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-
-const isPdf = (buf: Buffer) => buf.subarray(0, 5).toString("latin1") === "%PDF-";
-
-/** Dosya içeriğine göre (uzantıya değil): dijital PDF, Excel (xlsx / xls / HTML / XML 2003) veya CSV. */
-async function parseUploadedStatement(buf: Buffer, companyCardLast4: string[]): Promise<ParsedStatement> {
-  if (detectSpreadsheet(buf)) {
-    let sheets;
-    try {
-      sheets = readSpreadsheet(buf);
-    } catch (err) {
-      if (err instanceof SpreadsheetError) throw new HttpError(415, err.message);
-      throw err;
-    }
-    return parseStatementSheets(sheets, companyCardLast4);
-  }
-  if (!isPdf(buf)) return parseStatementCsv(decodeCsv(buf), companyCardLast4);
-  let lines;
-  try {
-    lines = await extractPdfTextLines(buf);
-  } catch (err) {
-    if (err instanceof UnsupportedUploadError) throw new HttpError(415, err.message);
-    throw err;
-  }
-  if (!lines) throw new HttpError(415, "PDF ekstre okuma için services/core kurulu olmalı; şimdilik CSV veya Excel yükleyin.");
-  return parseStatementPdf(lines, companyCardLast4);
-}
-
-const SOURCE_FORMAT = { csv: "CSV", pdf: "PDF", excel: "Excel" } as const;
 
 /** Multer dosya adını latin1 okur; tarayıcılar UTF-8 gönderir ("Hesap_Özeti.xlsx"). */
 const fileNameOf = (file: Express.Multer.File | undefined) =>
@@ -88,24 +55,16 @@ reconciliationRouter.post("/statements/upload", upload.single("file"), async (re
     throw badRequest("Ekstre dosyası ('file' alanı: CSV, Excel veya PDF) veya { \"useDemoStatement\": true } gönderilmeli.");
   }
 
-  const { rows, skipped, source } = parsed;
-  if (rows.length === 0) {
-    throw badRequest(`Ekstrede işlenebilir harcama satırı bulunamadı (${skipped.length} satır atlandı).`);
-  }
-
-  const { statement, previous } = saveStatement(company.id, parsed, fileName);
-  const result = reconcileCompany(company.id);
-  const from = [source.bank, SOURCE_FORMAT[source.format]].filter(Boolean).join(" ");
-  const keepNote = previous ? ` Önceki ekstre ${STATEMENT_RETENTION_HOURS} saat saklanıyor; gerekirse geri alabilirsiniz.` : "";
+  const imported = importParsedStatement(company, parsed, fileName);
   res.json({
     ok: true,
-    message: `${from} ekstresinden ${rows.length} satır yüklendi ve mutabakat yapıldı.${source.totalMessage ? ` ${source.totalMessage}` : ""}${keepNote}`,
-    imported: rows.length,
-    skipped,
-    statementId: statement.id,
-    previousStatement: previous,
-    ...result,
-    statement: result.statement ?? statement,
+    message: imported.message,
+    imported: parsed.rows.length,
+    skipped: parsed.skipped,
+    statementId: imported.statement.id,
+    previousStatement: imported.previous,
+    ...imported.result,
+    statement: imported.statement,
   });
 });
 

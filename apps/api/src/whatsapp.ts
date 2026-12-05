@@ -8,9 +8,11 @@ import { config, isWhatsAppConfigured } from "./config";
 import { formatTL } from "./core/journal";
 import { db, insertWhatsAppMessage } from "./db";
 import { HttpError, notFound } from "./http";
+import { classifyIncoming } from "./incomingDocument";
 import { analyzeAndStoreReceipts } from "./receiptPipeline";
 import { getStatementTransaction, reconcileCompany, resolveActiveTransaction, setTransactionResolution } from "./reconcile";
 import { getCompanyProfile, listCompanies } from "./repo";
+import { importParsedStatement, importStatementFile } from "./statementUpload";
 import {
   WHATSAPP_BUTTON_ACTIONS,
   type CompanyProfile,
@@ -30,7 +32,7 @@ export const BUTTON_LABELS: Record<WhatsAppButtonAction, string> = {
 };
 
 const HELP_TEXT =
-  "Merhaba! 👋 Fiş veya faturanızın fotoğrafını bu sohbete göndermeniz yeterli; satır satır okunup mali müşavirinize otomatik iletilir.";
+  "Merhaba! 👋 Fiş veya faturanızın fotoğrafını, PDF'ini ya da e-Fatura dosyasını bu sohbete göndermeniz yeterli; banka veya kart ekstrenizi (PDF / Excel) de gönderebilirsiniz. Belgeler okunup mali müşavirinize otomatik iletilir.";
 
 // ================================================================ Mesaj günlüğü
 
@@ -44,6 +46,7 @@ interface MessageRow {
   transaction_id: string | null;
   delivery: WhatsAppDelivery;
   delivery_error: string | null;
+  sender_label: string | null;
   created_at: string;
 }
 
@@ -58,6 +61,7 @@ const rowToMessage = (r: MessageRow): WhatsAppMessage => ({
   transactionId: r.transaction_id,
   delivery: r.delivery,
   deliveryError: r.delivery_error,
+  ...(r.sender_label ? { senderLabel: r.sender_label } : {}),
 });
 
 /** Sohbet sırasıyla (eskiden yeniye). */
@@ -77,7 +81,9 @@ const digitsOnly = (phone: string | null | undefined) => (phone ?? "").replace(/
 export const maskPhone = (phone: string) =>
   phone.length > 8 ? `${phone.slice(0, 4)}${"*".repeat(phone.length - 8)}${phone.slice(-4)}` : "****";
 
-const recipientFor = (company: CompanyProfile) => config.whatsapp.testRecipient || digitsOnly(company.whatsappPhone);
+/** Yanıtlar mesajı gönderen numaraya (ör. şoför), müşavirin başlattığı mesajlar ana numaraya gider. */
+const recipientFor = (company: CompanyProfile, to?: string) =>
+  config.whatsapp.testRecipient || digitsOnly(to) || digitsOnly(company.whatsappPhone);
 
 type GraphResult = { ok: true; waMessageId: string | null } | { ok: false; error: string };
 
@@ -133,7 +139,7 @@ export interface OutgoingMessage {
 export async function sendToCompany(
   company: CompanyProfile,
   msg: OutgoingMessage,
-  opts: { simulateOnly?: boolean } = {},
+  opts: { simulateOnly?: boolean; to?: string } = {},
 ): Promise<WhatsAppMessage> {
   const base = {
     companyId: company.id,
@@ -147,7 +153,7 @@ export async function sendToCompany(
 
   // Kayıt, Cloud API yanıtından SONRA son teslim durumuyla tek adımda yazılır. Önce "simulated" yazıp
   // sonra güncellemek, gönderim sürerken (en çok 10 sn) gerçek mesajın simülatörde "simulated" görünmesine yol açıyordu.
-  const to = recipientFor(company);
+  const to = recipientFor(company, opts.to);
   const result: GraphResult = to
     ? await graphSend(to, msg.text, msg.buttons ?? [])
     : { ok: false, error: "Mükellefin WhatsApp numarası kayıtlı değil." };
@@ -273,7 +279,7 @@ export async function applyButtonAction(
   companyId: string,
   requestedTxId: string,
   action: WhatsAppButtonAction,
-  opts: { simulated: boolean; waMessageId?: string },
+  opts: { simulated: boolean; waMessageId?: string; senderLabel?: string | null; replyTo?: string },
 ): Promise<ButtonActionResult> {
   const original = getStatementTransaction(requestedTxId);
   if (!original || original.companyId !== companyId) throw notFound(`Bu mükellefe ait ekstre satırı bulunamadı: ${requestedTxId}`);
@@ -292,6 +298,7 @@ export async function applyButtonAction(
     transactionId: txId,
     delivery: opts.simulated ? "simulated" : "received",
     waMessageId: opts.waMessageId,
+    senderLabel: opts.senderLabel,
   });
   setTransactionResolution(txId, action === "mark_kkeg" ? "resolved_kkeg" : action === "mark_lost" ? "resolved_lost" : null);
   const transaction = freshTransaction(companyId, txId);
@@ -302,7 +309,7 @@ export async function applyButtonAction(
     mark_lost: `📝 Kaydedildi. ${what} harcamasının belgesi kayıp olarak işaretlendi. Belgesiz harcamalar gider ve KDV indirimi olarak kullanılamaz.`,
     upload_receipt: `📷 Lütfen ${what} harcamasına ait fiş veya faturanın fotoğrafını bu sohbete gönderiniz. Belge gelince ekstreyle otomatik eşleştirilecek.`,
   };
-  const outbound = await sendToCompany(company, { text: reply[action], transactionId: txId }, { simulateOnly: opts.simulated });
+  const outbound = await sendToCompany(company, { text: reply[action], transactionId: txId }, { simulateOnly: opts.simulated, to: opts.replyTo });
   return { ok: true, transaction, messages: [inbound, outbound] };
 }
 
@@ -337,9 +344,12 @@ export function verifyWebhookSignature(rawBody: Buffer | undefined, signatureHea
 interface IncomingMessage {
   waMessageId: string;
   from: string;
-  type: "image" | "button" | "text" | string;
+  type: "image" | "document" | "button" | "text" | string;
   mediaId?: string;
   caption?: string;
+  fileName?: string;
+  /** Gönderen numaranın mükellefteki etiketi ("Şoför"). */
+  senderLabel?: string | null;
   buttonId?: string;
   buttonTitle?: string;
   text?: string;
@@ -356,10 +366,12 @@ function extractMessages(payload: any): IncomingMessage[] {
         if (m.type === "image") {
           msg.mediaId = m.image?.id;
           msg.caption = m.image?.caption;
-        } else if (m.type === "document" && /^(image\/|application\/pdf$)/.test(String(m.document?.mime_type ?? ""))) {
-          msg.type = "image"; // fotoğrafı "belge" olarak gönderenler, e-Arşiv PDF'i ve iPhone HEIC
+        } else if (m.type === "document") {
+          // Fotoğrafı "belge" olarak gönderenler, PDF fiş/fatura, iPhone HEIC, e-Fatura XML/ZIP, ekstre PDF/Excel/CSV.
+          // Tür, dosyanın içeriğine bakılarak belirlenir (MIME türüne ve uzantıya güvenilmez).
           msg.mediaId = m.document?.id;
-          msg.caption = m.document?.caption ?? m.document?.filename;
+          msg.caption = m.document?.caption;
+          msg.fileName = typeof m.document?.filename === "string" ? m.document.filename.slice(0, 200) : undefined;
         } else if (m.type === "interactive" && m.interactive?.button_reply) {
           msg.type = "button";
           msg.buttonId = m.interactive.button_reply.id;
@@ -377,57 +389,185 @@ function extractMessages(payload: any): IncomingMessage[] {
   return messages;
 }
 
-function resolveCompanyForSender(from: string): CompanyProfile | undefined {
-  const match = listCompanies().find((c) => digitsOnly(c.whatsappPhone) === from);
-  if (match) return match;
-  return config.whatsapp.defaultCompanyId ? getCompanyProfile(config.whatsapp.defaultCompanyId) : undefined;
+/**
+ * Gönderen numara hangi mükellefe tanımlı? Aynı numara birden çok mükellefe tanımlıysa (ör. iki şirketi olan kişi)
+ * en son yazışılan mükellef seçilir; mükellefe gelen yanıtta şirket adı geçer.
+ */
+function resolveCompanyForSender(from: string): { company: CompanyProfile; label: string | null; ambiguous: boolean } | undefined {
+  const matches = listCompanies().flatMap((c) => {
+    const hit = c.whatsappPhones.find((p) => digitsOnly(p.phone) === from);
+    return hit ? [{ company: c as CompanyProfile, label: hit.label }] : [];
+  });
+  if (matches.length === 1) return { ...matches[0], ambiguous: false };
+  if (matches.length > 1) {
+    const ids = matches.map((m) => m.company.id);
+    const last = db
+      .prepare(`SELECT company_id FROM whatsapp_messages WHERE company_id IN (${ids.map(() => "?").join(",")}) ORDER BY seq DESC LIMIT 1`)
+      .get(...ids) as { company_id: string } | undefined;
+    return { ...(matches.find((m) => m.company.id === last?.company_id) ?? matches[0]), ambiguous: true };
+  }
+  const fallback = config.whatsapp.defaultCompanyId ? getCompanyProfile(config.whatsapp.defaultCompanyId) : undefined;
+  return fallback && { company: fallback, label: null, ambiguous: false };
 }
 
-async function handleIncomingImage(company: CompanyProfile, msg: IncomingMessage): Promise<void> {
+export interface IncomingDocumentResult {
+  kind: "receipt" | "einvoice" | "statement" | "unsupported" | "failed";
+  receipts: StoredReceipt[];
+  statementId: string | null;
+  /** Mükellefe giden yanıtlar. */
+  replies: WhatsAppMessage[];
+}
+
+const STATUS_WORD: Record<string, string> = { pre_approved: "ön onaylı", needs_review: "incelemede", invalid: "hatalı" };
+
+/**
+ * WhatsApp'tan (gerçek veya simülatör) gelen dosya: içeriğine göre fiş / fatura (yapay zekâ), e-Fatura XML (yapay
+ * zekâsız) ya da banka / kart ekstresi olarak işlenir ve mükellefe kısa bir yanıt gönderilir.
+ */
+export async function processIncomingDocument(
+  company: CompanyProfile,
+  doc: { bytes: Buffer; fileName: string; simulated: boolean; inboundMessageId: string; replyTo?: string },
+): Promise<IncomingDocumentResult> {
+  const replies: WhatsAppMessage[] = [];
+  const reply = async (text: string, extra: Partial<OutgoingMessage> = {}) => {
+    replies.push(await sendToCompany(company, { text, ...extra }, { simulateOnly: doc.simulated, to: doc.replyTo }));
+  };
+  const failed = async (err: unknown): Promise<IncomingDocumentResult> => {
+    console.warn(`[whatsapp] Belge işlenemedi (${company.id}): ${err instanceof Error ? err.message : String(err)}`);
+    const detail =
+      err instanceof HttpError && (err.status === 400 || err.status === 415)
+        ? ` ${err.message}`
+        : " Lütfen birkaç dakika sonra tekrar gönderiniz.";
+    await reply(`⚠️ Belgeniz şu an işlenemedi.${detail}`);
+    return { kind: "failed", receipts: [], statementId: null, replies };
+  };
+
+  let classified;
+  try {
+    classified = await classifyIncoming(doc.bytes, doc.fileName, company.companyCardLast4);
+  } catch (err) {
+    return failed(err);
+  }
+
+  if (classified.kind === "unsupported") {
+    await reply(
+      "⚠️ Bu dosya türü okunamadı. Fişin fotoğrafını ya da PDF'ini, e-Fatura XML / ZIP dosyasını veya ekstrenin PDF / Excel / CSV halini gönderiniz.",
+    );
+    return { kind: "unsupported", receipts: [], statementId: null, replies };
+  }
+
+  if (classified.kind === "statement") {
+    let imported;
+    try {
+      imported = classified.parsed
+        ? importParsedStatement(company, classified.parsed, doc.fileName)
+        : await importStatementFile(company, doc.bytes, doc.fileName);
+    } catch (err) {
+      return failed(err);
+    }
+    db.prepare("UPDATE whatsapp_messages SET text = ? WHERE id = ?").run(`📊 Ekstre: ${doc.fileName}`, doc.inboundMessageId);
+    const s = imported.result.summary;
+    const purchases = s.totalTransactions - (s.noReceiptNeeded ?? 0);
+    const missing = s.missingReceipt + s.possibleMatch;
+    await reply(
+      `📊 Ekstreniz alındı: ${imported.parsed.rows.length} hareket okundu. ${purchases} harcamadan ${s.matched} tanesi gönderdiğiniz belgelerle eşleşti` +
+        (missing > 0
+          ? `, ${missing} harcamanın belgesi henüz yok. Mali müşaviriniz gerekirse bu harcamaları size soracak.`
+          : ". Tüm harcamaların belgesi tamam, teşekkürler!"),
+    );
+    return { kind: "statement", receipts: [], statementId: imported.statement.id, replies };
+  }
+
+  let receipts: StoredReceipt[];
+  try {
+    receipts = await analyzeAndStoreReceipts({
+      company,
+      image: doc.bytes,
+      fileName: doc.fileName,
+      source: doc.simulated ? "whatsapp_simulator" : "whatsapp",
+    });
+  } catch (err) {
+    return failed(err);
+  }
+  const einvoice = classified.kind === "einvoice";
+  db.prepare("UPDATE whatsapp_messages SET image_url = ?, receipt_id = ?, text = CASE WHEN ? THEN ? ELSE text END WHERE id = ?").run(
+    receipts[0].imageUrl,
+    receipts[0].id,
+    einvoice ? 1 : 0,
+    `🧾 e-Fatura: ${doc.fileName}`,
+    doc.inboundMessageId,
+  );
+  if (receipts.length > 3) {
+    // Toplu paket: her belge için ayrı mesaj yerine tek özet.
+    const counts = new Map<string, number>();
+    for (const r of receipts) counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
+    const parts = [...counts].map(([status, n]) => `${n} ${STATUS_WORD[status] ?? status}`).join(", ");
+    await reply(`📑 ${receipts.length} ${einvoice ? "e-Fatura" : "fiş"} alındı ve mali müşavirinize iletildi (${parts}).`);
+  } else {
+    if (receipts.length > 1) {
+      await reply(`📑 Gönderdiğiniz belgede ${receipts.length} ${einvoice ? "fatura" : "fiş"} bulundu; her biri ayrı işlendi.`);
+    }
+    for (const receipt of receipts) {
+      if (receipt.whatsappAutoReply) await reply(receipt.whatsappAutoReply, { receiptId: receipt.id });
+    }
+  }
+  return { kind: einvoice ? "einvoice" : "receipt", receipts, statementId: null, replies };
+}
+
+async function handleIncomingMedia(company: CompanyProfile, msg: IncomingMessage): Promise<void> {
   // Gelen mesaj hemen kaydedilir: analiz sürerken Meta aynı mesajı tekrar gönderirse ikinci kez işlenmez.
   const inbound = insertWhatsAppMessage({
     companyId: company.id,
     direction: "inbound",
-    text: msg.caption ? `📷 ${msg.caption}` : "📷 Fiş fotoğrafı",
+    text: msg.type === "document" ? `📎 ${msg.fileName ?? msg.caption ?? "Belge"}` : msg.caption ? `📷 ${msg.caption}` : "📷 Fiş fotoğrafı",
     delivery: "received",
     waMessageId: msg.waMessageId,
+    senderLabel: msg.senderLabel,
   });
-  let receipts: StoredReceipt[];
+  let bytes: Buffer;
   try {
-    const image = await downloadMedia(msg.mediaId!);
-    receipts = await analyzeAndStoreReceipts({
-      company,
-      image,
-      fileName: msg.caption || `whatsapp-${msg.mediaId}`,
-      source: "whatsapp",
-    });
+    bytes = await downloadMedia(msg.mediaId!);
   } catch (err) {
-    console.warn(`[whatsapp] Fiş işlenemedi (${company.id}): ${err instanceof Error ? err.message : String(err)}`);
-    const hint =
-      err instanceof HttpError && err.status === 415
-        ? "Lütfen fişin fotoğrafını ya da e-Arşiv PDF'ini gönderiniz."
-        : "Lütfen birkaç dakika sonra tekrar gönderiniz.";
-    await sendToCompany(company, { text: `⚠️ Fişiniz şu an işlenemedi. ${hint}` });
+    console.warn(`[whatsapp] Medya indirilemedi (${company.id}): ${err instanceof Error ? err.message : String(err)}`);
+    await sendToCompany(company, { text: "⚠️ Belgeniz alınamadı. Lütfen birkaç dakika sonra tekrar gönderiniz." }, { to: msg.from });
     return;
   }
-  db.prepare("UPDATE whatsapp_messages SET image_url = ?, receipt_id = ? WHERE id = ?").run(
-    receipts[0].imageUrl,
-    receipts[0].id,
-    inbound.id,
-  );
-  if (receipts.length > 1) {
-    await sendToCompany(company, { text: `📑 Gönderdiğiniz belgede ${receipts.length} fiş bulundu; her biri ayrı işlendi.` });
-  }
-  for (const receipt of receipts) {
-    if (receipt.whatsappAutoReply) await sendToCompany(company, { text: receipt.whatsappAutoReply, receiptId: receipt.id });
-  }
+  await processIncomingDocument(company, {
+    bytes,
+    fileName: msg.fileName || msg.caption || `whatsapp-${msg.mediaId}`,
+    simulated: false,
+    inboundMessageId: inbound.id,
+    replyTo: msg.from,
+  });
+}
+
+/** Web simülatöründen gönderilen dosya (POST /api/whatsapp/simulate-document): gerçek WhatsApp akışının aynısı. */
+export async function simulateIncomingDocument(
+  company: CompanyProfile,
+  bytes: Buffer,
+  fileName: string,
+  senderLabel: string | null = null,
+): Promise<IncomingDocumentResult> {
+  const inbound = insertWhatsAppMessage({
+    companyId: company.id,
+    direction: "inbound",
+    text: `📎 ${fileName}`,
+    delivery: "simulated",
+    senderLabel,
+  });
+  return processIncomingDocument(company, { bytes, fileName, simulated: true, inboundMessageId: inbound.id });
 }
 
 async function handleIncomingButton(company: CompanyProfile, msg: IncomingMessage): Promise<void> {
   const parsed = parseButtonId(msg.buttonId ?? "");
   try {
     if (!parsed) throw new HttpError(400, "Bu buton artık geçerli değil.");
-    await applyButtonAction(company.id, parsed.txId, parsed.action, { simulated: false, waMessageId: msg.waMessageId });
+    await applyButtonAction(company.id, parsed.txId, parsed.action, {
+      simulated: false,
+      waMessageId: msg.waMessageId,
+      senderLabel: msg.senderLabel,
+      replyTo: msg.from,
+    });
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
     insertWhatsAppMessage({
@@ -437,24 +577,32 @@ async function handleIncomingButton(company: CompanyProfile, msg: IncomingMessag
       transactionId: parsed?.txId ?? null,
       delivery: "received",
       waMessageId: msg.waMessageId,
+      senderLabel: msg.senderLabel,
     });
-    await sendToCompany(company, { text: `ℹ️ ${err.message}`, transactionId: parsed?.txId ?? null });
+    await sendToCompany(company, { text: `ℹ️ ${err.message}`, transactionId: parsed?.txId ?? null }, { to: msg.from });
   }
 }
 
 async function handleIncoming(msg: IncomingMessage): Promise<void> {
   if (inboundAlreadyProcessed(msg.waMessageId)) return; // Meta webhook'u tekrar gönderebilir
 
-  const company = resolveCompanyForSender(msg.from);
-  if (!company) {
+  const sender = resolveCompanyForSender(msg.from);
+  if (!sender) {
     console.warn(`[whatsapp] Kayıtlı olmayan numaradan mesaj: ${maskPhone(msg.from)}`);
     if (isWhatsAppConfigured()) {
       await graphSend(msg.from, "Bu numara kayıtlı bir mükellefe ait değil. Lütfen mali müşavirinizle iletişime geçiniz.", []);
     }
     return;
   }
+  const { company } = sender;
+  msg.senderLabel = sender.label;
+  if (sender.ambiguous && (msg.type === "image" || msg.type === "document")) {
+    await sendToCompany(company, {
+      text: `ℹ️ Numaranız birden çok şirkete tanımlı; bu belge ${company.name} için kaydedildi. Başka bir şirketinize aitse mali müşavirinize bildiriniz.`,
+    }, { to: msg.from });
+  }
 
-  if (msg.type === "image" && msg.mediaId) return handleIncomingImage(company, msg);
+  if ((msg.type === "image" || msg.type === "document") && msg.mediaId) return handleIncomingMedia(company, msg);
   if (msg.type === "button") return handleIncomingButton(company, msg);
 
   insertWhatsAppMessage({
@@ -463,8 +611,9 @@ async function handleIncoming(msg: IncomingMessage): Promise<void> {
     text: msg.text?.slice(0, 4096) || `[Desteklenmeyen mesaj türü: ${msg.type}]`,
     delivery: "received",
     waMessageId: msg.waMessageId,
+    senderLabel: msg.senderLabel,
   });
-  await sendToCompany(company, { text: HELP_TEXT });
+  await sendToCompany(company, { text: HELP_TEXT }, { to: msg.from });
 }
 
 /** POST /api/webhook/whatsapp gövdesini işler. Hiçbir mesajın hatası diğerlerini veya sunucuyu etkilemez. */

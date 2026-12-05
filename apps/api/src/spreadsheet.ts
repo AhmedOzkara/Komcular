@@ -177,6 +177,9 @@ function columnIndex(ref: string): number {
 
 // ================================================================ Zip (yalnız okuma)
 
+/** Zip içindeki dosyalar (ad → tembel okuyucu). e-Fatura ZIP paketleri de bu okuyucuyla açılır. */
+export const unzipEntries = (buf: Buffer) => unzip(buf);
+
 function unzip(buf: Buffer): Map<string, () => Buffer> {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65_535); i--) {
