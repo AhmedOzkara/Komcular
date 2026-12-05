@@ -305,7 +305,7 @@ const STEPS: Step[] = [
     optional: true,
     section: "Büro",
     title: "Paket kullanımı",
-    text: "Paketinizde kaç kullanıcı ve mükellef hakkı olduğunu, ne kadarını kullandığınızı ve deneme sürenizin ne zaman bittiğini gösterir.",
+    text: "Paketinizin mükellef sınırını ve ne kadarını kullandığınızı gösterir. Kullanıcı sayısı her pakette sınırsızdır.",
   },
   {
     href: "/buro",
@@ -335,19 +335,11 @@ const STEPS: Step[] = [
   // ---------------- Paketler ----------------
   {
     href: "/paketler",
-    target: "paket-solo",
+    target: "paket-liste",
     optional: true,
     section: "Paketler",
-    title: "Tek başına çalışan SMMM",
-    text: "Tek kullanıcılı paketler. Fiyat, ekleyebileceğiniz mükellef sayısına göre değişir.",
-  },
-  {
-    href: "/paketler",
-    target: "paket-buro",
-    optional: true,
-    section: "Paketler",
-    title: "Büro paketi",
-    text: "Birden çok mali müşavir ve eleman; roller ve mükellef atama. Deneme süresince bütün özellikler açık.",
+    title: "Paketler",
+    text: "Aylık abonelik; fiyat yalnız mükellef sayısına göre değişir ve 1.499 TL'den başlar. Her pakette kullanıcı sınırsız: büronun bütün mali müşavir ve elemanları aynı aboneliği kullanır.",
   },
   {
     href: "/paketler",

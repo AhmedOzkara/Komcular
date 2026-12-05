@@ -9,7 +9,6 @@ import { ROLE_LABEL, UserAvatar } from "@/components/user-avatar";
 import { TourTarget } from "@/components/tour";
 import { WhatsappConnectCard } from "@/components/whatsapp-connect-card";
 import { api, errorText } from "@/lib/api";
-import { formatDate } from "@/lib/format";
 import type { Company, OfficeUser, UserRole } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
@@ -56,12 +55,12 @@ export default function OfficePage() {
       ) : (
         <div className="space-y-6">
           <div data-tour="buro-kullanim" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <UsageTile label="Kullanıcı" used={data.office.usage.users} max={data.office.plan.maxUsers} />
+            <UsageTile label="Kullanıcı" used={data.office.usage.users} max={null} />
             <UsageTile label="Mükellef" used={data.office.usage.companies} max={data.office.plan.maxCompanies} />
             <Card className="p-5">
               <p className="text-sm text-gri-600">Paket</p>
               <p className="mt-1 text-xl font-bold text-lacivert-950">{data.office.plan.name}</p>
-              {data.office.trialEndsAt && <p className="text-sm text-gri-600">Deneme {formatDate(data.office.trialEndsAt)} tarihinde biter</p>}
+              <p className="text-sm text-gri-600">Kullanıcı sayısı sınırsız</p>
             </Card>
           </div>
 
@@ -132,17 +131,20 @@ export default function OfficePage() {
   );
 }
 
-function UsageTile({ label, used, max }: { label: string; used: number; max: number }) {
-  const pct = Math.min(100, Math.round((used * 100) / Math.max(1, max)));
+/** max null ise sınırsız: çubuk gösterilmez. */
+function UsageTile({ label, used, max }: { label: string; used: number; max: number | null }) {
+  const pct = max === null ? 0 : Math.min(100, Math.round((used * 100) / Math.max(1, max)));
   return (
     <Card className="p-5">
       <p className="text-sm text-gri-600">{label}</p>
       <p className="mt-1 text-xl font-bold text-lacivert-950 tabular">
-        {used} <span className="text-base font-medium text-gri-500">/ {max}</span>
+        {used} <span className="text-base font-medium text-gri-500">/ {max === null ? "sınırsız" : max}</span>
       </p>
-      <div className="mt-2 h-2 rounded-full bg-gri-100 ring-1 ring-inset ring-gri-200">
-        <div className={pct >= 100 ? "h-2 rounded-full bg-uyari-dolgu" : "h-2 rounded-full bg-lacivert-600"} style={{ width: `${pct}%` }} />
-      </div>
+      {max !== null && (
+        <div className="mt-2 h-2 rounded-full bg-gri-100 ring-1 ring-inset ring-gri-200">
+          <div className={pct >= 100 ? "h-2 rounded-full bg-uyari-dolgu" : "h-2 rounded-full bg-lacivert-600"} style={{ width: `${pct}%` }} />
+        </div>
+      )}
     </Card>
   );
 }
