@@ -27,7 +27,7 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 | 3.1 | Kayıt / giriş; büro; kullanıcı rolleri (büro sahibi, SMMM, eleman); Netflix tarzı kullanıcı ekleme; hangi müşavirin hangi mükelleflere baktığı paneli | Büro paketi ve sorumluluk takibi. Kesin onay yalnız SMMM rolünde. | ✅ (Giriş ekranında profil seçimi; "Büro ve Kullanıcılar" sayfası; eleman karar veremez, kararı verenin adı fişte görünür. Varsayılan `AUTH_MODE=optional` ile demo girişsiz de açılır.) |
 | 3.2 | Ücretsiz deneme turu (tutorial): demo verisiyle sekmeler gezilir | İlk deneyim; satın alma öncesi ürünü tanıtır. | ✅ (Kayıttan sonra ve kullanıcı menüsünden başlar; 8 adım.) |
 | 3.3 | Paket ekranı: solda tek kişilik (mükellef sayısına göre kademe), sağda büro (kullanıcı + mükellef limiti, "bizimle iletişime geçin") | Fiyatlar anketten sonra kesinleşir; ekran yer tutucu fiyatlarla hazırlanır. | ✅ (Kullanıcı ve mükellef sınırları sunucuda uygulanır.) |
-| 3.4 | WhatsApp bağlama ekranı: Meta Embedded Signup + coexistence (müşavir mevcut numarasını korur) | Kurulumu elle yapmak ölçeklenmez. Gerçek bağlantı Meta uygulama onayı ister. | 🔄 (Ekran hazır; buton Meta onayına kadar kapalı 👤) |
+| 3.4 | WhatsApp bağlama ekranı: Meta Embedded Signup + coexistence (müşavir mevcut numarasını korur) | Kurulumu elle yapmak ölçeklenmez. Gerçek bağlantı Meta uygulama onayı ister. | ✅ Altyapı hazır: Meta anahtarları `.env`'e girilince gerçek numarayla çalışır ([whatsapp-kurulum.md](whatsapp-kurulum.md)); 24 saat dışı mesajlar onaylı şablonla gider. Ekran hazır; "Meta ile bağla" (Embedded Signup + coexistence) ürünleşmede açılır 👤. Sunumda anlatılır, demo simülatörle yapılır. |
 | 3.5 | Mükellef listesini Excel'den içe alma; şirket kartlarını ilk ekstreden, plakaları fişlerden önerme | Kurulum yükünü sıfıra yaklaştırır; müşavir yalnız onaylar. | ✅ (Önce önizleme, sonra kayıt; öneriler Genel Bakış'ta tek tıkla eklenir.) |
 
 ## Faz 4 — İnsan gerektirenler 👤
@@ -36,4 +36,4 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 - Aktarım dosyalarının gerçek bir Luca / Zirve / Mikro / Logo programına yüklenip denenmesi.
 - Müşavir anketi: büroda kaç kişi (SMMM + eleman), kaç mükellef, kullanılan program, belgeler hangi kanaldan geliyor, belge toplamaya ve ekstre eşleştirmeye ayda kaç saat gidiyor, paket ve mükellef sayısına göre ödeme isteği, kendi numarası mı ortak numara mı, KVKK kaygısı, deneme süresi beklentisi.
 - Meta resmi fiyat sayfası ve coexistence belgelerinin doğrulanması; KVKK ifadeleri için hukukçu görüşü.
-- Meta uygulama incelemesi (Embedded Signup için Tech Provider onayı).
+- Meta uygulama incelemesi (Embedded Signup için Tech Provider onayı). Hackathon için zorunlu değil; gerçek numarayla deneme istenirse [whatsapp-kurulum.md](whatsapp-kurulum.md) yeterli.

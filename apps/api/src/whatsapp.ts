@@ -85,12 +85,39 @@ export const maskPhone = (phone: string) =>
 const recipientFor = (company: CompanyProfile, to?: string) =>
   config.whatsapp.testRecipient || digitsOnly(to) || digitsOnly(company.whatsappPhone);
 
-type GraphResult = { ok: true; waMessageId: string | null } | { ok: false; error: string };
+type GraphResult = { ok: true; waMessageId: string | null; viaTemplate?: boolean } | { ok: false; error: string; code?: number };
 
-async function graphSend(to: string, text: string, buttons: WhatsAppButton[]): Promise<GraphResult> {
-  const { graphBaseUrl, graphVersion, phoneNumberId, accessToken } = config.whatsapp;
-  const payload =
-    buttons.length > 0
+/** Meta: 24 saatlik müşteri hizmeti penceresi kapalı; yalnız onaylı şablon gönderilebilir. */
+const WINDOW_CLOSED = 131047;
+
+/**
+ * Şablon değişkeni satır sonu, sekme ve 4'ten fazla art arda boşluk içeremez (Meta kuralı); mesaj tek satıra indirilir.
+ * Butonlar şablonda yoktur: mükellef yanıt yazınca pencere açılır ve sonraki mesajlar butonlu gider.
+ */
+export function templateParam(text: string): string {
+  const flat = text
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" · ");
+  return flat.length > 900 ? `${flat.slice(0, 899)}…` : flat;
+}
+
+async function graphSend(to: string, text: string, buttons: WhatsAppButton[], template?: string): Promise<GraphResult> {
+  const { graphBaseUrl, graphVersion, phoneNumberId, accessToken, templateLanguage } = config.whatsapp;
+  const payload = template
+    ? {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to,
+        type: "template",
+        template: {
+          name: template,
+          language: { code: templateLanguage },
+          components: [{ type: "body", parameters: [{ type: "text", text: templateParam(text) }] }],
+        },
+      }
+    : buttons.length > 0
       ? {
           messaging_product: "whatsapp",
           recipient_type: "individual",
@@ -116,10 +143,10 @@ async function graphSend(to: string, text: string, buttons: WhatsAppButton[]): P
     });
     const json = (await res.json().catch(() => ({}))) as {
       messages?: Array<{ id?: string }>;
-      error?: { message?: string };
+      error?: { message?: string; code?: number };
     };
-    if (!res.ok) return { ok: false, error: json.error?.message ?? `Graph API HTTP ${res.status}` };
-    return { ok: true, waMessageId: json.messages?.[0]?.id ?? null };
+    if (!res.ok) return { ok: false, error: json.error?.message ?? `Graph API HTTP ${res.status}`, code: json.error?.code };
+    return { ok: true, waMessageId: json.messages?.[0]?.id ?? null, viaTemplate: !!template };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -154,9 +181,19 @@ export async function sendToCompany(
   // Kayıt, Cloud API yanıtından SONRA son teslim durumuyla tek adımda yazılır. Önce "simulated" yazıp
   // sonra güncellemek, gönderim sürerken (en çok 10 sn) gerçek mesajın simülatörde "simulated" görünmesine yol açıyordu.
   const to = recipientFor(company, opts.to);
-  const result: GraphResult = to
+  let result: GraphResult = to
     ? await graphSend(to, msg.text, msg.buttons ?? [])
     : { ok: false, error: "Mükellefin WhatsApp numarası kayıtlı değil." };
+  if (!result.ok && result.code === WINDOW_CLOSED) {
+    // Mükellef 24 saattir yazmadı: Meta yalnız onaylı şablonu kabul eder.
+    result = config.whatsapp.templateName
+      ? await graphSend(to, msg.text, [], config.whatsapp.templateName)
+      : {
+          ok: false,
+          code: WINDOW_CLOSED,
+          error: "Mükellef son 24 saatte yazmadığı için Meta yalnız onaylı şablon kabul ediyor. WHATSAPP_TEMPLATE_NAME tanımlayın (bkz. docs/whatsapp-kurulum.md).",
+        };
+  }
   if (!result.ok) console.warn(`[whatsapp] Mesaj gönderilemedi (${maskPhone(to)}): ${result.error}`);
   return insertWhatsAppMessage({
     ...base,

@@ -347,6 +347,8 @@ Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönder
 ## 5. WhatsApp Business Webhook & Dahili Simülatör
 
 ### `GET /api/webhook/whatsapp` & `POST /api/webhook/whatsapp`
+*(ek — ekip onayı bekliyor)* Kurulum: [docs/whatsapp-kurulum.md](docs/whatsapp-kurulum.md). Giden mesaj Meta'dan "24 saat penceresi kapalı" (131047) hatası alırsa `WHATSAPP_TEMPLATE_NAME` şablonuyla (gövdede tek değişken) yeniden gönderilir; şablon tanımlı değilse mesaj `delivery: "failed"` ve açıklayıcı `deliveryError` ile kaydedilir.
+
 Meta WhatsApp Cloud API resmi webhook doğrulama ve gelen mesaj/fotoğraf/buton işleyicisi.
 
 **Gelen belgeler** *(ek — ekip onayı bekliyor)*: `image` ve her `document` mesajı indirilir; tür içerikten belirlenir: fiş fotoğrafı / PDF fiş-fatura (yapay zekâ), e-Fatura XML / ZIP (yapay zekâsız) veya banka / kart ekstresi (Excel, CSV ya da ekstre ifadeleri geçen dijital PDF). Ekstre geçerli ekstre olur (öncekisi 48 saat saklanır) ve mükellefe "N harcamadan M tanesi eşleşti" özeti gider; eksik belgeleri mükellefe sormak müşavirin kararıdır.
