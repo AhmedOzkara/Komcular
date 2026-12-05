@@ -42,3 +42,13 @@ npm run dev                  # http://localhost:3000
 ## Kota kuralı
 
 `api.analyzeReceipt()` yalnızca "Muse Glimmer ile Analiz Et" ve simülatördeki "Gönder" butonlarıyla çağrılır. İşlem sürerken buton kilitlidir. `useEffect` içinde otomatik çağrılmaz. Polling yalnızca GET uçlarındadır (mesajlar, mutabakat).
+
+## Demo videosu çekimi (`/cekim`)
+
+Sunumda arka planda oynayacak video için. Yalnız örnek (mock) modda çalışır; gerçek API'ye ve Muse Glimmer'a istek gitmez.
+
+1. `npm run build && npx next start` ile açın (geliştirme modundaki Next simgesi görüntüye girmesin), tarayıcıyı 1920 × 1080 tam ekran yapın.
+2. `/cekim` sayfasından sahneyi seçin: panel, WhatsApp, araç, KKEG, ekstre, aktarım ya da hepsi art arda.
+3. Her sahne örnek verileri sıfırlayıp baştan başlar. Kamera anlatılan kutuya yakınlaşır, imleç düğmelere basar; ekranda açıklama yazısı yoktur. Esc çekimi keser.
+
+Sahneler `src/components/cekim/scenes.ts`'te, kamera ve imleç `src/components/cekim/director.tsx`'te. Kameranın odaklandığı kutular `data-tour` ya da `data-cekim` ile işaretlidir.

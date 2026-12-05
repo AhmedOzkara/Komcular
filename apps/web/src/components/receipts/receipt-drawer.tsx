@@ -28,6 +28,7 @@ import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
 import { CorrectionHistory, ReceiptCorrectionButton } from "./receipt-correction";
+import { CekimTarget } from "../cekim/target";
 import { ReceiptPhoto } from "./receipt-photo";
 import { useUndoDecision } from "./use-undo-decision";
 
@@ -73,22 +74,37 @@ export function ReceiptDrawer({
         <DrawerHeader receipt={receipt} onClose={onClose} position={canNavigate ? position : undefined} onPrev={onPrev} onNext={onNext} />
         <div className="flex-1 overflow-y-auto">
           <div className="grid grid-cols-1 gap-6 p-4 sm:p-5 lg:grid-cols-[minmax(300px,380px)_1fr] lg:p-6">
-            <div className="space-y-4">
-              <ReceiptPhoto key={receipt.id} receipt={receipt} />
-              <MetaList receipt={receipt} company={company} />
+            {/* Gap ile dizilir: çekim modunun işaretleri (display: contents) aralıkları bozmaz. */}
+            <div className="flex flex-col gap-4">
+              <CekimTarget id="fis-foto">
+                <ReceiptPhoto key={receipt.id} receipt={receipt} />
+              </CekimTarget>
+              <CekimTarget id="fis-bilgi">
+                <MetaList receipt={receipt} company={company} />
+              </CekimTarget>
             </div>
-            <div className="min-w-0 space-y-5">
-              <Flags flags={receipt.flags} />
+            <div className="flex min-w-0 flex-col gap-5">
+              <CekimTarget id="fis-uyarilar">
+                <Flags flags={receipt.flags} />
+              </CekimTarget>
               {receipt.corrections && <CorrectionHistory corrections={receipt.corrections} />}
-              <Explanation text={receipt.aiExplanation} />
-              <LineItemsTable receipt={receipt} />
-              <SplitSummary receipt={receipt} />
-              {company.ledgerType === "bilanco" ? (
-                <JournalTable receipt={receipt} />
-              ) : (
-                <DefterBeyanTable receipt={receipt} />
+              <CekimTarget id="fis-aciklama">
+                <Explanation text={receipt.aiExplanation} />
+              </CekimTarget>
+              <CekimTarget id="fis-kalemler">
+                <LineItemsTable receipt={receipt} />
+              </CekimTarget>
+              <CekimTarget id="fis-ayrim">
+                <SplitSummary receipt={receipt} />
+              </CekimTarget>
+              <CekimTarget id="fis-kayit">
+                {company.ledgerType === "bilanco" ? <JournalTable receipt={receipt} /> : <DefterBeyanTable receipt={receipt} />}
+              </CekimTarget>
+              {receipt.whatsappAutoReply && (
+                <CekimTarget id="fis-whatsapp">
+                  <WhatsappPreview text={receipt.whatsappAutoReply} />
+                </CekimTarget>
               )}
-              {receipt.whatsappAutoReply && <WhatsappPreview text={receipt.whatsappAutoReply} />}
             </div>
           </div>
         </div>
@@ -349,7 +365,7 @@ function LineItemsTable({ receipt }: { receipt: ReceiptAnalysisResult }) {
             {receipt.lineItems.map((l, i) => {
               const partial = !l.isKkeg && l.kkegRatio > 0;
               return (
-                <tr key={i} className={cn(l.isKkeg && "bg-hata-zemin/60")}>
+                <tr key={i} data-cekim={l.isKkeg ? "fis-kkeg-satiri" : undefined} className={cn(l.isKkeg && "bg-hata-zemin/60")}>
                   <td className="px-4 py-3 align-top">
                     <p className="font-semibold text-slate-900">{l.description}</p>
                     <p className="text-xs text-slate-500">{labelOf(CATEGORY_LABEL, String(l.category))}</p>
