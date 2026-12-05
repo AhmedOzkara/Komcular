@@ -130,6 +130,27 @@ body {
   white-space: nowrap;
 }
 
+/* Açılış sayfası: ince ızgara zemin, kenarlara doğru söner */
+.landing-grid {
+  background-image:
+    linear-gradient(to right, rgb(11 21 48 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(11 21 48 / 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: -1px -1px;
+}
+
+.landing-grid::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 80% 70% at 50% 30%, transparent 40%, var(--color-gri-50) 100%);
+}
+
+.landing-grid > * {
+  position: relative;
+}
+
 /* Termal fiş kenarı */
 .receipt-paper {
   --tooth: 8px;
