@@ -1,6 +1,7 @@
 # API & Veri Sözleşmesi (Single Source of Truth)
 
 > **KURAL:** Bu dosyadaki URL, HTTP metodu veya JSON alan adları 3 kişinin ortak onayı olmadan değiştirilemez.
+> **2026-12-05:** “(ek …)” ile işaretli tüm eklemeler 3 kişinin onayıyla sözleşmenin parçası oldu (#15, #33 ve sonraki ekler).
 > Frontend (`apps/web`) ilk aşamada buradaki birebir JSON yapılarıyla `NEXT_PUBLIC_USE_MOCK=true` modunda çalışır.
 
 Base URL (Local): `http://localhost:4000`
@@ -27,7 +28,7 @@ Base URL (Local): `http://localhost:4000`
   - `"cash_100"` → Nakit Ödeme (Ekstre aranmaz)
   - `"resolved_kkeg"` → Mükellef WhatsApp'tan "Şahsi Harcama / KKEG" seçti
   - `"resolved_lost"` → Mükellef WhatsApp'tan "Fiş Kayıp" seçti
-  - `"no_receipt_needed"` → Banka faizi/masrafı (faiz, BSMV, KKDF, kart ücreti…), nakit avans, iade satırı veya iade edilmiş (fişsiz) harcama; fiş aranmaz, mükellefe sorulmaz *(ek — #15 onayı bekliyor)*
+  - `"no_receipt_needed"` → Banka faizi/masrafı (faiz, BSMV, KKDF, kart ücreti…), nakit avans, iade satırı veya iade edilmiş (fişsiz) harcama; fiş aranmaz, mükellefe sorulmaz *(ek — #15, ekip onaylı)*
 
 ---
 
@@ -84,12 +85,12 @@ Jüri demosundan önce veritabanını 3 hazır şirket ve temiz örnek kayıtlar
 ### `POST /api/companies` (Yeni mükellef veya plaka/NACE ekleme)
 Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPhone`, `companyCardLast4[]`, `vehicles[]`
 
-**Birden çok WhatsApp numarası** *(ek — ekip onayı bekliyor; eski istemciler kırılmaz)*: mükellef nesnesinde
+**Birden çok WhatsApp numarası** *(ek — ekip onaylı; eski istemciler kırılmaz)*: mükellef nesnesinde
 `whatsappPhones: Array<{ phone: string; label: string | null }>` döner (ör. `[{ "phone": "+905551112233", "label": "Kurucu ortak" }, { "phone": "+905551119988", "label": "Şoför" }]`). İlk numara ana numaradır ve `whatsappPhone` ile aynıdır. Bu numaraların herhangi birinden gelen belge mükellefe işlenir; yanıt mesajı gönderen numaraya, eksik belge talebi ana numaraya gider. İstekte `whatsappPhones` verilirse liste tümüyle değişir (en fazla 10 numara; öğe metin ya da `{ phone, label }` olabilir); yalnız `whatsappPhone` verilirse ana numara değişir, diğerleri korunur.
 
-Paketin mükellef sınırı doluysa yeni mükellef `409` döner *(ek — ekip onayı bekliyor)*.
+Paketin mükellef sınırı doluysa yeni mükellef `409` döner *(ek — ekip onaylı)*.
 
-### `POST /api/companies/import` *(ek — ekip onayı bekliyor)*
+### `POST /api/companies/import` *(ek — ekip onaylı)*
 Mükellef listesini Excel (.xlsx/.xls) ya da CSV'den içe alır. **multipart/form-data:** `file`, `dryRun` (`"true"` varsayılan: yalnız önizler, hiçbir şey yazmaz; `"false"`: kaydeder).
 Başlık satırı ilk 10 satırda aranır; gerekli sütunlar **Unvan** ve **VKN**, yeni mükellef için **NACE** ve **Defter türü**. İsteğe bağlı: Faaliyet, WhatsApp (birden çok numara `;` ile), Kart (son 4 hane). Kayıtlı VKN güncellenir (numaraları korunur, yenileri eklenir). Satır hataları içe almayı durdurmaz. Eleman rolü `403`; başlık bulunamazsa `400`; dosya okunamazsa `415`.
 ```ts
@@ -100,7 +101,7 @@ Başlık satırı ilk 10 satırda aranır; gerekli sütunlar **Unvan** ve **VKN*
 }
 ```
 
-### `GET /api/companies/:id/setup-suggestions` *(ek — ekip onayı bekliyor)*
+### `GET /api/companies/:id/setup-suggestions` *(ek — ekip onaylı)*
 Kurulum önerileri: ekstrede görülen ama şirket kartı olarak tanımlı olmayan kartlar ve fişlerde görülen kayıtsız plakalar. Müşavir `POST /api/companies` ile tek tıkla ekler.
 ```ts
 {
@@ -109,7 +110,7 @@ Kurulum önerileri: ekstrede görülen ama şirket kartı olarak tanımlı olmay
 }
 ```
 
-### `GET /api/companies/:id/summary` *(ek — ekip onayı bekliyor)*
+### `GET /api/companies/:id/summary` *(ek — ekip onaylı)*
 Mükellefin tek bakışta durumu. Tüm rakamlar kodla hesaplanır (yapay zekâ çağrılmaz).
 ```ts
 { summary: {
@@ -131,7 +132,7 @@ Mükellefin tek bakışta durumu. Tüm rakamlar kodla hesaplanır (yapay zekâ �
 } }
 ```
 
-### `POST /api/companies/:id/summary/ai` *(ek — ekip onayı bekliyor)*
+### `POST /api/companies/:id/summary/ai` *(ek — ekip onaylı)*
 **Yalnızca müşavir butona basınca çağrılır.** Yukarıdaki rakamlar (VKN, telefon, dosya adı olmadan) Muse Glimmer'a yalnız metin olarak gider; model en fazla 3 cümlelik özet ve en fazla 3 öneri yazar. Yanıttaki her rakam verilen rakamlarla karşılaştırılır; verilmeyen bir rakam varsa özet kullanılmaz. Rakamlar değişmediyse kayıtlı Muse özeti döner (kota harcanmaz). Yapay zekâ kapalıysa (mock), hata verirse veya denetimden geçmezse aynı rakamlardan kurallarla yazılmış özet döner (`source: "template"`, `note` nedeni yazar).
 Yanıt: `{ aiSummary: { ... yukarıdaki gibi ... }, cached: boolean }`
 
@@ -142,7 +143,7 @@ Yanıt: `{ aiSummary: { ... yukarıdaki gibi ... }, cached: boolean }`
 ### `POST /api/receipts/analyze`
 **Content-Type:** `multipart/form-data`
 - `companyId` (string, zorunlu)
-- `file` (zorunlu): jpg/png/webp fotoğraf, iPhone HEIC/HEIF fotoğrafı, PDF (e-Arşiv fatura) veya e-Fatura / e-Arşiv XML'i (UBL-TR) ya da bu XML'leri içeren ZIP paketi *(XML/ZIP: ek — ekip onayı bekliyor)*. En fazla 20 MB. Tür, uzantıdan değil içerikten belirlenir; desteklenmeyen veya açılamayan dosya `415` döner.
+- `file` (zorunlu): jpg/png/webp fotoğraf, iPhone HEIC/HEIF fotoğrafı, PDF (e-Arşiv fatura) veya e-Fatura / e-Arşiv XML'i (UBL-TR) ya da bu XML'leri içeren ZIP paketi *(XML/ZIP: ek — ekip onaylı)*. En fazla 20 MB. Tür, uzantıdan değil içerikten belirlenir; desteklenmeyen veya açılamayan dosya `415` döner.
 - `source` (`"web_upload" | "whatsapp" | "whatsapp_simulator"`, opsiyonel)
 
 **Response (`200 OK`):**
@@ -208,14 +209,14 @@ Yanıt: `{ aiSummary: { ... yukarıdaki gibi ... }, cached: boolean }`
 // Fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan (#10).
 // "qr+ai": aynı fotoğrafta başka fişler de olduğu için yapay zekâ da çalıştı; tutar, KDV, VKN, numara ve tarih
 // karekoddan, ödeme şekli ve satıcı adı fotoğraftan alındı.
-// "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ek — ekip onayı bekliyor).
+// "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ek — ekip onaylı).
 extractionMethod?: "qr" | "ai" | "qr+ai" | "xml";
 // Yapay zekâ kullanım bilgisi (#16). Karekoddan okunduysa null.
 aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
 ```
 Bu alanları `services/core` üretir. `apps/api` bunları olduğu gibi saklar ve `GET /api/receipts` yanıtında da döner.
 
-**Bir yüklemede birden çok fiş** (isteğe bağlı ek alan, ekip onayı bekliyor; eski istemciler kırılmaz):
+**Bir yüklemede birden çok fiş** (isteğe bağlı ek alan, ekip onaylı; eski istemciler kırılmaz):
 ```ts
 // Yalnız POST /api/receipts/analyze yanıtında. Bir fotoğrafta yan yana çekilmiş birden çok fiş veya çok sayfalı
 // PDF'te birden çok fatura varsa: yanıtın kendisi ilk fiştir, diğerleri burada döner. Tek fişte alan hiç gelmez.
@@ -224,13 +225,13 @@ additionalReceipts?: ReceiptAnalysisResult[];
 ```
 PDF ve HEIC yüklemelerinde `imageUrl` görsele çevrilmiş önizlemeyi (PDF'in ilk sayfası, HEIC'in JPEG'i) gösterir.
 
-**e-Fatura / e-Arşiv XML** *(ek — ekip onayı bekliyor)*: satırlar, KDV oranları, satıcı/alıcı VKN, fatura no ve ödeme şekli (`PaymentMeansCode`: 10 nakit, 30/31/42 havale) doğrudan XML'den okunur; yapay zekâ çağrılmaz (`extractionMethod: "xml"`, `aiUsage: null`). Vergi motoru karekodlu faturadaki gibi çalışır (alıcı VKN'si mükellef değilse veya fatura tipi `SATIS` değilse inceleme). ZIP'teki her fatura ayrı kayıttır (`additionalReceipts`); okunamayan dosyalar ilk kaydın `EINVOICE_FILES_SKIPPED` uyarısında listelenir. Mükellefin kendi kestiği satış faturası `OWN_SALES_INVOICE` uyarısı alır. Dövizli fatura ve DTD/ENTITY içeren XML `415` döner. `imageUrl` faturadan üretilen SVG önizlemedir.
+**e-Fatura / e-Arşiv XML** *(ek — ekip onaylı)*: satırlar, KDV oranları, satıcı/alıcı VKN, fatura no ve ödeme şekli (`PaymentMeansCode`: 10 nakit, 30/31/42 havale) doğrudan XML'den okunur; yapay zekâ çağrılmaz (`extractionMethod: "xml"`, `aiUsage: null`). Vergi motoru karekodlu faturadaki gibi çalışır (alıcı VKN'si mükellef değilse veya fatura tipi `SATIS` değilse inceleme). ZIP'teki her fatura ayrı kayıttır (`additionalReceipts`); okunamayan dosyalar ilk kaydın `EINVOICE_FILES_SKIPPED` uyarısında listelenir. Mükellefin kendi kestiği satış faturası `OWN_SALES_INVOICE` uyarısı alır. Dövizli fatura ve DTD/ENTITY içeren XML `415` döner. `imageUrl` faturadan üretilen SVG önizlemedir.
 
 ### `GET /api/receipts?companyId=cmp_teknoyildiz&status=all`
 Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
 
 ### `PATCH /api/receipts/:id/decision`
-Mali müşavirin tek tık onayı / KKEG kararı / reddi. *(ek — ekip onayı bekliyor)* Karar, toplu onay ve geri alma yalnız `owner` ve `smmm` rolündedir; `staff` (eleman) `403` alır. Karar veren kullanıcının adı fişte `decidedBy: string | null` olarak döner (geri alınca `null`).
+Mali müşavirin tek tık onayı / KKEG kararı / reddi. *(ek — ekip onaylı)* Karar, toplu onay ve geri alma yalnız `owner` ve `smmm` rolündedir; `staff` (eleman) `403` alır. Karar veren kullanıcının adı fişte `decidedBy: string | null` olarak döner (geri alınca `null`).
 ```json
 {
   "decision": "approved",
@@ -295,7 +296,7 @@ Yapay zekânın yanlış okuduğu alanları müşavir (veya eleman) düzeltir. *
 Örnek satır: `2026-12-05,OPET ISTANBUL 142,2400.00,4821,,company_card`
 Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_card`
 
-**Bankadan indirilen ekstreler** *(ek — #15 onayı bekliyor; yukarıdaki CSV biçimi aynen çalışır)*:
+**Bankadan indirilen ekstreler** *(ek — #15, ekip onaylı; yukarıdaki CSV biçimi aynen çalışır)*:
 - `file` banka CSV'si olabilir: başlık satırı dosyanın herhangi bir yerinde (üstte kart/hesap bilgisi, altta banka adı), `;` veya `,` ayraçlı, Türkçe sütun adları (`Tarih`, `Açıklama`/`İşlemler`, `Tutar`…), `5 Aralık 2026` veya `05.12.2026` tarihleri, `1.234,56` tutarları.
 - `file` **dijital PDF hesap özeti** olabilir (internet şubesinden indirilen). Metin yapay zekâ olmadan okunur; satırların toplamı ekstredeki `TOPLAM` ile karşılaştırılır. Taranmış (fotoğraf) PDF → `400`.
 - `file` **Excel** olabilir: `.xlsx`/`.xlsm`, eski `.xls` (Excel 97-2003) ve bankaların `.xls` adıyla verdiği HTML tablo / Excel 2003 XML. Dosya türü içeriğe göre bulunur. Ekstre başlığı bulunan ilk sayfa okunur (kapak sayfası atlanır); tarih hücreleri ve ayrı `Borç` / `Alacak` sütunları desteklenir. Şifreli veya bozuk Excel → `415`. Dosya sınırı 10 MB.
@@ -308,15 +309,15 @@ Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_
 ```
 `format`: `"csv"` | `"pdf"` | `"excel"`. `totalCheck`: `"verified"` | `"mismatch"` (eksik satır olabilir, uyarı) | `"unavailable"` (CSV/Excel'de toplam yok).
 
-**Önceki ekstre 48 saat saklanır** *(ek — #15 onayı bekliyor)*: yeni ekstre geçerli ekstre olur, öncekinin `archivedAt`/`expiresAt` (48 saat sonra) alanları dolar ve süre dolunca satırlarıyla silinir. Mükellefin WhatsApp kararları (KKEG / fiş kayıp) aynı tarih, tutar, açıklama ve karttaki satıra taşınır; arşivdeki satırın eski WhatsApp butonu geçerli ekstredeki aynı harcamaya uygulanır, yoksa `409`.
+**Önceki ekstre 48 saat saklanır** *(ek — #15, ekip onaylı)*: yeni ekstre geçerli ekstre olur, öncekinin `archivedAt`/`expiresAt` (48 saat sonra) alanları dolar ve süre dolunca satırlarıyla silinir. Mükellefin WhatsApp kararları (KKEG / fiş kayıp) aynı tarih, tutar, açıklama ve karttaki satıra taşınır; arşivdeki satırın eski WhatsApp butonu geçerli ekstredeki aynı harcamaya uygulanır, yoksa `409`.
 
-### `GET /api/statements?companyId=cmp_teknoyildiz` *(ek — #15 onayı bekliyor)*
+### `GET /api/statements?companyId=cmp_teknoyildiz` *(ek — #15, ekip onaylı)*
 ```json
 { "retentionHours": 48, "statement": { "id": "stm_…", "archivedAt": null, "…": "…" },
   "archivedStatements": [{ "id": "stm_…", "archivedAt": "2026-12-05T10:00:00Z", "expiresAt": "2026-12-07T10:00:00Z", "…": "…" }] }
 ```
 
-### `POST /api/statements/:statementId/restore` *(ek — #15 onayı bekliyor)*
+### `POST /api/statements/:statementId/restore` *(ek — #15, ekip onaylı)*
 Body: `{ "companyId": "cmp_teknoyildiz" }`. Arşivdeki ekstre yeniden geçerli olur, şu anki ekstre 48 saatliğine arşive geçer. Yanıt: `GET /api/reconciliation` ile aynı + `ok`, `message`. Süresi dolmuş / başka mükellefin ekstresi → `404`; zaten geçerli → `409`.
 
 ### `GET /api/reconciliation?companyId=cmp_teknoyildiz`
@@ -358,12 +359,12 @@ Body: `{ "companyId": "cmp_teknoyildiz" }`. Arşivdeki ekstre yeniden geçerli o
 }
 ```
 
-**İşlem nesnesinin ek alanları** *(#15 onayı bekliyor; eski istemciler kırılmaz)*:
+**İşlem nesnesinin ek alanları** *(#15, ekip onaylı; eski istemciler kırılmaz)*:
 - `transactionKind`: `"purchase"` (fiş gereken harcama) | `"bank_fee"` | `"cash_advance"` | `"refund"`
 - `installmentTotal`: taksitli işlemin toplam tutarı (ekstrede `3.750,00 TL'lik işlemin 3 / 3 taksidi` gibi yazıyorsa), yoksa `null`. Eşleştirmede fiş toplamıyla karşılaştırılır.
 - `summary.noReceiptNeeded`: `no_receipt_needed` satır sayısı.
 
-**Sonucun ek alanları** *(#15 onayı bekliyor)*: `statement` (geçerli ekstre, yukarıdaki biçim), `archivedStatements` (48 saat içinde geri alınabilenler) ve `receiptsWithoutTransaction`: şirket kartıyla ödenmiş, ekstre dönemindeki tarihte olduğu hâlde hiçbir satıra bağlanmamış fişler (`receiptId`, `merchantName`, `receiptDate`, `grandTotal`, `cardLast4`, `reason`).
+**Sonucun ek alanları** *(#15, ekip onaylı)*: `statement` (geçerli ekstre, yukarıdaki biçim), `archivedStatements` (48 saat içinde geri alınabilenler) ve `receiptsWithoutTransaction`: şirket kartıyla ödenmiş, ekstre dönemindeki tarihte olduğu hâlde hiçbir satıra bağlanmamış fişler (`receiptId`, `merchantName`, `receiptDate`, `grandTotal`, `cardLast4`, `reason`).
 
 **Eşleştirme kuralları** (deterministik): tutar birebir +50 (taksitte işlem toplamı +50, taksit × sayı +45), aynı gün +30 / ±3 gün +20, satıcı adı +20, fişteki kart ekstredekiyle aynı +10 (yalnız tutar tutarsa) / farklı −30; ≥80 `matched`, 50–79 `possible_match`. Bir fiş tek satıra bağlanır; atama toplam puanı en yüksek olacak biçimde seçilir.
 
@@ -376,11 +377,11 @@ Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönder
 ## 5. WhatsApp Business Webhook & Dahili Simülatör
 
 ### `GET /api/webhook/whatsapp` & `POST /api/webhook/whatsapp`
-*(ek — ekip onayı bekliyor)* Kurulum: [docs/whatsapp-kurulum.md](docs/whatsapp-kurulum.md). Giden mesaj Meta'dan "24 saat penceresi kapalı" (131047) hatası alırsa `WHATSAPP_TEMPLATE_NAME` şablonuyla (gövdede tek değişken) yeniden gönderilir; şablon tanımlı değilse mesaj `delivery: "failed"` ve açıklayıcı `deliveryError` ile kaydedilir.
+*(ek — ekip onaylı)* Kurulum: [docs/whatsapp-kurulum.md](docs/whatsapp-kurulum.md). Giden mesaj Meta'dan "24 saat penceresi kapalı" (131047) hatası alırsa `WHATSAPP_TEMPLATE_NAME` şablonuyla (gövdede tek değişken) yeniden gönderilir; şablon tanımlı değilse mesaj `delivery: "failed"` ve açıklayıcı `deliveryError` ile kaydedilir.
 
 Meta WhatsApp Cloud API resmi webhook doğrulama ve gelen mesaj/fotoğraf/buton işleyicisi.
 
-**Gelen belgeler** *(ek — ekip onayı bekliyor)*: `image` ve her `document` mesajı indirilir; tür içerikten belirlenir: fiş fotoğrafı / PDF fiş-fatura (yapay zekâ), e-Fatura XML / ZIP (yapay zekâsız) veya banka / kart ekstresi (Excel, CSV ya da ekstre ifadeleri geçen dijital PDF). Ekstre geçerli ekstre olur (öncekisi 48 saat saklanır) ve mükellefe "N harcamadan M tanesi eşleşti" özeti gider; eksik belgeleri mükellefe sormak müşavirin kararıdır.
+**Gelen belgeler** *(ek — ekip onaylı)*: `image` ve her `document` mesajı indirilir; tür içerikten belirlenir: fiş fotoğrafı / PDF fiş-fatura (yapay zekâ), e-Fatura XML / ZIP (yapay zekâsız) veya banka / kart ekstresi (Excel, CSV ya da ekstre ifadeleri geçen dijital PDF). Ekstre geçerli ekstre olur (öncekisi 48 saat saklanır) ve mükellefe "N harcamadan M tanesi eşleşti" özeti gider; eksik belgeleri mükellefe sormak müşavirin kararıdır.
 
 ### `GET /api/whatsapp/messages?companyId=cmp_teknoyildiz`
 Web arayüzündeki canlı WhatsApp Simülatörü / Mesaj Günlüğü için sohbet geçmişini döner:
@@ -411,10 +412,10 @@ delivery?: "sent" | "simulated" | "failed" | "received";
 // sent: WhatsApp Cloud API ile gönderildi · simulated: token yok veya simülatör, gerçek mesaj gitmedi
 // failed: Cloud API hata verdi (bkz. deliveryError) · received: mükelleften gerçek WhatsApp ile geldi
 deliveryError?: string | null;
-senderLabel?: string | null;   // ek — ekip onayı bekliyor: gelen mesajı gönderen numaranın etiketi ("Şoför")
+senderLabel?: string | null;   // ek — ekip onaylı: gelen mesajı gönderen numaranın etiketi ("Şoför")
 ```
 
-### `POST /api/whatsapp/simulate-document` *(ek — ekip onayı bekliyor)*
+### `POST /api/whatsapp/simulate-document` *(ek — ekip onaylı)*
 **Content-Type:** `multipart/form-data` — `companyId`, `file`, isteğe bağlı `senderPhone` (mükellefe tanımlı numaralardan biri).
 Simülatörden gönderilen dosya, gerçek WhatsApp'taki gibi içeriğine göre işlenir. Yanıt:
 ```ts
@@ -435,9 +436,9 @@ Mükellef (gerçek WhatsApp veya web simülatöründen) hızlı yanıt butonuna 
 
 ---
 
-## 5.1 Hatırlatma Önerileri *(ek — ekip onayı bekliyor)*
+## 5.1 Hatırlatma Önerileri *(ek — ekip onaylı)*
 
-### `GET /api/reminders?companyId=cmp_teknoyildiz` *(ek — ekip onayı bekliyor)*
+### `GET /api/reminders?companyId=cmp_teknoyildiz` *(ek — ekip onaylı)*
 `companyId` verilmezse tüm mükelleflerin önerileri döner. Sistem kurallarla önerir; **hiçbir hatırlatma kendiliğinden gönderilmez.**
 ```ts
 { kdvPeriod: string; kdvDueDate: string; suggestions: ReminderSuggestion[] }   // öncelik sırasıyla
@@ -459,7 +460,7 @@ interface ReminderSuggestion {
 ```
 Aynı tür hatırlatma gönderildikten sonra 3 gün önerilmez; tek satır için `request-via-whatsapp` ile istenen belge de bu süre içinde tekrar sorulmaz.
 
-### `POST /api/reminders/send` *(ek — ekip onayı bekliyor)*
+### `POST /api/reminders/send` *(ek — ekip onaylı)*
 **Request (JSON):** `{ "companyId": "cmp_teknoyildiz", "kind": "missing_receipts", "text": "isteğe bağlı, müşavirin düzelttiği metin (en çok 1000 karakter)" }`
 Mükellefin ana numarasına gönderir. Öneri artık geçerli değilse veya gönderilemiyorsa `409`. Gönderim başarısızsa (`ok: false`) kayıt düşülmez, öneri yeniden çıkar.
 Yanıt: `{ ok: boolean; message: WhatsappMessage; suggestions: ReminderSuggestion[] }` (bu mükellefin güncel önerileri)
@@ -470,12 +471,12 @@ Yanıt: `{ ok: boolean; message: WhatsappMessage; suggestions: ReminderSuggestio
 
 ### `GET /api/export?companyId=cmp_teknoyildiz&format=luca_csv`
 - `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv" | "excel_xlsx"`
-- `excel_xlsx` *(ek — ekip onayı bekliyor)*: büroya özel çalışma kitabı. Sayfalar: **Özet** (KDV oranına göre indirilebilir matrah ve indirilecek KDV, kategoriye göre tutar ve KKEG, durum sayıları), **Belgeler**, **Satırlar**, **Yevmiye** (yalnız Borç = Alacak denetiminden geçen belgeler; geçmeyenler dosyayı engellemez, Özet'te yazılır). İşletme defterinde de üretilir. Metin hücreleri formül olarak yorumlanmaz.
+- `excel_xlsx` *(ek — ekip onaylı)*: büroya özel çalışma kitabı. Sayfalar: **Özet** (KDV oranına göre indirilebilir matrah ve indirilecek KDV, kategoriye göre tutar ve KKEG, durum sayıları), **Belgeler**, **Satırlar**, **Yevmiye** (yalnız Borç = Alacak denetiminden geçen belgeler; geçmeyenler dosyayı engellemez, Özet'te yazılır). İşletme defterinde de üretilir. Metin hücreleri formül olarak yorumlanmaz.
 - Sadece `status === "approved"` (veya `includePreApproved=true`) fişlerin TDHP yevmiye satırlarını indirilebilir dosya (`Content-Disposition: attachment`) olarak döner.
 
 ---
 
-## 6.1 Büro, Kullanıcılar, Oturum ve Paketler *(ek — ekip onayı bekliyor)*
+## 6.1 Büro, Kullanıcılar, Oturum ve Paketler *(ek — ekip onaylı)*
 
 Kurulum başına tek büro vardır (yerel sunucu). Roller: `"owner"` (büro sahibi), `"smmm"` (mali müşavir), `"staff"` (eleman; belge yükler, mesajlaşır, **kesin karar veremez**).
 
@@ -548,7 +549,7 @@ Ek dışa aktarımlar (isteğe bağlı; `apps/api` varsa kullanır, yoksa yukar�
 export async function prepareReceiptDocument(bytes: Buffer): Promise<PreparedDocument>;
 // Yüklemedeki tüm fişler; ilk eleman analyzeReceiptWithCore'un döndüğü fiştir.
 export async function analyzeReceiptsWithCore(input: CoreAnalyzeInput, prepared?: PreparedDocument): Promise<ReceiptAnalysisResult[]>;
-// (ek — ekip onayı bekliyor) Mükellef özeti: yalnız metin; yanıttaki rakamlar facts ile denetlenir, denetimden geçmezse
+// (ek — ekip onaylı) Mükellef özeti: yalnız metin; yanıttaki rakamlar facts ile denetlenir, denetimden geçmezse
 // name === "SummaryRejectedError" olan hata atar.
 export async function writeCompanySummaryWithMuse(facts: unknown, onUsage?: (u: MuseUsage) => void): Promise<{ summary: string; nextSteps: string[] }>;
 ```

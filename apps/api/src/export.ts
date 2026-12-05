@@ -7,7 +7,7 @@ import { listReceipts } from "./repo";
 import type { CompanyProfile, DocumentType, JournalEntry, ReceiptStatus, StoredReceipt } from "./types";
 import { writeXlsx, type CellValue } from "./xlsxWriter";
 
-/** excel_xlsx: büroya özel çalışma kitabı (Özet, Belgeler, Satırlar, Yevmiye); ekip onayı bekliyor. */
+/** excel_xlsx: büroya özel çalışma kitabı (Özet, Belgeler, Satırlar, Yevmiye); ekip onaylı. */
 export const EXPORT_FORMATS = ["luca_csv", "logo_xml", "mikro_csv", "zirve_csv", "excel_xlsx"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 

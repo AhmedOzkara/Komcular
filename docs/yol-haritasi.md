@@ -1,6 +1,6 @@
 # Yol haritası (2026-12-05)
 
-Bu plan, ürün anlatımındaki ([pitch/urun-anlatimi.md](pitch/urun-anlatimi.md)) her iddianın demoda gerçekten çalışmasını ve müşavirin günlük işini kısaltan ekranların eklenmesini hedefler. Sözleşmeye (`API_CONTRACT.md`) eklenen alanlar "ekip onayı bekliyor" olarak işaretlenir.
+Bu plan, ürün anlatımındaki ([pitch/urun-anlatimi.md](pitch/urun-anlatimi.md)) her iddianın demoda gerçekten çalışmasını ve müşavirin günlük işini kısaltan ekranların eklenmesini hedefler. Sözleşmeye (`API_CONTRACT.md`) eklenen alanlar “(ek)” olarak işaretlenir; 2026-12-05 itibarıyla hepsi ekip tarafından onaylandı.
 
 Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 

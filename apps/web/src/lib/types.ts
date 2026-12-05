@@ -25,7 +25,7 @@ export type ReconciliationStatus =
   | "cash_100"
   | "resolved_kkeg"
   | "resolved_lost"
-  /** #15 onayı bekliyor: banka faizi/masrafı veya nakit avans; fiş aranmaz. */
+  /** #15, ekip onaylı: banka faizi/masrafı veya nakit avans; fiş aranmaz. */
   | "no_receipt_needed";
 
 export type ReceiptSource = "web_upload" | "whatsapp" | "whatsapp_simulator";
@@ -55,7 +55,7 @@ export interface CompanyCounts {
   missingStatements: number;
 }
 
-/** Mükellefe tanımlı WhatsApp numarası (ekip onayı bekliyor). */
+/** Mükellefe tanımlı WhatsApp numarası (ekip onaylı). */
 export interface WhatsappContact {
   phone: string;
   /** Kim kullanıyor: "Şoför", "Muhasebe sorumlusu"... */
@@ -70,7 +70,7 @@ export interface Company {
   naceDescription: string;
   ledgerType: LedgerType;
   whatsappPhone: string;
-  /** Ekip onayı bekliyor: ilk numara ana numaradır; hepsinden gelen belge bu mükellefe işlenir. */
+  /** Ekip onaylı: ilk numara ana numaradır; hepsinden gelen belge bu mükellefe işlenir. */
   whatsappPhones?: WhatsappContact[];
   companyCardLast4: string[];
   vehicles: Vehicle[];
@@ -137,7 +137,7 @@ export interface ReceiptAnalysisResult {
   accountantNote?: string | null;
   /** Backend ekstrası (sözleşmede yok): karar zamanı */
   decidedAt?: string | null;
-  /** Kararı veren kullanıcının adı (ekip onayı bekliyor). */
+  /** Kararı veren kullanıcının adı (ekip onaylı). */
   decidedBy?: string | null;
   /** Fişin nasıl okunduğu (#15 B). "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
   extractionMethod?: ExtractionMethod;
@@ -192,7 +192,7 @@ export interface ReceiptCorrectionRequest {
   accountantNote?: string;
 }
 
-/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */
+/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onaylı). */
 export type ExtractionMethod = "qr" | "ai" | "qr+ai" | "xml";
 
 export interface AiUsage {
@@ -214,7 +214,7 @@ export interface ReconciliationTransaction {
   amount: number;
   cardLast4: string | null;
   installmentInfo: string | null;
-  // #15 onayı bekliyor (backend gönderiyor; mock göndermeyebilir):
+  // #15, ekip onaylı (backend gönderiyor; mock göndermeyebilir):
   paymentType?: "company_card" | "personal_card" | "bank_transfer" | "cash";
   /** purchase: fiş gereken harcama · bank_fee: faiz/BSMV/kart ücreti · cash_advance: nakit avans/karttan havale */
   transactionKind?: "purchase" | "bank_fee" | "cash_advance" | "refund";
@@ -235,7 +235,7 @@ export interface ReconciliationSummary {
   noReceiptNeeded?: number;
 }
 
-/** #15 onayı bekliyor: yüklenen ekstre. Yenisi gelince eskisi 48 saat arşivde kalır ve geri alınabilir. */
+/** #15, ekip onaylı: yüklenen ekstre. Yenisi gelince eskisi 48 saat arşivde kalır ve geri alınabilir. */
 export interface StatementInfo {
   id: string;
   format: "csv" | "pdf" | "excel";
@@ -264,7 +264,7 @@ export interface ReceiptWithoutTransaction {
 export interface ReconciliationResult {
   summary: ReconciliationSummary;
   transactions: ReconciliationTransaction[];
-  // #15 onayı bekliyor (backend gönderir; mock göndermeyebilir):
+  // #15, ekip onaylı (backend gönderir; mock göndermeyebilir):
   statement?: StatementInfo | null;
   archivedStatements?: StatementInfo[];
   receiptsWithoutTransaction?: ReceiptWithoutTransaction[];
@@ -289,11 +289,11 @@ export interface WhatsappMessage {
   /** Gönderim durumu (#15 A). "failed" ise deliveryError nedenini anlatır. */
   delivery?: "sent" | "simulated" | "failed" | "received";
   deliveryError?: string | null;
-  /** Ekip onayı bekliyor: gelen mesajı gönderen numaranın etiketi ("Şoför"). */
+  /** Ekip onaylı: gelen mesajı gönderen numaranın etiketi ("Şoför"). */
   senderLabel?: string | null;
 }
 
-/** POST /api/whatsapp/simulate-document yanıtı (ekip onayı bekliyor). */
+/** POST /api/whatsapp/simulate-document yanıtı (ekip onaylı). */
 export interface SimulatedDocumentResult {
   ok: boolean;
   kind: "receipt" | "einvoice" | "statement" | "unsupported" | "failed";
@@ -338,7 +338,7 @@ export interface ExportedFile {
   blob: Blob;
 }
 
-// ---- Hatırlatma önerileri ve mükellef özeti (yol haritası 2.1 / 2.2; ekip onayı bekliyor) ----
+// ---- Hatırlatma önerileri ve mükellef özeti (yol haritası 2.1 / 2.2; ekip onaylı) ----
 
 export type ReminderKind = "missing_receipts" | "statement_missing" | "no_documents";
 
@@ -426,7 +426,7 @@ export interface CompanySummary {
   aiSummary: AiCompanySummary | null;
 }
 
-// ---- Büro, kullanıcılar ve paketler (yol haritası 3.1 / 3.3; ekip onayı bekliyor) ----
+// ---- Büro, kullanıcılar ve paketler (yol haritası 3.1 / 3.3; ekip onaylı) ----
 
 export type UserRole = "owner" | "smmm" | "staff";
 
@@ -490,7 +490,7 @@ export interface OfficeResponse {
   roleLabels: Record<UserRole, string>;
 }
 
-// ---- Kurulum: mükellef listesini içe alma ve öneriler (yol haritası 3.5; ekip onayı bekliyor) ----
+// ---- Kurulum: mükellef listesini içe alma ve öneriler (yol haritası 3.5; ekip onaylı) ----
 
 export interface CompanyImportRow {
   row: number;
