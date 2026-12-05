@@ -4,6 +4,7 @@ import { ArrowRight, Building2, Eye, FileX, OctagonX, Search, SearchX, ShieldChe
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useApp } from "@/components/app-provider";
+import { CompanyImportButton } from "@/components/company-import";
 import { RemindersCard } from "@/components/reminders-card";
 import { Button, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { UserAvatar } from "@/components/user-avatar";
@@ -50,6 +51,7 @@ export default function CompaniesPage() {
       <PageHeader
         title="Mükellefler"
         description={`${companies.length} mükellefinizin bu ayki durumu. En çok iş bekleyen en üstte; açmak için satıra tıklayın.`}
+        actions={<CompanyImportButton />}
       />
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

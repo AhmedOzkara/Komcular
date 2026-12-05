@@ -2273,3 +2273,95 @@ describe("büro: oturum, roller ve paketler", () => {
     await api("POST", "/api/demo/reset");
   });
 });
+
+// ---------------------------------------------------------------- mükellef listesini içe alma, kart / plaka önerileri (3.5)
+
+describe("kurulum: Excel'den mükellef içe alma ve öneriler", () => {
+  async function importFile(data: Buffer, name: string, dryRun: boolean, token?: string) {
+    const form = new FormData();
+    form.append("dryRun", String(dryRun));
+    form.append("file", new Blob([new Uint8Array(data)]), name);
+    const res = await fetch(`${baseUrl}/api/companies/import`, {
+      method: "POST",
+      body: form,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    return { status: res.status, json: (await res.json()) as any };
+  }
+
+  test("CSV: önizleme hiçbir şey yazmaz; kayıt yeni mükellef ekler, mevcut olanı günceller, hatalı satırları gerekçesiyle atlar", async () => {
+    await api("POST", "/api/demo/reset");
+    const tekno = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === "cmp_teknoyildiz");
+    const csv = [
+      "Unvan;VKN;NACE;Faaliyet;Defter türü;WhatsApp;Kart",
+      "Yeni Gıda Ltd.;1112223334;4711;Market;Bilanço;0532 555 11 22;**** 7788",
+      `${tekno.name};${tekno.vkn};;;;0532 555 99 00;`,
+      "VKN'siz Ltd.;;47.11;Market;Bilanço;;",
+      "Yeni Gıda Ltd.;1112223334;4711;Market;Bilanço;;",
+      "Garip Defter;2223334445;47.11;Market;xyz;;",
+      "NACE'siz Ltd.;3334445556;;;İşletme;;",
+      ";;;;;;",
+    ].join("\n");
+    const before = (await api("GET", "/api/companies")).json.companies.length;
+
+    const preview = await importFile(Buffer.from(csv, "utf8"), "liste.csv", true);
+    assert.equal(preview.status, 200, JSON.stringify(preview.json));
+    assert.equal(preview.json.dryRun, true);
+    assert.deepEqual([preview.json.created, preview.json.updated, preview.json.skipped], [1, 1, 4]);
+    assert.equal(preview.json.columns.vkn, "VKN");
+    const reasons = preview.json.rows.filter((r: any) => r.action === "skip").map((r: any) => r.reason).join(" | ");
+    assert.match(reasons, /VKN \/ TCKN yok/);
+    assert.match(reasons, /dosyada daha önce/);
+    assert.match(reasons, /ledgerType/);
+    assert.match(reasons, /naceCode/);
+    assert.equal((await api("GET", "/api/companies")).json.companies.length, before, "önizleme yazmaz");
+
+    const done = await importFile(Buffer.from(csv, "utf8"), "liste.csv", false);
+    assert.deepEqual([done.json.created, done.json.updated, done.json.skipped], [1, 1, 4]);
+    const companies = (await api("GET", "/api/companies")).json.companies;
+    const created = companies.find((c: any) => c.vkn === "1112223334");
+    assert.equal(created.naceCode, "47.11");
+    assert.equal(created.ledgerType, "bilanco");
+    assert.equal(created.whatsappPhone, "+905325551122");
+    assert.deepEqual(created.companyCardLast4, ["7788"]);
+    const updated = companies.find((c: any) => c.id === "cmp_teknoyildiz");
+    assert.deepEqual(updated.whatsappPhones.map((p: any) => p.phone), [...tekno.whatsappPhones.map((p: any) => p.phone), "+905325559900"], "eski numaralar korunur");
+  });
+
+  test("Excel (.xlsx) içe alınır; eleman içe alamaz; başlıksız dosya 400", async () => {
+    await api("POST", "/api/demo/reset");
+    const { writeXlsx } = await import("../src/xlsxWriter");
+    const xlsx = writeXlsx([
+      {
+        name: "Mükellefler",
+        columns: [{ header: "Mükellef Unvanı", width: 30 }, { header: "Vergi No", width: 12 }, { header: "NACE Kodu", width: 10 }, { header: "Defter", width: 10 }],
+        rows: [["Excel Örnek A.Ş.", "4445556667", "62.01", "Bilanço"]],
+      },
+    ]);
+    const res = await importFile(xlsx, "liste.xlsx", false);
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal(res.json.created, 1);
+    assert.ok((await api("GET", "/api/companies")).json.companies.some((c: any) => c.vkn === "4445556667"));
+
+    const staff = (await api("POST", "/api/auth/demo-login", { userId: "usr_3" })).json.token;
+    assert.equal((await importFile(xlsx, "liste.xlsx", true, staff)).status, 403);
+    assert.equal((await importFile(Buffer.from("a;b\n1;2"), "x.csv", true)).status, 400);
+    await api("POST", "/api/demo/reset");
+  });
+
+  test("öneriler: ekstrede görülen tanımsız kart ve fişte görülen kayıtsız plaka; eklenince listeden düşer", async () => {
+    await api("POST", "/api/demo/reset");
+    await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    const s = (await api("GET", "/api/companies/cmp_teknoyildiz/setup-suggestions")).json;
+    assert.ok(s.cards.length >= 1, JSON.stringify(s));
+    assert.ok(s.plates.length >= 1, JSON.stringify(s));
+    const card = s.cards[0].last4;
+    const plate = s.plates[0].plate;
+    await api("POST", "/api/companies", { id: "cmp_teknoyildiz", companyCardLast4: [card], vehicles: [{ plate, vehicleType: "binek" }] });
+    const after = (await api("GET", "/api/companies/cmp_teknoyildiz/setup-suggestions")).json;
+    assert.ok(!after.cards.some((c: any) => c.last4 === card));
+    assert.ok(!after.plates.some((p: any) => p.plate === plate));
+    assert.equal((await api("GET", "/api/companies/cmp_yok/setup-suggestions")).status, 404);
+    await api("POST", "/api/demo/reset");
+  });
+});

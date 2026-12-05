@@ -13,6 +13,8 @@ import { mockServer } from "./mock/server";
 import type { MockScenarioKey } from "./mock/seed";
 import type {
   AiCompanySummary,
+  CompanyImportResult,
+  SetupSuggestions,
   MeResponse,
   OfficeInfo,
   OfficeResponse,
@@ -252,6 +254,21 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ companyIds }),
     })).user;
+  },
+
+  /** POST /api/companies/import — dryRun=true önizler, false kaydeder. */
+  async importCompanies(file: File, dryRun: boolean): Promise<CompanyImportResult> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const form = new FormData();
+    form.append("dryRun", String(dryRun));
+    form.append("file", file);
+    return request("/api/companies/import", { method: "POST", body: form });
+  },
+
+  /** GET /api/companies/:id/setup-suggestions */
+  getSetupSuggestions(companyId: string): Promise<SetupSuggestions> {
+    if (USE_MOCK) return Promise.reject(MOCK_UNSUPPORTED);
+    return request(`/api/companies/${encodeURIComponent(companyId)}/setup-suggestions`);
   },
 
   /** GET /api/companies/:id/summary — rakamlar koddan; kayıtlı yapay zekâ özeti varsa onunla. */

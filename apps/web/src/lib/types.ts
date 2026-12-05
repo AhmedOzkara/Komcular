@@ -444,3 +444,28 @@ export interface OfficeResponse {
   me: OfficeUser;
   roleLabels: Record<UserRole, string>;
 }
+
+// ---- Kurulum: mükellef listesini içe alma ve öneriler (yol haritası 3.5; ekip onayı bekliyor) ----
+
+export interface CompanyImportRow {
+  row: number;
+  name: string;
+  vkn: string;
+  action: "create" | "update" | "skip";
+  reason: string | null;
+  companyId: string | null;
+}
+
+export interface CompanyImportResult {
+  dryRun: boolean;
+  created: number;
+  updated: number;
+  skipped: number;
+  rows: CompanyImportRow[];
+  columns: Record<string, string>;
+}
+
+export interface SetupSuggestions {
+  cards: Array<{ last4: string; transactions: number; total: number }>;
+  plates: Array<{ plate: string; receipts: number; lastMerchant: string | null }>;
+}

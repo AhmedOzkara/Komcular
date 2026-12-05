@@ -4,6 +4,7 @@ import { config } from "./config";
 import { errorHandler, notFoundHandler } from "./http";
 import { authMiddleware } from "./office";
 import { companiesRouter } from "./routes/companies";
+import { companyImportRouter } from "./routes/companyImport";
 import { exportRouter } from "./routes/export";
 import { authRouter, officeRouter } from "./routes/office";
 import { receiptsRouter } from "./routes/receipts";
@@ -56,6 +57,7 @@ export function createApp(): express.Express {
   app.use("/api/auth", authRouter);
   app.use("/api", officeRouter); // /api/plans, /api/office/*
   app.use("/api", systemRouter);
+  app.use("/api/companies", companyImportRouter); // /import, /:id/setup-suggestions
   app.use("/api/companies", companiesRouter);
   app.use("/api/receipts", receiptsRouter);
   app.use("/api", reconciliationRouter); // /api/statements/upload, /api/reconciliation

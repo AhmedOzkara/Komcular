@@ -39,7 +39,24 @@ companiesRouter.post("/:id/summary/ai", async (req, res) => {
 companiesRouter.post("/", (req, res) => {
   const body = req.body;
   if (!body || typeof body !== "object" || Array.isArray(body)) throw badRequest("JSON gövde bekleniyor.");
-  const input = parseCompanyInput(body as Record<string, unknown>);
+  const result = upsertCompany(body as Record<string, unknown>);
+  res.status(result.created ? 201 : 200).json({ company: result.company });
+});
+
+export interface UpsertResult {
+  created: boolean;
+  /** dryRun'da null. */
+  company: ReturnType<typeof getCompany> | null;
+  companyId: string | null;
+  name: string;
+}
+
+/**
+ * POST /api/companies ve Excel'den içe alma için ortak: aynı id / VKN varsa günceller, yoksa ekler. dryRun=true iken
+ * yalnız doğrular, hiçbir şey yazmaz. Hatada HttpError atar.
+ */
+export function upsertCompany(body: Record<string, unknown>, opts: { dryRun?: boolean } = {}): UpsertResult {
+  const input = parseCompanyInput(body);
 
   const byId = input.id ? getCompanyProfile(input.id) : undefined;
   const byVkn = input.vkn ? findCompanyByVkn(input.vkn) : undefined;
@@ -50,7 +67,7 @@ companiesRouter.post("/", (req, res) => {
 
   if (existing) {
     if (input.vkn && input.vkn !== existing.vkn) throw badRequest("Kayıtlı mükellefin VKN'si değiştirilemez.");
-    updateCompany({
+    const next: CompanyProfile = {
       ...existing,
       name: input.name ?? existing.name,
       naceCode: input.naceCode ?? existing.naceCode,
@@ -59,13 +76,14 @@ companiesRouter.post("/", (req, res) => {
       ...mergePhones(existing, input),
       companyCardLast4: [...new Set([...existing.companyCardLast4, ...(input.companyCardLast4 ?? [])])],
       vehicles: mergeVehicles(existing.vehicles, input.vehicles ?? []),
-    });
-    res.json({ company: getCompany(existing.id) });
-    return;
+    };
+    if (opts.dryRun) return { created: false, company: null, companyId: existing.id, name: next.name };
+    updateCompany(next);
+    return { created: false, company: getCompany(existing.id), companyId: existing.id, name: next.name };
   }
 
   if (input.id) throw new HttpError(404, `Güncellenecek mükellef bulunamadı: ${input.id}`);
-  assertCompanyCapacity();
+  if (!opts.dryRun) assertCompanyCapacity();
   const missing = (["name", "vkn", "naceCode", "ledgerType"] as const).filter((k) => !input[k]);
   if (missing.length) throw badRequest(`Yeni mükellef için zorunlu alanlar eksik: ${missing.join(", ")}`);
 
@@ -80,9 +98,10 @@ companiesRouter.post("/", (req, res) => {
     companyCardLast4: [...new Set(input.companyCardLast4 ?? [])],
     vehicles: mergeVehicles([], input.vehicles ?? []),
   };
+  if (opts.dryRun) return { created: true, company: null, companyId: null, name: profile.name };
   createCompany(profile);
-  res.status(201).json({ company: getCompany(profile.id) });
-});
+  return { created: true, company: getCompany(profile.id), companyId: profile.id, name: profile.name };
+}
 
 // ---------------------------------------------------------------- doğrulama
 
