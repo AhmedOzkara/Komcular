@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { USE_MOCK, api } from "@/lib/api";
 import { useApp } from "../app-provider";
-import { CEKIM_KEY, SCENES, type Director, type FocusOptions, type Query } from "./scenes";
+import { CEKIM_KEY, SCENES, SUNUM_SCENES, type Director, type FocusOptions, type Query } from "./scenes";
 
 /**
  * Çekim modu (demo videosu): uygulama ekran boyunda bir sahneye konur; kamera (CSS transform) sahnede kutulara
@@ -317,7 +317,7 @@ export function CekimStage({ children }: { children: ReactNode }) {
       document.documentElement.dataset.cekim = "hazirlik";
       paintCursor(0);
       for (const id of plan.scenes) {
-        const scene = SCENES.find((s) => s.id === id);
+        const scene = [...SUNUM_SCENES, ...SCENES].find((s) => s.id === id);
         if (scene) await scene.run(director);
       }
       await wide(1400);

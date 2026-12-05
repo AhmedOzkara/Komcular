@@ -4,7 +4,7 @@ import { Clapperboard, Film, Play } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { LogoMark, Wordmark } from "@/components/logo";
 import { Button } from "@/components/ui";
-import { CEKIM_KEY, SCENES } from "@/components/cekim/scenes";
+import { CEKIM_KEY, SCENES, SUNUM_SCENES } from "@/components/cekim/scenes";
 import { USE_MOCK } from "@/lib/api";
 
 /**
@@ -15,6 +15,7 @@ import { USE_MOCK } from "@/lib/api";
 export default function CekimPage() {
   const router = useRouter();
   const total = SCENES.reduce((n, s) => n + s.seconds, 0);
+  const sunum = SUNUM_SCENES.reduce((n, s) => n + s.seconds, 0);
 
   function play(ids: string[]) {
     window.sessionStorage.setItem(CEKIM_KEY, JSON.stringify({ scenes: ids }));
@@ -57,8 +58,27 @@ export default function CekimPage() {
           </p>
         )}
 
+        <section className="mt-8 rounded-xl border border-altin-300 bg-altin-50 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-lacivert-950">Sunum filmi (≈ {sunum} sn)</h2>
+              <p className="text-sm text-gri-700">Pitch&apos;teki tek demo anı: bütün MVP kısa kısa. Konuşma metni sunumdaki Demo slaytının notlarında.</p>
+            </div>
+            <Button icon={Film} disabled={!USE_MOCK} onClick={() => play(SUNUM_SCENES.map((s) => s.id))}>
+              Sunum filmini oynat
+            </Button>
+          </div>
+          <ol className="mt-3 grid gap-1 text-sm text-gri-700 sm:grid-cols-2">
+            {SUNUM_SCENES.map((s, i) => (
+              <li key={s.id}>
+                {i + 1}. {s.title} · ≈ {s.seconds} sn
+              </li>
+            ))}
+          </ol>
+        </section>
+
         <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-lacivert-950">Sahneler</h2>
+          <h2 className="text-lg font-semibold text-lacivert-950">Uzun sahneler</h2>
           <Button icon={Film} disabled={!USE_MOCK} onClick={() => play(SCENES.map((s) => s.id))}>
             Hepsini art arda oynat (≈ {Math.round(total / 10) * 10} sn)
           </Button>

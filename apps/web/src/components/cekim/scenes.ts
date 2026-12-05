@@ -267,3 +267,109 @@ export const SCENES: Scene[] = [
     },
   },
 ];
+
+/**
+ * Sunum filmi (≈ 85 sn): pitch'te tek demo anı. Sahneler kısa tutuldu; konuşma metni filmdeki görüntülere göre
+ * yazıldığı için süreleri değiştirirseniz sunumdaki konuşma notlarını da güncelleyin.
+ */
+export const SUNUM_SCENES: Scene[] = [
+  {
+    id: "s-panel",
+    title: "Panel: bütün mükellefler tek ekranda",
+    slide: "Demo",
+    seconds: 10,
+    async run(d) {
+      await d.start("/mukellefler");
+      await d.wait(300);
+      await d.focus([tour("ozet-onay"), tour("ozet-eksik")], { zoom: 1.7, dur: 1100, hold: 1700 });
+      await d.focus(tour("mukellef-tablosu"), { zoom: 1.6, dur: 1000, hold: 1300 });
+      await d.click(rowWith("TeknoYıldız", tour("mukellef-tablosu")));
+      await d.waitPath("/panel");
+      await d.wide(700);
+      await d.focus(tour("kdv-isleri"), { zoom: 1.9, dur: 1000, hold: 1500 });
+    },
+  },
+  {
+    id: "s-whatsapp-arac",
+    title: "WhatsApp'tan fiş → binek araç %70 / %30",
+    slide: "Demo",
+    seconds: 26,
+    async run(d) {
+      await d.start("/whatsapp");
+      await d.select(`${tour("wa-demo-ayarlari")} select`, "vehicle_fuel");
+      await d.focus(tour("wa-telefon"), { zoom: 1.35, dur: 1000, hold: 300 });
+      const file = await fuelReceipt(d.company());
+      await d.hover('[aria-label="Belge ekle"]');
+      await d.attach(`${tour("wa-telefon")} input[type=file]`, file);
+      await d.wait(600);
+      await d.click('[aria-label="Gönder"]');
+      await d.focus(PHONE_CHAT, { zoom: 1.8, dur: 1000 });
+      await d.find(byText("Fişi incele"), 20000);
+      await d.wait(500);
+      await d.focus(PHONE_CHAT, { zoom: 1.8, dur: 700, hold: 2600 });
+      await d.wide(900);
+      await d.click(byText("Fişi incele"));
+      await d.waitPath("/fisler");
+      await d.wait(900);
+      await d.focus(cekim("fis-bilgi"), { zoom: 2, dur: 1100, hold: 1700 });
+      await d.focus(cekim("fis-ayrim"), { zoom: 1.9, dur: 1100, hold: 2200, optional: true });
+      await expand(d, cekim("fis-kayit"));
+      await d.focus(cekim("fis-kayit"), { zoom: 1.8, dur: 1000, hold: 2000 });
+    },
+  },
+  {
+    id: "s-kkeg",
+    title: "Restoran fişi: alkollü içecek KKEG'ye",
+    slide: "Demo",
+    seconds: 13,
+    async run(d) {
+      await d.start("/fisler?id=rcp_1002");
+      await d.wait(300);
+      await d.focus(cekim("fis-foto"), { zoom: 1.9, dur: 1000, hold: 1400 });
+      await d.focus(cekim("fis-kalemler"), { zoom: 1.8, dur: 1000, hold: 1000 });
+      await d.focus(cekim("fis-kkeg-satiri"), { zoom: 2.6, dur: 1000, hold: 2000, optional: true });
+      await d.focus(cekim("fis-ayrim"), { zoom: 1.9, dur: 1000, hold: 1800, optional: true });
+    },
+  },
+  {
+    id: "s-ekstre",
+    title: "Ekstre: fişi olmayan harcamayı mükellefe sor",
+    slide: "Demo",
+    seconds: 24,
+    async run(d) {
+      await d.start("/mutabakat");
+      await d.click(byText("Örnek ekstre yükle"));
+      await d.find(tour("ekstre-kutulari"), 12000);
+      await d.wait(300);
+      await d.focus(tour("ekstre-kutulari"), { zoom: 1.8, dur: 1000, hold: 1800 });
+      await d.click(byText("Fişi yok", tour("ekstre-kutulari")));
+      const zara = rowWith("ZARA", tour("ekstre-listesi"));
+      await d.focus(zara, { zoom: 2.1, dur: 1000, hold: 900 });
+      await d.click(() => {
+        const row = zara();
+        return row ? Array.from(row.querySelectorAll("button")).find((b) => (b.textContent ?? "").includes("WhatsApp")) ?? null : null;
+      });
+      await d.wait(900);
+      await d.wide(800);
+      await d.go("/whatsapp");
+      await d.focus(PHONE_CHAT, { zoom: 1.8, dur: 1100, hold: 3200 });
+    },
+  },
+  {
+    id: "s-aktarim",
+    title: "Onaylananlar muhasebe programına",
+    slide: "Demo",
+    seconds: 12,
+    async run(d) {
+      await d.start("/aktarim");
+      await d.focus(tour("aktarim-programlar"), { zoom: 1.6, dur: 1000, hold: 600 });
+      await d.hover(byText("Luca", tour("aktarim-programlar"), "button, a, label, [role=radio], div"));
+      await d.wait(700);
+      await expand(d, cekim("aktarim-onizleme"));
+      await d.wait(300);
+      await d.focus(cekim("aktarim-onizleme"), { zoom: 1.6, dur: 1100, hold: 2400 });
+      await d.wide(1300);
+      await d.wait(600);
+    },
+  },
+];
