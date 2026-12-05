@@ -63,7 +63,6 @@ function stubMuse(context: TestContext, receipt: unknown, retry = false) {
     const call = calls++;
     if (typeof receipt === "function") return receipt(call);
     if (receipt instanceof Response) return receipt;
-    if (retry && call === 1) return new Response(null, { status: 202, headers: { "NVCF-REQID": "test-request" } });
     const content = retry && call === 0 ? "{invalid JSON" : `\`\`\`json\n${JSON.stringify(receipt)}\n\`\`\``;
     return Response.json({ choices: [{ message: { content } }] });
   });
@@ -84,17 +83,13 @@ function assertJournal(result: ReceiptAnalysisResult, expected: Array<[string, n
 test("normal fiş: satır okuma, JSON yeniden denemesi, nakit ve ön onay", async (context) => {
   const requests = stubMuse(context, { ...normal, subtotal: null }, true);
   const result = await analyze();
-  assert.equal(requests.mock.callCount(), 3);
+  assert.equal(requests.mock.callCount(), 2);
   const [url, options] = requests.mock.calls[0].arguments;
   assert.ok(options);
-  assert.equal(String(url), "https://integrate.api.nvidia.com/v1/chat/completions");
+  assert.equal(String(url), "https://openrouter.ai/api/v1/chat/completions");
   assert.equal(new Headers(options.headers).get("Authorization"), "Bearer local-test-token");
   assert.ok(options.signal);
-  const [pollUrl, pollOptions] = requests.mock.calls[2].arguments;
-  assert.ok(pollOptions);
-  assert.equal(String(pollUrl), "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/test-request");
-  assert.equal(pollOptions.method, "GET");
-  assert.equal(pollOptions.signal, requests.mock.calls[1].arguments[1]?.signal);
+  assert.equal(requests.mock.calls[1].arguments[1]?.signal, options.signal, "yeniden deneme aynı zaman sınırını paylaşır");
   const payload = JSON.parse(String(options.body));
   assert.equal(payload.model, "meta/muse-glimmer-30b");
   assert.equal(payload.temperature, 0);
@@ -494,7 +489,7 @@ test("OpenRouter 400 hatası: kısa sağlayıcı mesajı gösterilir, tekrar den
   assert.equal(calls.mock.callCount(), 1);
 });
 
-test("NVIDIA HTTP hatası: hata ayrıntısı HTTP durumuyla gösterilir", async (context) => {
+test("Sağlayıcı HTTP hatası: hata ayrıntısı HTTP durumuyla gösterilir", async (context) => {
   stubMuse(context, Response.json({ detail: "Function not found" }, { status: 404 }));
   await assert.rejects(analyze(), /HTTP 404.*Function not found/);
 });
@@ -518,17 +513,6 @@ test("Muse üç 503 sonrasında sağlayıcı ayrıntısını içeren hata döner
   }));
   await assert.rejects(analyze(), /HTTP 503.*Service temporarily unavailable/);
   assert.equal(calls.mock.callCount(), 3);
-});
-
-test("NVIDIA bekleyen isteğin geçici sorgu hatasından sonra aynı iş sorgulanır", async (context) => {
-  const calls = stubMuse(context, (call: number) => {
-    if (call === 0) return new Response(null, { status: 202, headers: { "NVCF-REQID": "same-job" } });
-    if (call === 1) return new Response(null, { status: 503, headers: { "Retry-After": "0" } });
-    return Response.json({ choices: [{ message: { content: JSON.stringify(normal) } }] });
-  });
-  assert.equal((await analyze()).status, "pre_approved");
-  assert.deepEqual(calls.mock.calls.map(({ arguments: args }) => args[1]?.method), ["POST", "GET", "GET"]);
-  assert.equal(String(calls.mock.calls[2].arguments[0]), String(calls.mock.calls[1].arguments[0]));
 });
 
 test("Retry-After istek süresini aşarsa yeni çağrı yapılmaz", async (context) => {

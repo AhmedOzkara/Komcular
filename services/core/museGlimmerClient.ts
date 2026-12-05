@@ -6,7 +6,8 @@ import { receiptExtractionPrompt } from "./prompts/receiptExtraction.ts";
 import { documentTypes, lineCategories, paymentMethods } from "./types.ts";
 import type { CoreAnalyzeInput, ExtractedLine, ExtractedReceipt } from "./types.ts";
 
-const DEFAULT_API_URL = "https://integrate.api.nvidia.com/v1";
+// Sağlayıcı: OpenRouter (OpenAI uyumlu). Yerel sunucuda çalıştırmak için MUSE_GLIMMER_API_URL değiştirilir.
+const DEFAULT_API_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL = "meta/muse-glimmer-30b";
 // Uzun fişlerde Muse Glimmer yanıtı 25 saniyeyi aşabiliyor (gerçek fiş ölçümü: medyan ~12 sn, uzun fişlerde 25 sn üstü).
 const TIMEOUT_MS = 45_000;
@@ -192,23 +193,6 @@ function shortProviderError(body: string, key: string) {
   return sanitized.length > 240 ? `${sanitized.slice(0, 239)}…` : sanitized;
 }
 
-function pollNvidia(requestId: string, authorization: string, signal: AbortSignal) {
-  const url = `https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/${requestId}`;
-  return fetch(url, { method: "GET", headers: { Authorization: authorization }, signal, redirect: "error" });
-}
-
-async function waitForCompletion(response: Response, requestId: string | null, authorization: string, signal: AbortSignal) {
-  while (response.status === 202) {
-    if (!requestId) {
-      throw new Error("Muse Glimmer isteği henüz tamamlanmadı ve durum adresi belirlenemedi.");
-    }
-    await response.body?.cancel();
-    await delay(250, undefined, { signal });
-    response = await pollNvidia(requestId, authorization, signal);
-  }
-  return response;
-}
-
 function retryAfterMs(header: string | null, fallbackMs: number) {
   const value = header?.trim();
   if (!value) return fallbackMs;
@@ -255,7 +239,6 @@ export async function extractReceiptsWithMuseGlimmer(
   });
   if (images.length === 0) throw new Error("Okunacak görsel yok.");
   const { model, key, url } = museSettings();
-  const nvidia = url.origin === "https://integrate.api.nvidia.com";
   const openRouter = url.origin === "https://openrouter.ai";
   const authorization = `Bearer ${key}`;
   const body = JSON.stringify({
@@ -263,7 +246,6 @@ export async function extractReceiptsWithMuseGlimmer(
     temperature: 0,
     // Akıl yürütme token'ları da bu sınırdan harcanır; uzun market fişlerinde 4096 token JSON bitmeden tükeniyordu.
     max_tokens: 8192,
-    ...(nvidia && model === DEFAULT_MODEL ? { chat_template_kwargs: { reasoning_strength: "low" } } : {}),
     messages: [
       { role: "system", content: receiptExtractionPrompt },
       { role: "user", content: [
@@ -280,24 +262,18 @@ export async function extractReceiptsWithMuseGlimmer(
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let transientRetries = 0;
   let retriedInvalidJson = false;
-  let requestId: string | null = null;
   let requestStartedAt = startedAt;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      if (!requestId) requestStartedAt = performance.now();
-      const submitted: Response = requestId ? await pollNvidia(requestId, authorization, signal) : await fetch(url, {
+      requestStartedAt = performance.now();
+      const response: Response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: authorization },
         body,
         signal,
         redirect: "error",
       });
-      if (submitted.status === 202 && nvidia && requestId === null) {
-        const id: string | null = submitted.headers.get("NVCF-REQID");
-        if (id && /^[\w-]+$/.test(id)) requestId = id;
-      }
-      const response = await waitForCompletion(submitted, requestId, authorization, signal);
       if (!response.ok) {
         let waitExceedsDeadline = false;
         if (attempt < MAX_ATTEMPTS && RETRYABLE_STATUS.has(response.status)) {
@@ -314,7 +290,6 @@ export async function extractReceiptsWithMuseGlimmer(
         const message = `Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`;
         throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi ${TIMEOUT_MS / 1000} saniyelik istek sınırını aşıyor.` : message);
       }
-      requestId = null;
       const completion = await response.json().catch(() => null) as ChatCompletion | null;
       signal.throwIfAborted();
       const cost = completion?.usage?.cost;

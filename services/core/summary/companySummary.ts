@@ -100,7 +100,6 @@ export async function writeCompanySummaryWithMuse(facts: unknown, onUsage?: (usa
     temperature: 0,
     // Muse Glimmer önce akıl yürütür; o token'lar da bu sınırdan düşer (1200 token'da yanıt boş kalıyordu).
     max_tokens: 4096,
-    ...(url.origin === "https://integrate.api.nvidia.com" ? { chat_template_kwargs: { reasoning_strength: "low" } } : {}),
     ...(url.origin === "https://openrouter.ai" ? { reasoning: { effort: "low", exclude: true } } : {}),
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
