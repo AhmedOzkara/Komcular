@@ -16,7 +16,12 @@ export interface ExportFile {
   contentType: string;
   body: Buffer;
   voucherCount: number;
+  /** skipUnbalanced=true iken Borç = Alacak denetiminden geçemediği için dosyaya alınmayan fişler. */
+  skipped: Array<{ id: string; problem: string }>;
 }
+
+/** 422 makine kodu: dosya, denetimden geçmeyen fiş(ler) yüzünden üretilmedi; istemci atlayarak indirmeyi önerebilir. */
+export const EXPORT_UNBALANCED = "EXPORT_UNBALANCED";
 
 interface Voucher {
   receipt: StoredReceipt;
@@ -234,6 +239,7 @@ export function renderExport(
   format: ExportFormat,
   receipts: StoredReceipt[],
   generatedAt: Date = new Date(),
+  options: { skipUnbalanced?: boolean } = {},
 ): ExportFile {
   if (format === "logo_xml" && company.ledgerType === "isletme") {
     throw new HttpError(
@@ -253,20 +259,26 @@ export function renderExport(
       contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       body: renderExcel(company, receipts, generatedAt).body,
       voucherCount: receipts.length,
+      skipped: [],
     };
   }
 
   const problems = receipts
     .map((r) => ({ id: r.id, problem: voucherProblem(r, company) }))
     .filter((p): p is { id: string; problem: string } => p.problem !== null);
-  if (problems.length > 0) {
+  // Varsayılan: tek sorunlu fiş bile dosyayı durdurur (onaylı fiş habersizce defterden düşmesin).
+  // skipUnbalanced=true: müşavir bilerek seçerse sorunlu fişler atlanır, kalanlarla dosya üretilir.
+  if (problems.length > 0 && (!options.skipUnbalanced || problems.length === receipts.length)) {
     throw new HttpError(
       422,
       `Borç = Alacak denetimi geçilemedi, dosya üretilmedi: ${problems.map((p) => `${p.id} (${p.problem})`).join("; ")}`,
+      EXPORT_UNBALANCED,
     );
   }
+  const skippedIds = new Set(problems.map((p) => p.id));
 
   const vouchers = receipts
+    .filter((r) => !skippedIds.has(r.id))
     .map(toVoucher)
     .sort((a, b) => a.isoDate.localeCompare(b.isoDate) || a.receipt.id.localeCompare(b.receipt.id, "en", { numeric: true }));
 
@@ -280,6 +292,7 @@ export function renderExport(
       contentType: "application/xml; charset=utf-8",
       body: Buffer.from(renderLogoXml(vouchers), "utf8"),
       voucherCount: vouchers.length,
+      skipped: problems,
     };
   }
   return {
@@ -287,6 +300,7 @@ export function renderExport(
     contentType: "text/csv; charset=utf-8",
     body: Buffer.from(renderCsv(vouchers, CSV_LAYOUTS[format]), "utf8"),
     voucherCount: vouchers.length,
+    skipped: problems,
   };
 }
 
@@ -294,10 +308,11 @@ export function renderExport(
 export function buildExport(
   company: CompanyProfile,
   format: ExportFormat,
-  options: { includePreApproved: boolean },
+  options: { includePreApproved: boolean; skipUnbalanced?: boolean },
 ): ExportFile {
   const statuses: ReceiptStatus[] = options.includePreApproved ? ["approved", "pre_approved"] : ["approved"];
-  return renderExport(company, format, listReceipts({ companyId: company.id, statuses, excludeOriginallyInvalid: true }));
+  const receipts = listReceipts({ companyId: company.id, statuses, excludeOriginallyInvalid: true });
+  return renderExport(company, format, receipts, new Date(), { skipUnbalanced: options.skipUnbalanced });
 }
 
 // ---------------------------------------------------------------- Excel (büroya özel çalışma kitabı)

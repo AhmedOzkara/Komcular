@@ -26,7 +26,7 @@ export function createApp(): express.Express {
   app.use(
     cors({
       origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
-      exposedHeaders: ["Content-Disposition"], // fetch ile indirilen export dosyasının adı okunabilsin
+      exposedHeaders: ["Content-Disposition", "X-Export-Skipped-Count", "X-Export-Skipped-Ids"], // fetch ile indirilen dosyanın adı ve atlanan fişler okunabilsin
     }),
   );
   app.use(
