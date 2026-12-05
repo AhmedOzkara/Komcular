@@ -217,7 +217,7 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     assert.match(r.id, /^rcp_\d+$/, "kimliği backend verir (core'un UUID'si değil)");
     assert.equal(r.companyId, "cmp_teknoyildiz");
     assert.equal(r.source, "web_upload");
-    assert.equal(r.imageUrl, `/uploads/${r.id}.png`);
+    assert.match(r.imageUrl, new RegExp(`^/uploads/${r.id}_[0-9a-f]{32}\\.png$`));
     assert.match(r.imageHash, /^[a-f0-9]{64}$/);
     assert.equal(r.status, "pre_approved");
     assert.equal(r.deductibleExpense, 1050);

@@ -1,4 +1,4 @@
-import { config } from "./config";
+import { config, isWhatsAppConfigured } from "./config";
 import { createApp } from "./app";
 import { initCoreAdapter } from "./core/adapter";
 import { ensureSeeded } from "./db";
@@ -37,6 +37,9 @@ async function main() {
     const problem = adapter === "core" ? museConfigProblem() : null;
     if (problem) {
       console.warn(`[api] UYARI: ${problem}; fiş analizleri 502 dönecek. .env'i doldurun veya CORE_MODE=mock ile başlatın.`);
+    }
+    if (isWhatsAppConfigured() && !config.whatsapp.appSecret) {
+      console.warn("[api] UYARI: WHATSAPP_APP_SECRET boş; imzası doğrulanamayan webhook istekleri 401 ile reddedilecek.");
     }
   });
 }

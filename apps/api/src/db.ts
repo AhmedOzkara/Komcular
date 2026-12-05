@@ -420,7 +420,8 @@ function seedDemoData(): void {
   }
 }
 
-const UPLOADED_FILE = /^rcp_\d+\.(jpg|png|webp)$/;
+/** Yüklenen fiş görselleri ve önizlemeleri: rcp_1024_<rastgele>.jpg (eski kayıtlarda rcp_1024.jpg). */
+const UPLOADED_FILE = /^rcp_\d+(_[0-9a-f]+)?\.(jpg|jpeg|png|webp|heic|pdf|svg)$/;
 
 function clearUploads(): void {
   if (!fs.existsSync(config.uploadsDir)) return;

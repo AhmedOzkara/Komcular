@@ -37,6 +37,7 @@ import type {
   ReconciliationResult,
   ReminderKind,
   RemindersResponse,
+  RequestViaWhatsappResponse,
   SendReminderResponse,
   SimulatedDocumentResult,
   WhatsappAction,
@@ -53,6 +54,8 @@ export class ApiError extends Error {
     public status: number,
     /** Backend bu ucu henüz sunmuyor (404 "Endpoint bulunamadı" / Express "Cannot GET"). */
     public endpointMissing = false,
+    /** Backend'in makine kodu (ör. "EXPORT_UNBALANCED"); mesaj ayrıştırmadan hatayı tanımak için. */
+    public code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -83,7 +86,8 @@ function toApiError(res: Response, text: string, init?: RequestInit, path = ""):
     const route = `${init?.method ?? "GET"} ${path.split("?")[0]}`;
     return new ApiError(`Bu özellik backend'de henüz hazır değil (${route}).`, 404, true);
   }
-  return new ApiError(message, res.status);
+  const code = body && typeof body === "object" && "code" in body && typeof body.code === "string" ? body.code : undefined;
+  return new ApiError(message, res.status, false, code);
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
@@ -386,7 +390,7 @@ export const api = {
   },
 
   /** POST /api/reconciliation/:txId/request-via-whatsapp */
-  requestViaWhatsapp(txId: string): Promise<OkResponse> {
+  requestViaWhatsapp(txId: string): Promise<RequestViaWhatsappResponse> {
     if (USE_MOCK) return wrapMock(mockServer.requestViaWhatsapp(txId));
     return request(`/api/reconciliation/${encodeURIComponent(txId)}/request-via-whatsapp`, { method: "POST" });
   },
@@ -420,14 +424,24 @@ export const api = {
     return request("/api/whatsapp/simulate-button", jsonBody("POST", input));
   },
 
-  /** GET /api/export?companyId=...&format=...(&includePreApproved=true) → indirilebilir dosya */
-  async exportFile(companyId: string, format: ExportFormat, includePreApproved = false): Promise<ExportedFile> {
+  /**
+   * GET /api/export?companyId=...&format=...(&includePreApproved=true)(&period=2026-12)(&skipUnbalanced=true) → dosya.
+   * skipUnbalanced: Borç = Alacak denetiminden geçemeyen belgeler atlanır (yalnız müşavir bilerek seçerse).
+   */
+  async exportFile(
+    companyId: string,
+    format: ExportFormat,
+    includePreApproved = false,
+    options: { period?: string | null; skipUnbalanced?: boolean } = {},
+  ): Promise<ExportedFile> {
     if (USE_MOCK && format === "excel_xlsx") {
       throw new ApiError("Demo (mock) modunda Excel çalışma kitabı üretilmez; gerçek API ile çalışır.", 400);
     }
-    if (USE_MOCK) return wrapMock(mockServer.exportFile(companyId, format, includePreApproved));
+    if (USE_MOCK) return wrapMock(mockServer.exportFile(companyId, format, includePreApproved, options.period));
     const qs = new URLSearchParams({ companyId, format });
     if (includePreApproved) qs.set("includePreApproved", "true");
+    if (options.period) qs.set("period", options.period);
+    if (options.skipUnbalanced) qs.set("skipUnbalanced", "true");
     const path = `/api/export?${qs.toString()}`;
     const res = await send(path);
     if (!res.ok) throw toApiError(res, await res.text(), undefined, path);
@@ -435,6 +449,7 @@ export const api = {
     return {
       filename: filenameFromDisposition(res.headers.get("Content-Disposition"), `${format}_${companyId}.${ext}`),
       blob: await res.blob(),
+      skippedCount: Number(res.headers.get("X-Export-Skipped-Count")) || 0,
     };
   },
 };
@@ -445,6 +460,18 @@ export function resolveImageUrl(url: string | null | undefined): string | null {
   if (/^(data:|blob:|https?:)/i.test(url)) return url;
   if (USE_MOCK) return null;
   return `${API_URL}${url.startsWith("/") ? "" : "/"}${url}`;
+}
+
+/**
+ * Mükellefe giden mesajın gönderim durumu, bildirimde gösterilecek biçimde. Cloud API hata verdiyse (failed) mesaj
+ * mükellefe ulaşmamıştır: başarı gibi gösterilmez.
+ */
+export function deliveryOutcome(message: WhatsappMessage | undefined): { failed: boolean; note: string } {
+  if (message?.delivery === "failed") {
+    return { failed: true, note: `WhatsApp mesajı iletilemedi${message.deliveryError ? `: ${message.deliveryError}` : "."}` };
+  }
+  if (message?.delivery === "simulated") return { failed: false, note: "Deneme modu: mesaj simülatöre yazıldı, gerçek WhatsApp mesajı gitmedi." };
+  return { failed: false, note: "Mesaj mükellefin WhatsApp'ına gönderildi." };
 }
 
 /** Tarayıcıda dosya indirmeyi başlatır. */

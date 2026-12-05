@@ -197,7 +197,7 @@ receiptsRouter.patch("/:id/fields", async (req, res) => {
         mimeType: "",
         imageHash: previous.imageHash,
         company: toCoreCompany(company),
-        existingFingerprints: fingerprintsFor(company.id).filter((f) => f.receiptId !== previous.id),
+        existingFingerprints: fingerprintsFor(company.id, { beforeReceiptId: previous.id }),
       },
       analysis as ReceiptAnalysisResult,
       correction,

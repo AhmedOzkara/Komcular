@@ -126,6 +126,11 @@ const TINY_PNG = Buffer.from(
 let pngCounter = 0;
 const uniquePng = () => Buffer.concat([TINY_PNG, Buffer.from(`uniq-${Date.now()}-${pngCounter++}`)]);
 
+/** Kayıtlı büro varken POST /api/demo/reset 409 döner; testler veritabanını doğrudan sıfırlar. */
+async function resetDatabase() {
+  (await import("../src/db.js")).resetDemoData();
+}
+
 async function api(method: string, url: string, body?: unknown) {
   const res = await fetch(baseUrl + url, {
     method,
@@ -277,7 +282,8 @@ describe("fiş analizi", () => {
     assert.match(json.id, /^rcp_\d+$/);
     assert.equal(json.companyId, "cmp_teknoyildiz");
     assert.equal(json.source, "whatsapp");
-    assert.equal(json.imageUrl, `/uploads/${json.id}.png`);
+    assert.match(json.imageUrl, new RegExp(`^/uploads/${json.id}_[0-9a-f]{32}\\.png$`), "ad tahmin edilemez");
+    assert.equal((await fetch(`${baseUrl}/uploads/${json.id}.png`)).status, 404, "sıralı kimlikle görsel bulunamaz");
     assert.match(json.imageHash, /^[0-9a-f]{64}$/);
     assert.equal(json.status, "pre_approved");
     assert.equal(json.plateDetected, "34 TKN 01");
@@ -775,6 +781,23 @@ describe("ekstre mutabakatı", () => {
     });
   }
 
+  test("CSV: '+' işaretli satır ve işaretsiz yazılmış kart ödemesi harcama sayılmaz", async () => {
+    const csv = [
+      "date,description,amount,cardLast4,installmentInfo,paymentType",
+      "2026-12-01,MIGROS KADIKOY,100.00,4821,,company_card",
+      "2026-12-02,A101 MAGAZA,250.00,4821,,company_card",
+      "2026-12-05,ODEME - TESEKKURLER,+5000.00,4821,,company_card",
+      "2026-12-06,KART BORC ODEME,5000.00,4821,,company_card",
+    ].join("\n");
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", csv);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.deepEqual(json.transactions.map((t: any) => t.description), ["MIGROS KADIKOY", "A101 MAGAZA"]);
+    assert.equal(json.skipped.length, 2);
+    // Yalnız ödeme satırı olan dosyada işlenecek harcama yoktur.
+    const onlyPayment = await uploadCsv("cmp_teknoyildiz", ["date,description,amount", "2026-12-05,ODEME - TESEKKURLER,+5000.00"].join("\n"));
+    assert.equal(onlyPayment.status, 400, JSON.stringify(onlyPayment.json));
+  });
+
   test("Excel: bankaların .xls adıyla verdiği HTML tablo ve Excel 2003 XML okunur; bozuk Excel anlaşılır 415", async () => {
     const html =
       "<html><head><meta charset='utf-8'><style>td{color:red}</style></head><body><table>" +
@@ -1046,6 +1069,22 @@ describe("whatsapp", () => {
     assert.equal(bad.status, 403);
     assert.equal(((await bad.json()) as any).error, true);
     assert.equal((await fetch(`${baseUrl}/api/webhook/whatsapp?hub.challenge=1`)).status, 403);
+  });
+
+  test("POST webhook: yanlış imza 401; WhatsApp bağlıyken App Secret boşsa imzasız istek de 401", async () => {
+    assert.equal((await postWebhook({ object: "whatsapp_business_account", entry: [] }, "yanlis_secret")).status, 401);
+    const { config } = await import("../src/config.js");
+    config.whatsapp.appSecret = "";
+    try {
+      const res = await fetch(`${baseUrl}/api/webhook/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ object: "whatsapp_business_account", entry: [] }),
+      });
+      assert.equal(res.status, 401);
+    } finally {
+      config.whatsapp.appSecret = WA_APP_SECRET;
+    }
   });
 
   test("GET /api/whatsapp/messages: seed fişlerinin sohbet geçmişi", async () => {
@@ -1626,6 +1665,18 @@ describe("muhasebe aktarımı", () => {
       const res = await download(url);
       assert.equal(res.status, code, url);
       assert.equal(JSON.parse(res.text).error, true);
+    }
+  });
+
+  test("period=YYYY-AA: yalnız o ayın belgeleri aktarılır; geçersiz dönem 400, belgesiz dönem 422", async () => {
+    const all = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv");
+    const december = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv&period=2026-12");
+    assert.equal(december.status, 200);
+    assert.equal(parseExportCsv(december.text).length, parseExportCsv(all.text).length, "seed fişlerinin hepsi Aralık 2026");
+    const november = await download("/api/export?companyId=cmp_teknoyildiz&format=luca_csv&period=2026-11");
+    assert.equal(november.status, 422);
+    for (const bad of ["2026-13", "2026-1", "aralik"]) {
+      assert.equal((await download(`/api/export?companyId=cmp_teknoyildiz&format=luca_csv&period=${bad}`)).status, 400, bad);
     }
   });
 });
@@ -2284,19 +2335,22 @@ describe("büro: oturum, roller ve paketler", () => {
     assert.equal((await as(owner, "GET", "/api/auth/me")).json.user.name, "Ali Veli");
     assert.equal((await api("POST", "/api/auth/demo-login", { userId: reg.json.user.id })).status, 403, "şifreli profil seçilemez");
 
-    // Deneme paketi 3 kullanıcılık; kayıtla 4 oldu → yeni kullanıcı için büro paketi gerekir.
-    const full = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
+    // 3 örnek profil deneme turu için kalır ama kayıttan sonra paketin kullanıcı sınırına sayılmaz.
+    assert.equal((await as(owner, "GET", "/api/office")).json.office.usage.users, 1);
+    const added = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
+    assert.equal(added.status, 201, JSON.stringify(added.json));
+    assert.equal((await as(owner, "POST", "/api/office/users", { name: "Deniz Ak", email: "deniz@deneme.test", role: "smmm" })).status, 201);
+    // Deneme paketi 3 kullanıcılık: sahip + 2 kullanıcı ile doldu.
+    const full = await as(owner, "POST", "/api/office/users", { name: "Efe Er", email: "efe@deneme.test", role: "staff" });
     assert.equal(full.status, 409);
     assert.match(full.json.message, /paket/i);
-    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "solo_25" })).status, 409, "4 kullanıcı solo pakete sığmaz");
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "solo_25" })).status, 409, "3 kullanıcı solo pakete sığmaz");
     assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "office_plus" })).status, 409, "görüşmeyle");
     assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "yok" })).status, 400);
     const plan = await as(owner, "POST", "/api/office/plan", { planId: "office_5" });
     assert.equal(plan.json.office.plan.id, "office_5");
     assert.equal(plan.json.office.trialEndsAt, null);
 
-    const added = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
-    assert.equal(added.status, 201, JSON.stringify(added.json));
     assert.ok(added.json.temporaryPassword.length >= 10);
     assert.equal((await as(owner, "POST", "/api/office/users", { name: "Can 2", email: "can@deneme.test" })).status, 409, "aynı e-posta");
     const can = (await api("POST", "/api/auth/login", { email: "can@deneme.test", password: added.json.temporaryPassword })).json.token;
@@ -2307,7 +2361,7 @@ describe("büro: oturum, roller ve paketler", () => {
     assert.deepEqual(assigned.json.user.companyIds, ["cmp_marmara"]);
     assert.equal((await as(owner, "PUT", `/api/office/users/${added.json.user.id}/companies`, { companyIds: ["cmp_yok"] })).status, 400);
     const office = (await as(owner, "GET", "/api/office")).json;
-    assert.equal(office.users.length, 5);
+    assert.equal(office.users.length, 6);
     assert.equal(office.users[0].role, "owner");
     assert.ok(office.users.every((u: any) => !("password_hash" in u) && !("passwordHash" in u)));
     assert.deepEqual(office.users.find((u: any) => u.id === "usr_2").companyIds, ["cmp_bogazici", "cmp_marmara"]);
@@ -2319,7 +2373,19 @@ describe("büro: oturum, roller ve paketler", () => {
     const plans = (await api("GET", "/api/plans")).json;
     assert.ok(plans.plans.some((p: any) => p.kind === "solo") && plans.plans.some((p: any) => p.kind === "office"));
     assert.match(plans.priceNote, /anket/);
-    await api("POST", "/api/demo/reset");
+
+    // Kayıtlı büroda örnek veriler sıfırlanamaz: gerçek mükellefler ve sahibin hesabı silinirdi.
+    const reset = await as(owner, "POST", "/api/demo/reset");
+    assert.equal(reset.status, 409);
+    assert.equal((await api("POST", "/api/auth/login", { email: "ali@deneme.test", password: "guclu-sifre-1" })).status, 200, "hesap duruyor");
+    await resetDatabase();
+  });
+
+  test("örnekleri sıfırlama: eleman 403; deneme modunda büro sahibi sıfırlayabilir", async () => {
+    await resetDatabase();
+    const staff = (await api("POST", "/api/auth/demo-login", { userId: "usr_3" })).json.token;
+    assert.equal((await as(staff, "POST", "/api/demo/reset")).status, 403);
+    assert.equal((await api("POST", "/api/demo/reset")).status, 200, "token yoksa örnek büro sahibi");
   });
 
   test("AUTH_MODE=required: oturumsuz istek 401; sağlık, paketler ve webhook açık; örnek profiller kapalı", async () => {
@@ -2337,10 +2403,11 @@ describe("büro: oturum, roller ve paketler", () => {
       assert.equal(me.user, null);
       assert.deepEqual(me.demoProfiles, []);
       assert.equal((await as(reg.json.token, "GET", "/api/companies")).status, 200);
+      assert.equal((await as(reg.json.token, "POST", "/api/demo/reset")).status, 409, "kayıtlı büroda sıfırlama yok");
     } finally {
       delete process.env.AUTH_MODE;
     }
-    await api("POST", "/api/demo/reset");
+    await resetDatabase();
   });
 });
 
@@ -2471,6 +2538,26 @@ describe("müşavir düzeltmesi: PATCH /api/receipts/:id/fields", () => {
     assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, { plateDetected: "34 TKN 02" })).status, 409);
     const undone = await api("POST", `/api/receipts/${fis.id}/undo-decision`);
     assert.equal(undone.json.plateDetected, "34 TKN 01", "geri alma düzeltmeyi silmez");
+  });
+
+  test("düzeltilen orijinal fiş, sonradan yüklenen kopyasının mükerreri sayılmaz; kopya mükerrer kalır", async () => {
+    const data = uniquePng();
+    const original = (await analyze({ companyId: "cmp_teknoyildiz" }, { data, name: "kayitsiz-plaka.png" })).json;
+    const copy = (await analyze({ companyId: "cmp_teknoyildiz" }, { data, name: "kayitsiz-plaka.png" })).json;
+    assert.ok(flagCodes(copy).includes("DUPLICATE_RECEIPT"), "ikinci yükleme mükerrer");
+    assert.ok(!flagCodes(original).includes("DUPLICATE_RECEIPT"));
+
+    const fixed = await api("PATCH", `/api/receipts/${original.id}/fields`, { plateDetected: "34 TKN 01" });
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.json));
+    assert.notEqual(fixed.json.status, "invalid");
+    assert.ok(!flagCodes(fixed.json).includes("DUPLICATE_RECEIPT"), "orijinal kendi kopyasının mükerreri değildir");
+    const approved = await api("PATCH", `/api/receipts/${original.id}/decision`, { decision: "approved", overrideKkeg: false, accountantNote: "" });
+    assert.equal(approved.status, 200, JSON.stringify(approved.json));
+    await api("POST", `/api/receipts/${original.id}/undo-decision`);
+
+    const copyFixed = await api("PATCH", `/api/receipts/${copy.id}/fields`, { plateDetected: "34 TKN 01" });
+    assert.equal(copyFixed.status, 200, JSON.stringify(copyFixed.json));
+    assert.ok(flagCodes(copyFixed.json).includes("DUPLICATE_RECEIPT"), "kopya düzeltilse de mükerrer kalır");
   });
 
   test("okunamayan fiş tarih ve satırlarla düzeltilince geçerli olur; toplamlar satırlardan kodla hesaplanır", async () => {

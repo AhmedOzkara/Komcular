@@ -34,7 +34,7 @@ import {
   validateImage,
 } from "@/components/receipts/receipt-uploader";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
-import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
+import { USE_MOCK, api, deliveryOutcome, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
 import { cn, formatDate, formatPhone, formatTL, formatTime } from "@/lib/format";
 import { RECEIPT_STATUS } from "@/lib/labels";
@@ -199,7 +199,9 @@ export default function WhatsappPage() {
   async function ask(txId: string) {
     setAsking(txId);
     try {
-      await api.requestViaWhatsapp(txId);
+      const res = await api.requestViaWhatsapp(txId);
+      const outcome = deliveryOutcome(res.message);
+      if (outcome.failed) toast({ tone: "error", title: "Mesaj mükellefe ulaşmadı", description: outcome.note });
       refresh();
     } catch (e) {
       toast({ tone: "error", title: "Mesaj gönderilemedi", description: errorText(e) });

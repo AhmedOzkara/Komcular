@@ -38,7 +38,8 @@ export function createApp(): express.Express {
     }),
   );
 
-  // Yüklenen fiş görselleri (/uploads/rcp_1001.jpg) ve seed örnek görseli (/assets/...)
+  // Yüklenen fiş görselleri (/uploads/rcp_1001_<rastgele>.jpg; ad tahmin edilemez, bkz. repo.createReceipt) ve seed
+  // örnek görseli (/assets/...). <img> etiketi oturum başlığı gönderemediği için burada oturum istenmez.
   app.use(
     "/uploads",
     express.static(config.uploadsDir, {

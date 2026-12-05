@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { Badge, Card, CardHeader, EmptyState, ErrorBanner, Spinner, PageHeader } from "@/components/ui";
-import { api, errorText, saveFile } from "@/lib/api";
+import { ApiError, api, errorText, saveFile } from "@/lib/api";
+import { periodLabel } from "@/lib/company";
 import { cn, formatDate, formatTL, round2 } from "@/lib/format";
 import { CATEGORY_LABEL, EXPORT_FORMATS, labelOf } from "@/lib/labels";
 import type { ExportFormat } from "@/lib/types";
@@ -15,6 +16,8 @@ export default function ExportPage() {
   const { company, version, toast } = useApp();
   const companyId = company?.id ?? null;
   const [includePreApproved, setIncludePreApproved] = useState(false);
+  /** "" = tüm dönemler; "2026-12" = yalnız o ayın belgeleri (aynı belgeyi programa iki kez aktarmamak için). */
+  const [period, setPeriod] = useState("");
   const [downloading, setDownloading] = useState<ExportFormat | null>(null);
   const receiptsQuery = useApiData(companyId, () => api.getReceipts(companyId!, "all"), { version });
 
@@ -23,7 +26,10 @@ export default function ExportPage() {
   const receipts = receiptsQuery.data ?? [];
   const approved = receipts.filter((r) => r.status === "approved");
   const preApproved = receipts.filter((r) => r.status === "pre_approved");
-  const selected = [...approved, ...(includePreApproved ? preApproved : [])].sort((a, b) => a.receiptDate.localeCompare(b.receiptDate));
+  const months = [...new Set([...approved, ...preApproved].map((r) => (r.receiptDate ?? "").slice(0, 7)).filter(Boolean))].sort().reverse();
+  const selected = [...approved, ...(includePreApproved ? preApproved : [])]
+    .filter((r) => !period || (r.receiptDate ?? "").startsWith(`${period}-`))
+    .sort((a, b) => (a.receiptDate ?? "").localeCompare(b.receiptDate ?? ""));
   const bilanco = company.ledgerType === "bilanco";
   const lines = selected.flatMap((r) => r.journalEntries.map((e) => ({ receipt: r, entry: e })));
   const totalDebit = round2(lines.reduce((s, l) => s + l.entry.debit, 0));
@@ -36,15 +42,31 @@ export default function ExportPage() {
     gross: round2(selected.reduce((s, r) => s + r.grandTotal, 0)),
   };
 
-  async function download(format: ExportFormat) {
+  async function download(format: ExportFormat, skipUnbalanced = false) {
     if (!companyId) return;
     setDownloading(format);
     try {
-      const file = await api.exportFile(companyId, format, includePreApproved);
+      const file = await api.exportFile(companyId, format, includePreApproved, { period: period || null, skipUnbalanced });
       saveFile(file);
-      toast({ tone: "success", title: `${file.filename} indirildi`, description: `${selected.length} belge aktarıldı.` });
+      const skipped = file.skippedCount ?? 0;
+      toast(
+        skipped > 0
+          ? {
+              tone: "warning",
+              title: `${file.filename} indirildi`,
+              description: `${selected.length - skipped} belge aktarıldı; borç ve alacağı tutmayan ${skipped} belge dosyaya alınmadı. Onları fiş ekranından düzeltin.`,
+            }
+          : { tone: "success", title: `${file.filename} indirildi`, description: `${selected.length} belge aktarıldı.` },
+      );
     } catch (e) {
-      toast({ tone: "error", title: "Aktarım dosyası oluşturulamadı", description: errorText(e) });
+      // Tek bir dengesiz belge dosyayı durdurur; müşavir isterse o belgeler atlanarak dosya alınabilir.
+      const unbalanced = e instanceof ApiError && e.code === "EXPORT_UNBALANCED" && !skipUnbalanced;
+      toast({
+        tone: "error",
+        title: "Aktarım dosyası oluşturulamadı",
+        description: errorText(e),
+        ...(unbalanced && { duration: 15_000, action: { label: "Sorunlu belgeleri atlayarak indir", onClick: () => void download(format, true) } }),
+      });
     } finally {
       setDownloading(null);
     }
@@ -90,6 +112,24 @@ export default function ExportPage() {
               <p className="text-sm text-gri-700">
                 Bunun <strong className="tabular">{formatTL(totals.kkeg)}</strong> kadarı gider yazılamaz (KKEG).
               </p>
+            )}
+            {months.length > 0 && (
+              <label className="flex flex-wrap items-center gap-3 text-[15px] text-lacivert-950">
+                <span className="font-semibold">Dönem</span>
+                <select
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value)}
+                  className="h-10 rounded-lg border border-gri-300 bg-white px-3 text-[15px]"
+                >
+                  <option value="">Tüm dönemler</option>
+                  {months.map((m) => (
+                    <option key={m} value={m}>
+                      {periodLabel(m)}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-sm text-gri-600">Aynı belgeyi programa iki kez aktarmamak için ay seçin.</span>
+              </label>
             )}
             <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-gri-50 px-4 py-3 ring-1 ring-inset ring-gri-200">
               <input

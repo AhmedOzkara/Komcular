@@ -161,10 +161,20 @@ function ConnectionStatus({ className }: { className?: string }) {
 
 function Topbar({ onSearch }: { onSearch: () => void }) {
   const pathname = usePathname();
-  const { companies, company, setCompanyId, refresh, toast } = useApp();
+  const { companies, company, setCompanyId, refresh, toast, me } = useApp();
   const [resetting, setResetting] = useState(false);
+  // Örnekleri sıfırlamak tüm mükellefleri, belgeleri ve kullanıcıları siler: yalnız deneme (örnek profil) modunda ve
+  // karar yetkisi olan profilde gösterilir. Kayıtlı büroda backend de reddeder (409).
+  const canReset = USE_MOCK || !me || (me.isDemo && me.role !== "staff");
 
   async function handleReset() {
+    if (
+      !window.confirm(
+        "Tüm mükellefler, belgeler, ekstreler ve mesajlar silinip 3 örnek mükellefe dönülecek. Bu işlem geri alınamaz. Devam edilsin mi?",
+      )
+    ) {
+      return;
+    }
     setResetting(true);
     try {
       const res = await api.resetDemo();
@@ -213,17 +223,19 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
           <kbd className="hidden rounded border border-gri-200 bg-gri-50 px-1.5 text-xs font-medium text-gri-600 md:inline">Ctrl K</kbd>
         </button>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={RotateCcw}
-          loading={resetting}
-          onClick={handleReset}
-          title="Örnek mükellefleri ve kayıtları ilk haline getirir"
-          aria-label="Örnekleri sıfırla"
-        >
-          <span className="hidden sm:inline">Örnekleri sıfırla</span>
-        </Button>
+        {canReset && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={RotateCcw}
+            loading={resetting}
+            onClick={handleReset}
+            title="Örnek mükellefleri ve kayıtları ilk haline getirir"
+            aria-label="Örnekleri sıfırla"
+          >
+            <span className="hidden sm:inline">Örnekleri sıfırla</span>
+          </Button>
+        )}
         <TourTarget id="kullanici-menusu">
           <UserMenu />
         </TourTarget>

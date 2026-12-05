@@ -68,10 +68,10 @@ function parseAmount(raw: string): number | null {
 function formOf(r: ReceiptAnalysisResult): FormState {
   return {
     documentType: r.documentType,
-    merchantName: r.merchantName,
-    merchantVkn: r.merchantVkn,
-    receiptNo: r.receiptNo,
-    receiptDate: r.receiptDate,
+    merchantName: r.merchantName ?? "",
+    merchantVkn: r.merchantVkn ?? "",
+    receiptNo: r.receiptNo ?? "",
+    receiptDate: r.receiptDate ?? "",
     plateDetected: r.plateDetected ?? "",
     paymentMethod: r.paymentMethod,
     cardLast4: r.cardLast4 ?? "",

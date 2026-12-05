@@ -48,6 +48,7 @@ Jüri demosundan önce veritabanını 3 hazır şirket ve temiz örnek kayıtlar
 ```json
 { "ok": true, "message": "Demo veritabanı sıfırlandı." }
 ```
+*(ek — ekip onaylı)* Eleman (`staff`) çağırırsa `403`. Kurulumda şifreyle kayıtlı bir büro varsa `409` (gerçek mükellefler ve hesap silinmesin diye sıfırlama kapalıdır; arayüz düğmeyi yalnız demo profilinde gösterir).
 
 ---
 
@@ -152,7 +153,7 @@ Yanıt: `{ aiSummary: { ... yukarıdaki gibi ... }, cached: boolean }`
   "id": "rcp_1001",
   "companyId": "cmp_teknoyildiz",
   "source": "whatsapp",
-  "imageUrl": "/uploads/rcp_1001.jpg",
+  "imageUrl": "/uploads/rcp_1001_<32 hex>.jpg",
   "imageHash": "sha256_ornek_hash",
   "status": "pre_approved",
   "documentType": "okc_fisi",
@@ -371,6 +372,7 @@ Body: `{ "companyId": "cmp_teknoyildiz" }`. Arşivdeki ekstre yeniden geçerli o
 ### `POST /api/reconciliation/:txId/request-via-whatsapp`
 Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönderir:
 - Butonlar: `["Fatura Yükle", "Şahsi Harcama / KKEG", "Fiş Kayıp"]`
+- Yanıt *(ek — ekip onaylı)*: `{ "ok": true, "message": WhatsappMessage }`. Mesajın `delivery` alanı `"sent"` (Meta'ya iletildi), `"simulated"` (WhatsApp bağlı değil) ya da `"failed"` (`deliveryError` ile) olur; arayüz `failed` durumunda "mesaj mükellefe ulaşmadı" uyarısı gösterir.
 
 ---
 
@@ -380,6 +382,8 @@ Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönder
 *(ek — ekip onaylı)* Kurulum: [docs/whatsapp-kurulum.md](docs/whatsapp-kurulum.md). Giden mesaj Meta'dan "24 saat penceresi kapalı" (131047) hatası alırsa `WHATSAPP_TEMPLATE_NAME` şablonuyla (gövdede tek değişken) yeniden gönderilir; şablon tanımlı değilse mesaj `delivery: "failed"` ve açıklayıcı `deliveryError` ile kaydedilir.
 
 Meta WhatsApp Cloud API resmi webhook doğrulama ve gelen mesaj/fotoğraf/buton işleyicisi.
+
+**İmza** *(ek — ekip onaylı)*: `WHATSAPP_APP_SECRET` doluysa `X-Hub-Signature-256` doğrulanır, tutmazsa `401`. WhatsApp bağlıyken (`WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID`) secret boşsa POST istekleri `401` ile reddedilir; imzasız istek yalnız WhatsApp bağlı değilken (yerel geliştirme) kabul edilir.
 
 **Gelen belgeler** *(ek — ekip onaylı)*: `image` ve her `document` mesajı indirilir; tür içerikten belirlenir: fiş fotoğrafı / PDF fiş-fatura (yapay zekâ), e-Fatura XML / ZIP (yapay zekâsız) veya banka / kart ekstresi (Excel, CSV ya da ekstre ifadeleri geçen dijital PDF). Ekstre geçerli ekstre olur (öncekisi 48 saat saklanır) ve mükellefe "N harcamadan M tanesi eşleşti" özeti gider; eksik belgeleri mükellefe sormak müşavirin kararıdır.
 
@@ -473,6 +477,8 @@ Yanıt: `{ ok: boolean; message: WhatsappMessage; suggestions: ReminderSuggestio
 - `format`: `"luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv" | "excel_xlsx"`
 - `excel_xlsx` *(ek — ekip onaylı)*: büroya özel çalışma kitabı. Sayfalar: **Özet** (KDV oranına göre indirilebilir matrah ve indirilecek KDV, kategoriye göre tutar ve KKEG, durum sayıları), **Belgeler**, **Satırlar**, **Yevmiye** (yalnız Borç = Alacak denetiminden geçen belgeler; geçmeyenler dosyayı engellemez, Özet'te yazılır). İşletme defterinde de üretilir. Metin hücreleri formül olarak yorumlanmaz.
 - Sadece `status === "approved"` (veya `includePreApproved=true`) fişlerin TDHP yevmiye satırlarını indirilebilir dosya (`Content-Disposition: attachment`) olarak döner.
+- `period=YYYY-AA` *(ek — ekip onaylı; isteğe bağlı)*: yalnız o ayın belgeleri aktarılır (belge tarihi yoksa yükleme tarihi). Verilmezse tüm dönemler. Geçersiz biçim `400`; o ayda aktarılacak belge yoksa `422`.
+- Borç = Alacak denetiminden geçmeyen belge dosyayı durdurur: `422 { error, message, code: "EXPORT_UNBALANCED" }` *(ek — ekip onaylı)*. `skipUnbalanced=true` ile bu belgeler atlanır ve atlanan sayısı `X-Export-Skipped-Count` başlığında döner.
 
 ---
 
@@ -489,6 +495,7 @@ interface OfficeUser { id: string; name: string; email: string; role: "owner" | 
 interface Plan { id: "trial" | "solo_25" | "solo_75" | "solo_150" | "office_5" | "office_plus"; kind: "trial" | "solo" | "office"; name: string; description: string; maxUsers: number; maxCompanies: number; monthlyPriceTl: number | null; contactUs: boolean; features: string[] }
 interface OfficeInfo { name: string; plan: Plan; trialEndsAt: string | null; usage: { users: number; companies: number }; authMode: "optional" | "required" }
 ```
+*(ek — ekip onaylı)* Büro şifreyle kaydedildikten sonra şifresiz demo profilleri `usage.users` ve kullanıcı sınırına sayılmaz.
 `monthlyPriceTl` KDV hariç aylık fiyattır; deneme ve "iletişime geçin" paketinde `null`.
 
 | Uç | Açıklama |

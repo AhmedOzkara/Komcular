@@ -369,10 +369,15 @@ export function verifyWebhookChallenge(query: Record<string, unknown>): string |
   return safeEqual(token, verifyToken) ? challenge : null;
 }
 
-/** WHATSAPP_APP_SECRET tanımlıysa X-Hub-Signature-256 (ham gövdenin HMAC-SHA256'sı) doğrulanır. */
+/**
+ * WHATSAPP_APP_SECRET tanımlıysa X-Hub-Signature-256 (ham gövdenin HMAC-SHA256'sı) doğrulanır.
+ * Gerçek WhatsApp bağlıyken secret boşsa istek reddedilir: aksi hâlde herkes sahte "fiş geldi"
+ * bildirimi gönderip mükellef adına belge yükletebilir ve bizim numaradan yanıt attırabilirdi.
+ * Yalnız WhatsApp yapılandırılmamışken (yerel geliştirme / simülasyon) imzasız istek kabul edilir.
+ */
 export function verifyWebhookSignature(rawBody: Buffer | undefined, signatureHeader: string | undefined): boolean {
   const secret = config.whatsapp.appSecret;
-  if (!secret) return true;
+  if (!secret) return !isWhatsAppConfigured();
   if (!rawBody || !signatureHeader?.startsWith("sha256=")) return false;
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   return safeEqual(signatureHeader.slice("sha256=".length), expected);
