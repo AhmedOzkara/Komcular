@@ -13,7 +13,7 @@ import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
 import { NewReceiptWatcher } from "./new-receipt-watcher";
 import { Button, ErrorBanner, Spinner } from "./ui";
-import { TourGuide, TourTarget } from "./tour";
+import { TourGuide, TourTarget, resetTourSeen } from "./tour";
 import { UserMenu } from "./user-avatar";
 
 interface NavItem {
@@ -168,6 +168,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
     setResetting(true);
     try {
       const res = await api.resetDemo();
+      resetTourSeen();
       toast({ tone: "success", title: res.message ?? "Örnek veriler sıfırlandı.", description: "3 örnek mükellef ve kayıtları yeniden yüklendi." });
       refresh();
     } catch (e) {
