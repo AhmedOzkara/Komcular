@@ -451,11 +451,10 @@ export interface OfficeUser {
 
 export interface Plan {
   id: string;
-  kind: "trial" | "solo" | "office";
   name: string;
   description: string;
-  maxUsers: number;
-  maxCompanies: number;
+  /** null: sınırsız (Kurumsal). Kullanıcı sınırı hiçbir pakette yok. */
+  maxCompanies: number | null;
   monthlyPriceTl: number | null;
   contactUs: boolean;
   features: string[];
@@ -464,7 +463,6 @@ export interface Plan {
 export interface OfficeInfo {
   name: string;
   plan: Plan;
-  trialEndsAt: string | null;
   usage: { users: number; companies: number };
   authMode: "optional" | "required";
 }

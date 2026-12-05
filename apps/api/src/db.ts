@@ -5,6 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { config } from "./config";
 import { evaluateDraft } from "./core/mockTaxEngine";
+import { DEFAULT_PLAN_ID } from "./plans";
 import { SEED_ASSIGNMENTS, SEED_COMPANIES, SEED_CREATED_AT, SEED_IMAGE_URL, SEED_OFFICE_NAME, SEED_RECEIPTS, SEED_USERS } from "./seedData";
 import type {
   CompanyProfile,
@@ -132,7 +133,7 @@ CREATE TABLE IF NOT EXISTS company_summaries (
   created_at  TEXT NOT NULL
 );
 
--- Büro (yol haritası 3.1): her kurulum tek büroya hizmet eder (yerel sunucu / KVKK). Paket ve deneme süresi burada.
+-- Büro (yol haritası 3.1): her kurulum tek büroya hizmet eder (yerel sunucu / KVKK). Paket burada (trial_ends_at eski sürümden kalma, kullanılmıyor).
 CREATE TABLE IF NOT EXISTS office (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
   name          TEXT NOT NULL,
@@ -358,8 +359,7 @@ const plusSeconds = (iso: string, seconds: number) =>
   new Date(Date.parse(iso) + seconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function seedOffice(): void {
-  const trialEnds = new Date(Date.now() + 14 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  db.prepare("INSERT INTO office (id, name, plan, trial_ends_at, created_at) VALUES (1, ?, 'trial', ?, ?)").run(SEED_OFFICE_NAME, trialEnds, SEED_CREATED_AT);
+  db.prepare("INSERT INTO office (id, name, plan, trial_ends_at, created_at) VALUES (1, ?, ?, NULL, ?)").run(SEED_OFFICE_NAME, DEFAULT_PLAN_ID, SEED_CREATED_AT);
   const insertUser = db.prepare("INSERT INTO users (id, name, email, role, password_hash, created_at) VALUES (?, ?, ?, ?, NULL, ?)");
   for (const u of SEED_USERS) insertUser.run(u.id, u.name, u.email, u.role, SEED_CREATED_AT);
   const assign = db.prepare("INSERT INTO company_assignments (company_id, user_id) VALUES (?, ?)");

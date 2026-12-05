@@ -10,6 +10,8 @@ import { USE_MOCK, api, errorText } from "@/lib/api";
 
 const PERKS = [
   "Örnek mükelleflerle kısa bir tur: ekranları kendiniz deneyin",
+  "Aylık abonelik; fiyat yalnız mükellef sayısına göre, 1.499 TL'den başlar",
+  "Her pakette kullanıcı sınırsız: bütün mali müşavir ve elemanlarınızı ekleyin",
 ];
 
 /** Kayıt: büro adı + büro sahibi. Ardından deneme turu açılır. */
@@ -45,7 +47,7 @@ export default function RegisterPage() {
       </header>
       <main className="mx-auto grid max-w-5xl gap-10 px-6 pb-16 lg:grid-cols-[1fr_1fr]">
         <section>
-          <h1 className="text-[32px] font-bold leading-tight tracking-tight text-lacivert-950">Mali müşavirin asistanını ücretsiz deneyin</h1>
+          <h1 className="text-[32px] font-bold leading-tight tracking-tight text-lacivert-950">Büronuzu oluşturun, önce turu gezin</h1>
           <ul className="mt-6 space-y-3">
             {PERKS.map((p) => (
               <li key={p} className="flex items-start gap-2 text-[17px] text-gri-700">

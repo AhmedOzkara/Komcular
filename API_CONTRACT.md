@@ -492,23 +492,23 @@ Kurulum başına tek büro vardır (yerel sunucu). Roller: `"owner"` (büro sahi
 
 ```ts
 interface OfficeUser { id: string; name: string; email: string; role: "owner" | "smmm" | "staff"; isDemo: boolean; companyIds: string[]; createdAt: string }
-interface Plan { id: "trial" | "solo_25" | "solo_75" | "solo_150" | "office_5" | "office_plus"; kind: "trial" | "solo" | "office"; name: string; description: string; maxUsers: number; maxCompanies: number; monthlyPriceTl: number | null; contactUs: boolean; features: string[] }
-interface OfficeInfo { name: string; plan: Plan; trialEndsAt: string | null; usage: { users: number; companies: number }; authMode: "optional" | "required" }
+interface Plan { id: "baslangic" | "standart" | "profesyonel" | "buyuk" | "kurumsal"; name: string; description: string; maxCompanies: number | null; monthlyPriceTl: number | null; contactUs: boolean; features: string[] }
+interface OfficeInfo { name: string; plan: Plan; usage: { users: number; companies: number }; authMode: "optional" | "required" }
 ```
-*(ek — ekip onaylı)* Büro şifreyle kaydedildikten sonra şifresiz demo profilleri `usage.users` ve kullanıcı sınırına sayılmaz.
-`monthlyPriceTl` KDV hariç aylık fiyattır; deneme ve "iletişime geçin" paketinde `null`.
+*(ek — ekip onaylı)* Büro şifreyle kaydedildikten sonra şifresiz demo profilleri `usage.users` sayısına katılmaz.
+*(ekip kararı, 05.12.2026)* Paketler aylık abonelik; fiyat yalnız mükellef sayısına göre: Başlangıç 25 / 1.499 TL, Standart 75 / 2.999 TL, Profesyonel 150 / 4.499 TL, Büyük 300 / 7.999 TL, Kurumsal 300+ (görüşmeyle). Deneme sürümü yok (deneme turu var), solo / büro ayrımı yok, **kullanıcı sınırı yok**. `monthlyPriceTl` KDV hariç aylık fiyattır; "iletişime geçin" paketinde `null`. `maxCompanies` `null` ise sınırsız. Eski kayıtlardaki `trial`, `solo_*`, `office_*` kimlikleri okunurken yeni paketlere eşlenir.
 
 | Uç | Açıklama |
 | :--- | :--- |
-| `POST /api/auth/register` | `{ officeName, name, email, password }` → `201 { token, user, office }`. Kurulumu devralır, 14 günlük deneme başlar. Şifreli büro sahibi zaten varsa `409`. |
+| `POST /api/auth/register` | `{ officeName, name, email, password }` → `201 { token, user, office }`. Kurulumu devralır, büro Başlangıç paketiyle başlar. Şifreli büro sahibi zaten varsa `409`. |
 | `POST /api/auth/login` | `{ email, password }` → `{ token, user, office }`. Hatalı girişte `401`; e-posta başına 15 dakikada 10 hatalı denemeden sonra `429`. |
 | `POST /api/auth/demo-login` | `{ userId }` → `{ token, user, office }`. Yalnız `optional` modda ve şifresiz (demo) profiller için. |
 | `POST /api/auth/logout` | Oturumu kapatır. |
 | `GET /api/auth/me` | `{ user: OfficeUser \| null, office: OfficeInfo, demoProfiles: Array<{ id, name, role, roleLabel }>, signedIn: boolean }` |
-| `GET /api/plans` | `{ plans: Plan[], priceNote: string }` (fiyatlar anketten sonra kesinleşecek örnek fiyatlardır) |
+| `GET /api/plans` | `{ plans: Plan[], priceNote: string }` (`priceNote`: KDV ve sınırsız kullanıcı notu) |
 | `GET /api/office` | `{ office: OfficeInfo, users: OfficeUser[], me: OfficeUser, roleLabels }` |
-| `POST /api/office/plan` | `{ planId }` → `{ office }`. Yalnız büro sahibi. Kullanım yeni paketin sınırını aşıyorsa ya da "iletişime geçin" paketinde `409`. |
-| `POST /api/office/users` | `{ name, email, role, password? }` → `201 { user, temporaryPassword: string \| null }` (şifre verilmezse geçici şifre üretilir). Yalnız büro sahibi. Kullanıcı sınırı doluysa `409`. |
+| `POST /api/office/plan` | `{ planId }` → `{ office }`. Yalnız büro sahibi. Mükellef sayısı yeni paketin sınırını aşıyorsa ya da "iletişime geçin" paketinde `409`; bilinmeyen paket `400`. |
+| `POST /api/office/users` | `{ name, email, role, password? }` → `201 { user, temporaryPassword: string \| null }` (şifre verilmezse geçici şifre üretilir). Yalnız büro sahibi. Kullanıcı sınırı yoktur. |
 | `PATCH /api/office/users/:id` | `{ name?, role? }` → `{ user }`. Yalnız büro sahibi. Son büro sahibinin rolü değiştirilemez. |
 | `DELETE /api/office/users/:id` | Kullanıcıyı ve oturumlarını siler; son büro sahibi silinemez. |
 | `PUT /api/office/users/:id/companies` | `{ companyIds: string[] }` → `{ user }`. Sorumluluk paneli içindir; erişimi kısıtlamaz. |

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { db, nowIso } from "./db";
 import { HttpError, badRequest, notFound } from "./http";
-import { PLANS, TRIAL_DAYS, planById, type Plan } from "./plans";
+import { DEFAULT_PLAN_ID, PLANS, planById, type Plan } from "./plans";
 
 export type Role = "owner" | "smmm" | "staff";
 export const ROLES: readonly Role[] = ["owner", "smmm", "staff"];
@@ -28,7 +28,6 @@ export interface OfficeUser {
 export interface OfficeInfo {
   name: string;
   plan: Plan;
-  trialEndsAt: string | null;
   usage: { users: number; companies: number };
   authMode: "optional" | "required";
 }
@@ -97,23 +96,19 @@ export function getUser(id: string): OfficeUser | undefined {
 interface OfficeRow {
   name: string;
   plan: string;
-  trial_ends_at: string | null;
 }
 
 export function officeInfo(): OfficeInfo {
-  const row = (db.prepare("SELECT name, plan, trial_ends_at FROM office WHERE id = 1").get() as OfficeRow | undefined) ?? {
+  const row = (db.prepare("SELECT name, plan FROM office WHERE id = 1").get() as OfficeRow | undefined) ?? {
     name: "Büro",
-    plan: "trial",
-    trial_ends_at: null,
+    plan: DEFAULT_PLAN_ID,
   };
   const count = (from: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${from}`).get() as { n: number }).n;
-  // Örnek (şifresiz) profiller deneme turu için kalır ama kayıttan sonra paketin kullanıcı sınırına sayılmaz; yoksa
-  // 3 kişilik deneme paketi kayıt anında dolar ve büro tek bir çalışan bile ekleyemez.
+  // Örnek (şifresiz) profiller deneme turu için kalır ama kayıttan sonra büronun kullanıcı sayısına katılmaz.
   const users = hasRegisteredOffice() ? count("users WHERE password_hash IS NOT NULL") : count("users");
   return {
     name: row.name,
     plan: planById(row.plan) ?? PLANS[0],
-    trialEndsAt: row.plan === "trial" ? row.trial_ends_at : null,
     usage: { users, companies: count("companies") },
     authMode: authMode(),
   };
@@ -127,7 +122,7 @@ export function hasRegisteredOffice(): boolean {
 /** Yeni mükellef eklenmeden önce: paketin mükellef sınırı. */
 export function assertCompanyCapacity(): void {
   const { plan, usage } = officeInfo();
-  if (usage.companies >= plan.maxCompanies) {
+  if (plan.maxCompanies !== null && usage.companies >= plan.maxCompanies) {
     throw new HttpError(409, `${plan.name} paketinde en fazla ${plan.maxCompanies} mükellef olabilir. Paketinizi yükseltin.`);
   }
 }
@@ -220,7 +215,7 @@ export interface SessionResult {
 
 /**
  * POST /api/auth/register: bu kurulumdaki büroyu sahiplenir. Şifreli bir büro sahibi zaten varsa 409 (yeni kullanıcıları
- * büro sahibi ekler). Örnek mükellefler ve örnek profiller deneme turu için kalır; deneme süresi yeniden başlar.
+ * büro sahibi ekler). Örnek mükellefler ve örnek profiller deneme turu için kalır; büro en küçük paketle (Başlangıç) başlar.
  */
 export function register(body: Record<string, unknown>): SessionResult {
   const officeName = text(body.officeName, "Büro adı", 120);
@@ -233,13 +228,12 @@ export function register(body: Record<string, unknown>): SessionResult {
   if (emailTaken(mail)) throw new HttpError(409, "Bu e-posta ile kayıtlı bir kullanıcı var.");
   const id = nextUserId();
   const now = nowIso();
-  const trialEnds = new Date(Date.now() + TRIAL_DAYS * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   db.transaction(() => {
     db.prepare("INSERT INTO users (id, name, email, role, password_hash, created_at) VALUES (?, ?, ?, 'owner', ?, ?)").run(id, name, mail, hashPassword(pass), now);
     db.prepare(
-      `INSERT INTO office (id, name, plan, trial_ends_at, created_at) VALUES (1, ?, 'trial', ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, plan = 'trial', trial_ends_at = excluded.trial_ends_at`,
-    ).run(officeName, trialEnds, now);
+      `INSERT INTO office (id, name, plan, trial_ends_at, created_at) VALUES (1, ?, ?, NULL, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, plan = excluded.plan, trial_ends_at = NULL`,
+    ).run(officeName, DEFAULT_PLAN_ID, now);
   })();
   return { token: createSession(id), user: getUser(id)!, office: officeInfo() };
 }
@@ -289,10 +283,7 @@ function role(v: unknown): Role {
 
 /** Yeni kullanıcı. Şifre verilmezse geçici şifre üretilir ve yalnız bu yanıtta döner. */
 export function addUser(body: Record<string, unknown>): { user: OfficeUser; temporaryPassword: string | null } {
-  const { plan, usage } = officeInfo();
-  if (usage.users >= plan.maxUsers) {
-    throw new HttpError(409, `${plan.name} paketinde en fazla ${plan.maxUsers} kullanıcı olabilir. Büro paketine geçerek kullanıcı ekleyebilirsiniz.`);
-  }
+  // Kullanıcı sınırı yok: her pakette istenen kadar mali müşavir ve eleman eklenir.
   const name = text(body.name, "Ad soyad", 80);
   const mail = email(body.email);
   const r = role(body.role ?? "staff");
@@ -337,16 +328,13 @@ export function setAssignments(userId: string, companyIds: unknown): OfficeUser 
   return getUser(userId)!;
 }
 
-/** Paket seçimi (ödeme entegrasyonu yok: seçim kaydedilir). Mevcut kullanım yeni paketin sınırını aşıyorsa 409. */
+/** Paket seçimi (ödeme entegrasyonu yok: seçim kaydedilir). Mükellef sayısı yeni paketin sınırını aşıyorsa 409. */
 export function choosePlan(planId: unknown): OfficeInfo {
-  const plan = typeof planId === "string" ? planById(planId) : undefined;
-  if (!plan || plan.kind === "trial") throw badRequest("Geçerli bir paket seçin.");
+  const plan = PLANS.find((p) => p.id === planId);
+  if (!plan) throw badRequest("Geçerli bir paket seçin.");
   if (plan.contactUs) throw new HttpError(409, `${plan.name} için fiyat görüşmeyle belirlenir; bizimle iletişime geçin.`);
   const { usage } = officeInfo();
-  if (usage.users > plan.maxUsers) {
-    throw new HttpError(409, `${plan.name} paketi ${plan.maxUsers} kullanıcılık; büroda ${usage.users} kullanıcı var. Önce kullanıcı sayısını azaltın ya da büro paketi seçin.`);
-  }
-  if (usage.companies > plan.maxCompanies) {
+  if (plan.maxCompanies !== null && usage.companies > plan.maxCompanies) {
     throw new HttpError(409, `${plan.name} paketi ${plan.maxCompanies} mükellef içindir; portföyünüzde ${usage.companies} mükellef var.`);
   }
   db.prepare("UPDATE office SET plan = ?, trial_ends_at = NULL WHERE id = 1").run(plan.id);

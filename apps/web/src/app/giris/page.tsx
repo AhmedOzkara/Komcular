@@ -136,7 +136,7 @@ export default function SignInPage() {
               <p className="mt-4 text-sm text-gri-600">
                 Büronuz henüz kayıtlı değil mi?{" "}
                 <Link href="/kayit" className="font-semibold text-lacivert-700 hover:underline">
-                  Ücretsiz deneyin
+                  Büronuzu oluşturun
                 </Link>
               </p>
             </section>

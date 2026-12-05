@@ -113,7 +113,7 @@ export function importCompanies(buf: Buffer, dryRun: boolean): ImportResult {
 
   const cell = (r: string[], f: Field) => (map[f] === undefined ? "" : (r[map[f]!] ?? "").trim());
   const { plan, usage } = officeInfo();
-  let capacity = plan.maxCompanies - usage.companies;
+  let capacity = plan.maxCompanies === null ? Infinity : plan.maxCompanies - usage.companies;
   const seen = new Set<string>();
   const rows: ImportRow[] = [];
 

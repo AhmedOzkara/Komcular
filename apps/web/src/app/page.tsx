@@ -1,4 +1,4 @@
-import { ArrowRight, Building2, Check, Lock, ScanSearch, Server, ShieldCheck, User, UserCheck } from "lucide-react";
+import { ArrowRight, Check, Lock, ScanSearch, Server, ShieldCheck, UserCheck } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { LogoMark, Wordmark } from "@/components/logo";
@@ -13,6 +13,8 @@ import {
   WhatsappVignette,
 } from "@/components/landing/previews";
 import { cn } from "@/lib/format";
+import { PLANS, PRICE_NOTE } from "@/lib/plans";
+import type { Plan as PlanInfo } from "@/lib/types";
 
 /*
  * Açılış sayfası. Panelle aynı tasarım jetonları (lacivert, gri, durum renkleri, kart gölgesi) ve aynı
@@ -159,7 +161,7 @@ export default function WelcomePage() {
                   href="/kayit"
                   className="inline-flex h-12 items-center gap-2 rounded-lg bg-lacivert-950 px-6 text-base font-semibold text-white shadow-kart transition-colors hover:bg-lacivert-800"
                 >
-                  Ücretsiz deneyin <ArrowRight className="size-4" aria-hidden />
+                  Büronuzu oluşturun <ArrowRight className="size-4" aria-hidden />
                 </Link>
                 <Link
                   href="/mukellefler?tur=1"
@@ -291,23 +293,24 @@ export default function WelcomePage() {
         {/* ---------------- Paketler ---------------- */}
         <section id="paketler" className="scroll-mt-20 border-b border-cizgi">
           <div className="mx-auto max-w-6xl px-6 py-24">
-            <SectionIntro eyebrow="Paketler" title="Tek başınıza da, büro olarak da.">
-              Aylık abonelik. Deneme süresince bütün özellikler açık.
+            <SectionIntro eyebrow="Paketler" title="Fiyat mükellef sayısına göre, kullanıcı sınırsız.">
+              Aylık abonelik. Her pakette bütün özellikler açık; büronun bütün mali müşavir ve elemanları aynı aboneliği kullanır. Deneme sürümü yerine
+              örnek verilerle hazırlanmış deneme turunu istediğiniz kadar gezebilirsiniz.
             </SectionIntro>
-            <div className="mt-14 grid gap-4 md:grid-cols-2">
-              <Plan
-                icon={User}
-                title="Tek başına çalışan SMMM"
-                text="Tek kullanıcı. Fiyat, ekleyebileceğiniz mükellef sayısına göre kademeli."
-                items={["WhatsApp'tan fiş, fatura, e-Fatura ve ekstre", "Vergi kuralı kontrolü ve ön onay", "Luca, Logo, Mikro, Zirve ve Excel çıktısı"]}
-              />
-              <Plan
-                icon={Building2}
-                title="Büro"
-                text="Birden çok mali müşavir ve eleman. Fiyat, kullanıcı ve mükellef sayısına göre."
-                items={["Tek kişilik paketteki her şey", "Roller ve mükellef atama", "Türkiye'deki sunucuda kurulum seçeneği"]}
-              />
+            <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              {PLANS.map((p) => (
+                <PlanCard key={p.id} plan={p} />
+              ))}
             </div>
+            <ul className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {PLANS[0].features.map((item) => (
+                <li key={item} className="flex gap-2.5 text-[15px] text-gri-700">
+                  <Check className="mt-0.5 size-4 shrink-0 text-lacivert-600" aria-hidden />
+                  {item}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-6 text-sm text-gri-600">{PRICE_NOTE}</p>
           </div>
         </section>
 
@@ -315,7 +318,7 @@ export default function WelcomePage() {
         <section className="bg-gri-50">
           <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-6 py-20 md:flex-row md:items-center">
             <div>
-              <h2 className="text-3xl font-semibold tracking-[-0.02em] text-balance">Örnek mükelleflerle şimdi deneyin.</h2>
+              <h2 className="text-3xl font-semibold tracking-[-0.02em] text-balance">Örnek mükelleflerle şimdi kurcalayın.</h2>
               <p className="mt-3 text-lg text-gri-600">Kurulum gerekmez. Deneme turu her ekranı tek tek gösterir.</p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -323,7 +326,7 @@ export default function WelcomePage() {
                 href="/kayit"
                 className="inline-flex h-12 items-center gap-2 rounded-lg bg-lacivert-950 px-6 text-base font-semibold text-white shadow-kart transition-colors hover:bg-lacivert-800"
               >
-                Ücretsiz deneyin <ArrowRight className="size-4" aria-hidden />
+                Büronuzu oluşturun <ArrowRight className="size-4" aria-hidden />
               </Link>
               <Link
                 href="/giris"
@@ -364,7 +367,7 @@ function SiteHeader() {
             href="/kayit"
             className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-lacivert-950 px-4 text-[15px] font-semibold text-white transition-colors hover:bg-lacivert-800"
           >
-            Ücretsiz deneyin
+            Büronuzu oluşturun
           </Link>
         </div>
       </div>
@@ -386,7 +389,7 @@ const FOOTER: Array<{ title: string; links: Array<[string, string]> }> = [
   {
     title: "Hesap",
     links: [
-      ["/kayit", "Ücretsiz deneyin"],
+      ["/kayit", "Büronuzu oluşturun"],
       ["/giris", "Giriş yap"],
       ["/paketler", "Paketler"],
       ["/buro", "Büro ve kullanıcılar"],
@@ -457,24 +460,23 @@ function Feature({ title, text, children, className }: { title: string; text: st
   );
 }
 
-function Plan({ icon: Icon, title, text, items }: { icon: typeof User; title: string; text: string; items: string[] }) {
+function PlanCard({ plan }: { plan: PlanInfo }) {
   return (
-    <article className="flex flex-col rounded-xl border border-cizgi bg-white p-7 shadow-kart">
-      <span className="grid size-10 place-items-center rounded-lg bg-lacivert-50 text-lacivert-700">
-        <Icon className="size-5" aria-hidden />
-      </span>
-      <h3 className="mt-5 text-xl font-semibold">{title}</h3>
-      <p className="mt-2 text-[15px] leading-relaxed text-gri-600">{text}</p>
-      <ul className="mt-6 space-y-2.5 border-t border-gri-100 pt-6">
-        {items.map((item) => (
-          <li key={item} className="flex gap-2.5 text-[15px] text-gri-700">
-            <Check className="mt-0.5 size-4 shrink-0 text-lacivert-600" aria-hidden />
-            {item}
-          </li>
-        ))}
-      </ul>
-      <Link href="/kayit" className="mt-8 inline-flex items-center gap-1 self-start text-[15px] font-semibold text-lacivert-700 hover:underline">
-        Ücretsiz deneyin <ArrowRight className="size-4" aria-hidden />
+    <article className="flex flex-col rounded-xl border border-cizgi bg-white p-6 shadow-kart">
+      <h3 className="text-xl font-semibold">{plan.name}</h3>
+      <p className="mt-1 text-[15px] text-gri-600">{plan.description}</p>
+      <p className="mt-5 text-2xl font-semibold tabular text-lacivert-950">
+        {plan.monthlyPriceTl !== null ? (
+          <>
+            {plan.monthlyPriceTl.toLocaleString("tr-TR")} TL<span className="text-sm font-medium text-gri-500"> / ay</span>
+          </>
+        ) : (
+          "Görüşelim"
+        )}
+      </p>
+      {plan.contactUs && <p className="mt-1 text-sm text-gri-600">Yerel sunucu kurulumu (KVKK)</p>}
+      <Link href="/kayit" className="mt-auto inline-flex items-center gap-1 self-start pt-6 text-[15px] font-semibold text-lacivert-700 hover:underline">
+        Başlayın <ArrowRight className="size-4" aria-hidden />
       </Link>
     </article>
   );

@@ -2296,7 +2296,8 @@ describe("büro: oturum, roller ve paketler", () => {
     const me = (await api("GET", "/api/auth/me")).json;
     assert.equal(me.user.id, "usr_1");
     assert.equal(me.user.role, "owner");
-    assert.equal(me.office.plan.id, "trial");
+    assert.equal(me.office.plan.id, "baslangic");
+    assert.equal("trialEndsAt" in me.office, false, "deneme süresi yok");
     assert.equal(me.office.authMode, "optional");
     assert.deepEqual(me.demoProfiles.map((p: any) => p.role), ["owner", "smmm", "staff"]);
     assert.ok(me.demoProfiles.every((p: any) => !("email" in p)));
@@ -2340,16 +2341,17 @@ describe("büro: oturum, roller ve paketler", () => {
     const added = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
     assert.equal(added.status, 201, JSON.stringify(added.json));
     assert.equal((await as(owner, "POST", "/api/office/users", { name: "Deniz Ak", email: "deniz@deneme.test", role: "smmm" })).status, 201);
-    // Deneme paketi 3 kullanıcılık: sahip + 2 kullanıcı ile doldu.
-    const full = await as(owner, "POST", "/api/office/users", { name: "Efe Er", email: "efe@deneme.test", role: "staff" });
-    assert.equal(full.status, 409);
-    assert.match(full.json.message, /paket/i);
-    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "solo_25" })).status, 409, "3 kullanıcı solo pakete sığmaz");
-    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "office_plus" })).status, 409, "görüşmeyle");
+    // Kullanıcı sınırı yok: en küçük pakette de istenen kadar kullanıcı eklenir.
+    assert.equal(reg.json.office.plan.id, "baslangic");
+    const fourth = await as(owner, "POST", "/api/office/users", { name: "Efe Er", email: "efe@deneme.test", role: "staff" });
+    assert.equal(fourth.status, 201, JSON.stringify(fourth.json));
+    assert.equal((await as(owner, "GET", "/api/office")).json.office.usage.users, 4);
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "kurumsal" })).status, 409, "görüşmeyle");
     assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "yok" })).status, 400);
-    const plan = await as(owner, "POST", "/api/office/plan", { planId: "office_5" });
-    assert.equal(plan.json.office.plan.id, "office_5");
-    assert.equal(plan.json.office.trialEndsAt, null);
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "trial" })).status, 400, "deneme paketi yok");
+    const plan = await as(owner, "POST", "/api/office/plan", { planId: "standart" });
+    assert.equal(plan.json.office.plan.id, "standart");
+    assert.equal(plan.json.office.plan.maxCompanies, 75);
 
     assert.ok(added.json.temporaryPassword.length >= 10);
     assert.equal((await as(owner, "POST", "/api/office/users", { name: "Can 2", email: "can@deneme.test" })).status, 409, "aynı e-posta");
@@ -2361,7 +2363,7 @@ describe("büro: oturum, roller ve paketler", () => {
     assert.deepEqual(assigned.json.user.companyIds, ["cmp_marmara"]);
     assert.equal((await as(owner, "PUT", `/api/office/users/${added.json.user.id}/companies`, { companyIds: ["cmp_yok"] })).status, 400);
     const office = (await as(owner, "GET", "/api/office")).json;
-    assert.equal(office.users.length, 6);
+    assert.equal(office.users.length, 7);
     assert.equal(office.users[0].role, "owner");
     assert.ok(office.users.every((u: any) => !("password_hash" in u) && !("passwordHash" in u)));
     assert.deepEqual(office.users.find((u: any) => u.id === "usr_2").companyIds, ["cmp_bogazici", "cmp_marmara"]);
@@ -2371,8 +2373,11 @@ describe("büro: oturum, roller ve paketler", () => {
     assert.equal((await as(owner, "DELETE", `/api/office/users/${added.json.user.id}`)).status, 200);
     assert.equal((await as(can, "GET", "/api/companies")).status, 401, "silinen kullanıcının oturumu düşer");
     const plans = (await api("GET", "/api/plans")).json;
-    assert.ok(plans.plans.some((p: any) => p.kind === "solo") && plans.plans.some((p: any) => p.kind === "office"));
-    assert.match(plans.priceNote, /anket/);
+    assert.deepEqual(plans.plans.map((p: any) => p.id), ["baslangic", "standart", "profesyonel", "buyuk", "kurumsal"]);
+    assert.equal(plans.plans[0].monthlyPriceTl, 1499, "en düşük paket 1.499 TL");
+    assert.ok(plans.plans.every((p: any) => !("maxUsers" in p) && !("kind" in p)), "kullanıcı sınırı ve solo/büro ayrımı yok");
+    assert.match(plans.priceNote, /KDV/);
+    assert.doesNotMatch(plans.priceNote, /anket/);
 
     // Kayıtlı büroda örnek veriler sıfırlanamaz: gerçek mükellefler ve sahibin hesabı silinirdi.
     const reset = await as(owner, "POST", "/api/demo/reset");

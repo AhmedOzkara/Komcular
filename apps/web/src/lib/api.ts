@@ -10,6 +10,7 @@
 import { API_URL, USE_MOCK } from "./config";
 import { expireSession, getToken, setToken } from "./session";
 import { mockServer } from "./mock/server";
+import { PLANS, PRICE_NOTE } from "./plans";
 import type { MockScenarioKey } from "./mock/seed";
 import type {
   AiCompanySummary,
@@ -142,14 +143,11 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
   return plain ? plain[1].trim() : fallback;
 }
 
-const MOCK_PLAN: Plan = {
-  id: "trial", kind: "trial", name: "Ücretsiz deneme", description: "Örnek verilerle", maxUsers: 3, maxCompanies: 25,
-  monthlyPriceTl: null, contactUs: false, features: [],
-};
+const MOCK_PLAN: Plan = PLANS[0];
 /** Mock modda oturum yok: örnek büro sahibi. */
 const MOCK_ME: MeResponse = {
   user: { id: "usr_1", name: "Örnek Müşavir", email: "", role: "owner", isDemo: true, companyIds: [], createdAt: "2026-12-01T06:00:00Z" },
-  office: { name: "Örnek Büro", plan: MOCK_PLAN, trialEndsAt: null, usage: { users: 1, companies: 3 }, authMode: "optional" },
+  office: { name: "Örnek Büro", plan: MOCK_PLAN, usage: { users: 1, companies: 3 }, authMode: "optional" },
   demoProfiles: [],
   signedIn: false,
 };
@@ -228,7 +226,7 @@ export const api = {
   },
 
   async getPlans(): Promise<{ plans: Plan[]; priceNote: string }> {
-    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    if (USE_MOCK) return { plans: PLANS, priceNote: PRICE_NOTE };
     return request("/api/plans");
   },
 
