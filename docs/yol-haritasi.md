@@ -24,11 +24,11 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 
 | # | İş | Neden | Durum |
 | :--- | :--- | :--- | :--- |
-| 3.1 | Kayıt / giriş; büro; kullanıcı rolleri (büro sahibi, SMMM, eleman); Netflix tarzı kullanıcı ekleme; hangi müşavirin hangi mükelleflere baktığı paneli | Büro paketi ve sorumluluk takibi. Kesin onay yalnız SMMM rolünde. | ⬜ |
-| 3.2 | Ücretsiz deneme turu (tutorial): demo verisiyle sekmeler gezilir | İlk deneyim; satın alma öncesi ürünü tanıtır. | ⬜ |
-| 3.3 | Paket ekranı: solda tek kişilik (mükellef sayısına göre kademe), sağda büro (kullanıcı + mükellef limiti, "bizimle iletişime geçin") | Fiyatlar anketten sonra kesinleşir; ekran yer tutucu fiyatlarla hazırlanır. | ⬜ |
-| 3.4 | WhatsApp bağlama ekranı: Meta Embedded Signup + coexistence (müşavir mevcut numarasını korur) | Kurulumu elle yapmak ölçeklenmez. Gerçek bağlantı Meta uygulama onayı ister. | ⬜ |
-| 3.5 | Mükellef listesini Excel'den içe alma; şirket kartlarını ilk ekstreden, plakaları fişlerden önerme | Kurulum yükünü sıfıra yaklaştırır; müşavir yalnız onaylar. | ⬜ |
+| 3.1 | Kayıt / giriş; büro; kullanıcı rolleri (büro sahibi, SMMM, eleman); Netflix tarzı kullanıcı ekleme; hangi müşavirin hangi mükelleflere baktığı paneli | Büro paketi ve sorumluluk takibi. Kesin onay yalnız SMMM rolünde. | ✅ (Giriş ekranında profil seçimi; "Büro ve Kullanıcılar" sayfası; eleman karar veremez, kararı verenin adı fişte görünür. Varsayılan `AUTH_MODE=optional` ile demo girişsiz de açılır.) |
+| 3.2 | Ücretsiz deneme turu (tutorial): demo verisiyle sekmeler gezilir | İlk deneyim; satın alma öncesi ürünü tanıtır. | ✅ (Kayıttan sonra ve kullanıcı menüsünden başlar; 8 adım.) |
+| 3.3 | Paket ekranı: solda tek kişilik (mükellef sayısına göre kademe), sağda büro (kullanıcı + mükellef limiti, "bizimle iletişime geçin") | Fiyatlar anketten sonra kesinleşir; ekran yer tutucu fiyatlarla hazırlanır. | ✅ (Kullanıcı ve mükellef sınırları sunucuda uygulanır.) |
+| 3.4 | WhatsApp bağlama ekranı: Meta Embedded Signup + coexistence (müşavir mevcut numarasını korur) | Kurulumu elle yapmak ölçeklenmez. Gerçek bağlantı Meta uygulama onayı ister. | 🔄 (Ekran hazır; buton Meta onayına kadar kapalı 👤) |
+| 3.5 | Mükellef listesini Excel'den içe alma; şirket kartlarını ilk ekstreden, plakaları fişlerden önerme | Kurulum yükünü sıfıra yaklaştırır; müşavir yalnız onaylar. | ✅ (Önce önizleme, sonra kayıt; öneriler Genel Bakış'ta tek tıkla eklenir.) |
 
 ## Faz 4 — İnsan gerektirenler 👤
 
