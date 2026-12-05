@@ -2028,3 +2028,132 @@ describe("simülatör: gönderen numara", () => {
     await api("POST", "/api/demo/reset");
   });
 });
+
+// ---------------------------------------------------------------- hatırlatma önerileri (yol haritası 2.1)
+
+describe("hatırlatma önerileri", () => {
+  const remindersOf = async (companyId: string) => (await api("GET", `/api/reminders?companyId=${companyId}`)).json;
+  const kindOf = (json: any, kind: string) => json.suggestions.find((s: any) => s.kind === kind);
+
+  test("ekstre yokken kart ekstresi, ekstre gelince eksik belge önerilir; tek tıkla ana numaraya gider ve tekrar önerilmez", async () => {
+    await api("POST", "/api/demo/reset");
+    let json = await remindersOf("cmp_teknoyildiz");
+    assert.match(json.kdvDueDate, /^\d{4}-\d{2}-28$/);
+    const stmt = kindOf(json, "statement_missing");
+    assert.ok(stmt, JSON.stringify(json.suggestions));
+    assert.equal(stmt.canSend, true);
+    assert.match(stmt.message, /…4821/);
+    assert.equal(kindOf(json, "missing_receipts"), undefined);
+
+    await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    json = await remindersOf("cmp_teknoyildiz");
+    assert.equal(kindOf(json, "statement_missing"), undefined, "ekstre geldi");
+    const missing = kindOf(json, "missing_receipts");
+    assert.equal(missing.priority, "high");
+    assert.equal(missing.transactionIds.length, 2);
+    assert.equal(missing.message.split("\n").filter((l: string) => l.startsWith("• ")).length, 2);
+
+    const before = graph.sent().length;
+    const sent = await api("POST", "/api/reminders/send", { companyId: "cmp_teknoyildiz", kind: "missing_receipts" });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    assert.equal(sent.json.ok, true);
+    assert.equal(sent.json.message.text, missing.message);
+    assert.equal(sent.json.message.delivery, "sent");
+    const out = graph.sent().slice(before);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].to, "905551112233", "hatırlatma ana numaraya gider");
+    assert.equal(kindOf(sent.json, "missing_receipts"), undefined, "aynı hatırlatma birkaç gün tekrar önerilmez");
+
+    const again = await api("POST", "/api/reminders/send", { companyId: "cmp_teknoyildiz", kind: "missing_receipts" });
+    assert.equal(again.status, 409);
+  });
+
+  test("tek satır için istenen belge tekrar sorulmaz; müşavir mesajı değiştirebilir; doğrulama", async () => {
+    await api("POST", "/api/demo/reset");
+    const up = await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    const tx = up.json.transactions.find((t: any) => t.reconciliationStatus === "missing_receipt");
+    await api("POST", `/api/reconciliation/${tx.id}/request-via-whatsapp`);
+    const missing = kindOf(await remindersOf("cmp_teknoyildiz"), "missing_receipts");
+    assert.equal(missing.transactionIds.length, 1);
+    assert.ok(!missing.transactionIds.includes(tx.id));
+    assert.match(missing.reason, /1 tanesi son 3 günde zaten soruldu/);
+
+    const custom = await api("POST", "/api/reminders/send", { companyId: "cmp_teknoyildiz", kind: "missing_receipts", text: "  Kendi mesajım  " });
+    assert.equal(custom.json.message.text, "Kendi mesajım");
+
+    assert.equal((await api("POST", "/api/reminders/send", { companyId: "cmp_teknoyildiz", kind: "bilinmeyen" })).status, 400);
+    assert.equal((await api("POST", "/api/reminders/send", { kind: "no_documents" })).status, 400);
+    assert.equal((await api("POST", "/api/reminders/send", { companyId: "cmp_yok", kind: "no_documents" })).status, 404);
+    assert.equal((await api("GET", "/api/reminders?companyId=cmp_yok")).status, 404);
+    assert.equal((await api("POST", "/api/reminders/send", { companyId: "cmp_teknoyildiz", kind: "statement_missing", text: "   " })).status, 409, "öneri artık yok");
+  });
+
+  test("numarası olmayan yeni mükellef: öneri görünür ama gönderilemez", async () => {
+    await api("POST", "/api/companies", { name: "Numarasız Ltd.", vkn: "7778889990", naceCode: "47.11", ledgerType: "isletme", companyCardLast4: ["1111"] });
+    const company = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.vkn === "7778889990");
+    const json = await remindersOf(company.id);
+    const noDocs = kindOf(json, "no_documents");
+    assert.equal(noDocs.title, "Henüz hiç belge gelmedi");
+    assert.equal(noDocs.canSend, false);
+    assert.match(noDocs.blockedReason, /numarası kayıtlı değil/);
+    assert.ok(kindOf(json, "statement_missing"));
+    const res = await api("POST", "/api/reminders/send", { companyId: company.id, kind: "no_documents" });
+    assert.equal(res.status, 409);
+    const all = (await api("GET", "/api/reminders")).json.suggestions;
+    assert.ok(all.some((s: any) => s.companyId === company.id), "tüm mükelleflerin önerileri listelenir");
+    const ranks = all.map((s: any) => ({ high: 0, medium: 1, low: 2 })[s.priority as "high"]);
+    assert.deepEqual(ranks, [...ranks].sort((a: number, b: number) => a - b), "öncelik sırası");
+    await api("POST", "/api/demo/reset");
+  });
+});
+
+// ---------------------------------------------------------------- mükellef özeti (yol haritası 2.2)
+
+describe("mükellef özeti", () => {
+  test("GET summary: rakamlar fişlerle tutar; ekstre gelince eşleşme bilgisi eklenir", async () => {
+    await api("POST", "/api/demo/reset");
+    const receipts = (await api("GET", "/api/receipts?companyId=cmp_teknoyildiz")).json.receipts;
+    let { status, json } = await api("GET", "/api/companies/cmp_teknoyildiz/summary");
+    assert.equal(status, 200, JSON.stringify(json));
+    const s = json.summary;
+    assert.equal(s.documents.total, receipts.length);
+    const counted = receipts.filter((r: any) => r.status !== "rejected" && r.status !== "invalid");
+    assert.equal(kurus(s.amounts.grandTotal), counted.reduce((t: number, r: any) => t + kurus(r.grandTotal), 0));
+    assert.equal(kurus(s.amounts.deductibleVat), counted.reduce((t: number, r: any) => t + kurus(r.deductibleVat), 0));
+    assert.equal(s.documents.preApproved, receipts.filter((r: any) => r.status === "pre_approved").length);
+    assert.equal(s.documents.fromWhatsapp + s.documents.fromWeb, s.documents.total);
+    assert.equal(s.statement, null);
+    assert.ok(s.highlights.includes("Şirket kartı ekstresi henüz yüklenmedi."));
+    assert.ok(["ok", "attention", "urgent"].includes(s.state));
+    assert.ok(s.headline.length > 0);
+    assert.equal(s.whatsapp.phoneCount, 2);
+    assert.ok(s.reminders.some((r: any) => r.kind === "statement_missing"));
+    assert.equal(s.aiSummary, null);
+
+    await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    json = (await api("GET", "/api/companies/cmp_teknoyildiz/summary")).json;
+    assert.equal(json.summary.statement.totalTransactions, 9);
+    assert.equal(json.summary.statement.missingReceipt, 2);
+    assert.match(json.summary.headline, /2 harcamanın belgesi eksik/);
+    assert.equal((await api("GET", "/api/companies/cmp_yok/summary")).status, 404);
+  });
+
+  test("POST summary/ai: deneme modunda şablon özet; rakamlar değişince eskidi olarak işaretlenir", async () => {
+    await api("POST", "/api/demo/reset");
+    const first = await api("POST", "/api/companies/cmp_marmara/summary/ai");
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    assert.equal(first.json.aiSummary.source, "template");
+    assert.match(first.json.aiSummary.note, /deneme modu/);
+    assert.ok(first.json.aiSummary.summary.length > 0);
+    assert.ok(first.json.aiSummary.nextSteps.length <= 3);
+    let s = (await api("GET", "/api/companies/cmp_marmara/summary")).json.summary;
+    assert.equal(s.aiSummary.stale, false);
+
+    const r = await analyze({ companyId: "cmp_marmara" }, { data: uniquePng(), name: "restoran-alkol.jpg" });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    s = (await api("GET", "/api/companies/cmp_marmara/summary")).json.summary;
+    assert.equal(s.aiSummary.stale, true, "yeni belge geldi; özet eskidi");
+    assert.equal((await api("POST", "/api/companies/cmp_yok/summary/ai")).status, 404);
+    await api("POST", "/api/demo/reset");
+  });
+});

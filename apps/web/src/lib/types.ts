@@ -290,3 +290,91 @@ export interface ExportedFile {
   filename: string;
   blob: Blob;
 }
+
+// ---- Hatırlatma önerileri ve mükellef özeti (yol haritası 2.1 / 2.2; ekip onayı bekliyor) ----
+
+export type ReminderKind = "missing_receipts" | "statement_missing" | "no_documents";
+
+/** GET /api/reminders: sistemin önerdiği hatırlatma. Hiçbiri kendiliğinden gitmez; müşavir gönderir. */
+export interface ReminderSuggestion {
+  id: string;
+  companyId: string;
+  companyName: string;
+  kind: ReminderKind;
+  priority: "high" | "medium" | "low";
+  title: string;
+  reason: string;
+  message: string;
+  transactionIds: string[];
+  canSend: boolean;
+  blockedReason: string | null;
+  lastSentAt: string | null;
+  /** 24 saat penceresi dışında: gerçek WhatsApp'ta Meta onaylı şablonla (ücretli) gider. */
+  needsTemplate: boolean;
+}
+
+export interface RemindersResponse {
+  kdvPeriod: string;
+  kdvDueDate: string;
+  suggestions: ReminderSuggestion[];
+}
+
+export interface SendReminderResponse {
+  ok: boolean;
+  message: WhatsappMessage;
+  suggestions: ReminderSuggestion[];
+}
+
+export interface AiCompanySummary {
+  summary: string;
+  nextSteps: string[];
+  /** muse: Muse Glimmer yazdı · template: yapay zekâ kapalı ya da yanıtı denetimden geçmedi */
+  source: "muse" | "template";
+  note: string | null;
+  createdAt: string;
+  /** Özet yazıldıktan sonra rakamlar değişti. */
+  stale: boolean;
+}
+
+/** GET /api/companies/:id/summary */
+export interface CompanySummary {
+  companyId: string;
+  companyName: string;
+  ledgerType: LedgerType;
+  kdvPeriod: string;
+  kdvPeriodLabel: string;
+  kdvDueDate: string;
+  daysToKdvDue: number;
+  kdvClosingPercent: number;
+  state: "ok" | "attention" | "urgent";
+  headline: string;
+  highlights: string[];
+  documents: {
+    total: number;
+    preApproved: number;
+    needsReview: number;
+    invalid: number;
+    approved: number;
+    rejected: number;
+    fromWhatsapp: number;
+    fromWeb: number;
+    readByQr: number;
+    readByAi: number;
+    readByXml: number;
+    lastReceivedAt: string | null;
+  };
+  amounts: { grandTotal: number; deductibleExpense: number; deductibleVat: number; kkegTotal: number };
+  statement: {
+    fileName: string | null;
+    uploadedAt: string;
+    totalTransactions: number;
+    matched: number;
+    possibleMatch: number;
+    missingReceipt: number;
+    coveragePercent: number;
+  } | null;
+  whatsapp: { phoneCount: number; lastInboundAt: string | null; lastOutboundAt: string | null };
+  topIssues: Array<{ code: string; message: string; count: number }>;
+  reminders: ReminderSuggestion[];
+  aiSummary: AiCompanySummary | null;
+}

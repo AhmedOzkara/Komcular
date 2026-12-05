@@ -3,10 +3,13 @@
 import { ArrowRight, Building2, CalendarCheck, Eye, FileX, Inbox, ListTodo, OctagonX, ReceiptText, ShieldCheck, Upload, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useApp } from "@/components/app-provider";
+import { CompanySummaryCard } from "@/components/company-summary-card";
+import { RemindersCard } from "@/components/reminders-card";
+import { WhatsappPhonesEditor } from "@/components/whatsapp-phones-editor";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { KDV_DUE_DATE, daysUntil, openWork } from "@/lib/company";
-import { cn, formatDate, formatTL } from "@/lib/format";
+import { cn, formatDate, formatPhone, formatTL } from "@/lib/format";
 import { LEDGER_LABEL, TONE_CLASSES, TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
 import type { Company, ReceiptAnalysisResult } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
@@ -36,6 +39,11 @@ export default function DashboardPage() {
           </Link>
         }
       />
+
+      <div className="mb-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
+        <CompanySummaryCard companyId={company.id} />
+        <RemindersCard companyId={company.id} />
+      </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
         <ClosingCard company={company} />
@@ -221,6 +229,12 @@ function CompanyCard({ company }: { company: Company }) {
             .join(", "),
     ],
     ["Şirket kartı", company.companyCardLast4.map((c) => `****${c}`).join(", ") || "—"],
+    [
+      "WhatsApp",
+      (company.whatsappPhones?.length ? company.whatsappPhones : company.whatsappPhone ? [{ phone: company.whatsappPhone, label: null }] : [])
+        .map((p) => `${formatPhone(p.phone)}${p.label ? ` (${p.label})` : ""}`)
+        .join(", ") || "Numara yok",
+    ],
   ];
   return (
     <Card>
@@ -228,9 +242,12 @@ function CompanyCard({ company }: { company: Company }) {
         icon={Building2}
         title="Mükellef bilgisi"
         actions={
-          <Link href="/mukellefler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
-            Tüm mükellefler <ArrowRight className="size-4" aria-hidden />
-          </Link>
+          <>
+            <WhatsappPhonesEditor company={company} />
+            <Link href="/mukellefler" className="inline-flex items-center gap-1 text-sm font-semibold text-lacivert-700 hover:underline">
+              Tüm mükellefler <ArrowRight className="size-4" aria-hidden />
+            </Link>
+          </>
         }
       />
       <dl className="divide-y divide-gri-100">

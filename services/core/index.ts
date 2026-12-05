@@ -12,6 +12,8 @@ export type { DocumentKind, PreparedDocument, PreparedPage } from "./media/prepa
 export { extractPdfTextLines } from "./media/pdfText.ts";
 export type { PdfTextCell, PdfTextLine } from "./media/pdfText.ts";
 export { EInvoiceError, categorizeItem, decodeXml, looksLikeUblInvoice, parseUblInvoice } from "./einvoice/parseUblInvoice.ts";
+export { SummaryRejectedError, unknownNumbers, writeCompanySummaryWithMuse } from "./summary/companySummary.ts";
+export type { AiCompanySummary } from "./summary/companySummary.ts";
 
 type QrModule = typeof import("./qr/extractEArchiveQr.ts");
 type EArchiveQr = import("./qr/extractEArchiveQr.ts").EArchiveQr;

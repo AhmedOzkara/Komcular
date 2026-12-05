@@ -36,7 +36,7 @@ import {
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
 import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
-import { cn, formatDate, formatTL, formatTime } from "@/lib/format";
+import { cn, formatDate, formatPhone, formatTL, formatTime } from "@/lib/format";
 import { RECEIPT_STATUS } from "@/lib/labels";
 import type { ReceiptAnalysisResult, WhatsappAction, WhatsappButton, WhatsappMessage } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
@@ -47,11 +47,6 @@ function parseButton(button: WhatsappButton): { action: WhatsappAction; txId: st
   const [action, txId] = button.id.split(":");
   if (!txId || !ACTIONS.includes(action as WhatsappAction)) return null;
   return { action: action as WhatsappAction, txId };
-}
-
-function formatPhone(phone: string) {
-  const m = /^\+90(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(phone);
-  return m ? `+90 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : phone;
 }
 
 export default function WhatsappPage() {

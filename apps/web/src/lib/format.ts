@@ -47,6 +47,12 @@ export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/** "+905551112233" → "+90 555 111 22 33" */
+export function formatPhone(phone: string): string {
+  const m = /^\+90(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(phone);
+  return m ? `+90 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : phone;
+}
+
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
 }

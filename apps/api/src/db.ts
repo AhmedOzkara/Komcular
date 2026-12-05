@@ -109,6 +109,28 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_wa_company ON whatsapp_messages(company_id, seq);
 CREATE INDEX IF NOT EXISTS idx_wa_message_id ON whatsapp_messages(wa_message_id);
+
+-- Müşavirin tek tıkla gönderdiği hatırlatmalar (src/reminders.ts): aynı öneri birkaç gün tekrar çıkmasın.
+CREATE TABLE IF NOT EXISTS reminders (
+  id              INTEGER PRIMARY KEY,
+  company_id      TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL,
+  transaction_ids TEXT NOT NULL DEFAULT '[]',    -- JSON string[] (eksik belge hatırlatmasında sorulan satırlar)
+  message_id      TEXT,
+  sent_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_company ON reminders(company_id, kind, sent_at);
+
+-- Yapay zekânın yazdığı mükellef özeti (src/companySummary.ts). Rakamlar değişmedikçe yeniden çağrılmaz.
+CREATE TABLE IF NOT EXISTS company_summaries (
+  company_id  TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  facts_hash  TEXT NOT NULL,
+  summary     TEXT NOT NULL,
+  next_steps  TEXT NOT NULL DEFAULT '[]',        -- JSON string[]
+  source      TEXT NOT NULL CHECK (source IN ('muse', 'template')),
+  note        TEXT,
+  created_at  TEXT NOT NULL
+);
 `;
 
 /** Eski dev.db dosyalarına sonradan eklenen sütunları ekler (CREATE TABLE IF NOT EXISTS bunu yapmaz). */
@@ -367,7 +389,7 @@ function clearUploads(): void {
 export function resetDemoData(): void {
   db.transaction(() => {
     db.exec(
-      "DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM statements; DELETE FROM receipts; DELETE FROM companies;",
+      "DELETE FROM reminders; DELETE FROM company_summaries; DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM statements; DELETE FROM receipts; DELETE FROM companies;",
     );
     seedDemoData();
   })();

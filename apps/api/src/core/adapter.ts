@@ -118,6 +118,31 @@ export async function analyzeEInvoices(
 
 export const activeAdapter = (): AdapterKind => activeKind;
 
+export interface AiSummaryText {
+  summary: string;
+  nextSteps: string[];
+}
+
+/** Yapay zekânın yazdığı özet rakam denetiminden geçmedi veya biçimi bozuk (çağıran şablon özete döner). */
+export class SummaryRejectedError extends Error {}
+
+/**
+ * Mükellef özeti (services/core writeCompanySummaryWithMuse): yalnız metin, rakamlar koddan gelir. Yalnızca gerçek
+ * core etkinken ve Muse eşzamanlılık sınırından geçerek çağrılır. Core yoksa null.
+ */
+export async function writeCompanySummary(facts: unknown): Promise<AiSummaryText | null> {
+  if (activeKind !== "core") return null;
+  const mod = await loadCoreModule().catch(() => null);
+  const write = mod?.writeCompanySummaryWithMuse;
+  if (typeof write !== "function") return null;
+  try {
+    return await museLimiter.run(() => (write as (f: unknown) => Promise<AiSummaryText>)(facts));
+  } catch (err) {
+    if (err instanceof Error && err.name === "SummaryRejectedError") throw new SummaryRejectedError(err.message);
+    throw err;
+  }
+}
+
 /** Web yükleme ve WhatsApp webhook'u aynı sınırlayıcıyı paylaşır (tek giriş noktası: analyzeReceipt). */
 export const museLimiter = new ConcurrencyLimiter(config.museMaxConcurrency, config.museQueueTimeoutMs);
 
