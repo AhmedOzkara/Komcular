@@ -8,6 +8,7 @@ import {
   Eye,
   FileQuestion,
   FileX,
+  Landmark,
   Link2,
   Loader2,
   OctagonX,
@@ -132,6 +133,7 @@ export const RECON_ICONS: Record<ReconciliationStatus, LucideIcon> = {
   cash_100: Banknote,
   resolved_kkeg: UserX,
   resolved_lost: FileQuestion,
+  no_receipt_needed: Landmark,
 };
 
 export function ReconStatusBadge({ status }: { status: ReconciliationStatus }) {

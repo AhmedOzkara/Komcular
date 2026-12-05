@@ -8,6 +8,8 @@ import type { CoreAnalyzeInput, ExtractedReceipt, ReceiptAnalysisResult } from "
 export type { CoreAnalyzeInput, ReceiptAnalysisResult } from "./types.ts";
 export { MAX_PDF_PAGES, UnsupportedDocumentError, prepareReceiptDocument, sniffDocument } from "./media/prepareDocument.ts";
 export type { DocumentKind, PreparedDocument, PreparedPage } from "./media/prepareDocument.ts";
+export { extractPdfTextLines } from "./media/pdfText.ts";
+export type { PdfTextCell, PdfTextLine } from "./media/pdfText.ts";
 
 type QrModule = typeof import("./qr/extractEArchiveQr.ts");
 type EArchiveQr = import("./qr/extractEArchiveQr.ts").EArchiveQr;

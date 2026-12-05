@@ -47,6 +47,7 @@ export const RECON_STATUS: Record<ReconciliationStatus, { label: string; tone: T
   cash_100: { label: "Nakit (100 Kasa)", tone: "neutral" },
   resolved_kkeg: { label: "Şahsi harcama (KKEG)", tone: "serious" },
   resolved_lost: { label: "Fiş kayıp", tone: "neutral" },
+  no_receipt_needed: { label: "Belge gerekmez", tone: "neutral" },
 };
 
 export const LEDGER_LABEL: Record<LedgerType, string> = {

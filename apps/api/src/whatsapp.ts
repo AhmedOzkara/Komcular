@@ -9,7 +9,7 @@ import { formatTL } from "./core/journal";
 import { db, insertWhatsAppMessage } from "./db";
 import { HttpError, notFound } from "./http";
 import { analyzeAndStoreReceipts } from "./receiptPipeline";
-import { getStatementTransaction, reconcileCompany, setTransactionResolution } from "./reconcile";
+import { getStatementTransaction, reconcileCompany, resolveActiveTransaction, setTransactionResolution } from "./reconcile";
 import { getCompanyProfile, listCompanies } from "./repo";
 import {
   WHATSAPP_BUTTON_ACTIONS,
@@ -219,15 +219,27 @@ const describeTx = (tx: StatementTransaction) => `${trDate(tx.date)} tarihli ${t
 
 /** Satırı güncel fişlerle yeniden eşleştirip son durumunu döner. */
 function freshTransaction(companyId: string, txId: string): StatementTransaction {
-  return reconcileCompany(companyId).transactions.find((t) => t.id === txId)!;
+  const tx = reconcileCompany(companyId).transactions.find((t) => t.id === txId);
+  if (!tx) throw new HttpError(409, `Bu harcama geçerli ekstrede değil: ${txId}`);
+  return tx;
+}
+
+/**
+ * Satır arşivdeki eski bir ekstredeyse geçerli ekstredeki aynı harcamaya yönlendirilir (yeni ekstre yüklendikten
+ * sonra eski WhatsApp mesajındaki butona basılması). Karşılığı yoksa 409.
+ */
+function activeTransactionOr409(txId: string) {
+  const tx = resolveActiveTransaction(txId);
+  if (tx) return tx;
+  throw new HttpError(409, "Bu harcama arşivlenmiş eski bir ekstreye ait ve güncel ekstrede bulunmuyor; işlem yapılmadı.");
 }
 
 /** POST /api/reconciliation/:txId/request-via-whatsapp */
 export async function requestMissingReceipt(txId: string): Promise<WhatsAppMessage> {
-  const found = getStatementTransaction(txId);
-  if (!found) throw notFound(`Ekstre satırı bulunamadı: ${txId}`);
+  if (!getStatementTransaction(txId)) throw notFound(`Ekstre satırı bulunamadı: ${txId}`);
+  const found = activeTransactionOr409(txId);
   const company = getCompanyProfile(found.companyId)!;
-  const tx = freshTransaction(company.id, txId);
+  const tx = freshTransaction(company.id, found.id);
   if (tx.reconciliationStatus !== "missing_receipt") {
     throw new HttpError(409, `Bu satır için belge talebi gerekmiyor (durum: ${tx.reconciliationStatus}).`);
   }
@@ -259,12 +271,14 @@ export interface ButtonActionResult {
  */
 export async function applyButtonAction(
   companyId: string,
-  txId: string,
+  requestedTxId: string,
   action: WhatsAppButtonAction,
   opts: { simulated: boolean; waMessageId?: string },
 ): Promise<ButtonActionResult> {
-  const found = getStatementTransaction(txId);
-  if (!found || found.companyId !== companyId) throw notFound(`Bu mükellefe ait ekstre satırı bulunamadı: ${txId}`);
+  const original = getStatementTransaction(requestedTxId);
+  if (!original || original.companyId !== companyId) throw notFound(`Bu mükellefe ait ekstre satırı bulunamadı: ${requestedTxId}`);
+  // Eski ekstredeki butona basıldıysa geçerli ekstredeki aynı harcamaya uygulanır.
+  const txId = activeTransactionOr409(requestedTxId).id;
   const company = getCompanyProfile(companyId)!;
   const current = freshTransaction(companyId, txId);
   if (!ACTIONABLE.has(current.reconciliationStatus)) {

@@ -81,8 +81,9 @@ export function listCompanies(): Company[] {
     .all() as Array<{ company_id: string; status: ReceiptStatus; n: number }>;
   const missingRows = db
     .prepare(
-      `SELECT company_id, COUNT(*) AS n FROM statement_transactions
-       WHERE reconciliation_status = 'missing_receipt' GROUP BY company_id`,
+      `SELECT t.company_id, COUNT(*) AS n FROM statement_transactions t
+       JOIN statements s ON s.id = t.statement_id AND s.archived_at IS NULL
+       WHERE t.reconciliation_status = 'missing_receipt' GROUP BY t.company_id`,
     )
     .all() as Array<{ company_id: string; n: number }>;
 

@@ -143,7 +143,28 @@ export type ReconciliationStatus =
   | "personal_card_331"
   | "cash_100"
   | "resolved_kkeg"
-  | "resolved_lost";
+  | "resolved_lost"
+  /** Sözleşmeye ek (#15 onayı bekliyor): banka faizi/masrafı veya nakit avans; fiş/fatura aranmaz. */
+  | "no_receipt_needed";
+
+/**
+ * Ekstre satırının türü. purchase: fiş/fatura gereken harcama; bank_fee: faiz, BSMV, KKDF, kart ücreti, kredili hayat
+ * sigortası (belge yerine ekstre geçer); cash_advance: nakit avans veya karttan havale (gider değil);
+ * refund: iade / iptal (alacak; eşleşen harcamanın belgesi aranmaz).
+ */
+export type StatementTransactionKind = "purchase" | "bank_fee" | "cash_advance" | "refund";
+
+/** Yüklenen ekstrenin özeti: kaynak biçim, banka, kartlar ve ekstre toplamıyla sağlama. */
+export interface StatementSourceInfo {
+  format: "csv" | "pdf" | "excel";
+  bank: string | null;
+  cards: string[];
+  /** Hesap kesim tarihi (YYYY-MM-DD). */
+  periodEnd: string | null;
+  /** verified: okunan satırlar ekstredeki TOPLAM ile kuruşu kuruşuna tuttu; mismatch: tutmadı (eksik satır olabilir). */
+  totalCheck: "verified" | "mismatch" | "unavailable";
+  totalMessage: string | null;
+}
 
 /** Mükellefin WhatsApp butonlarıyla verdiği, eşleştirmenin ezemeyeceği kararlar. */
 export type ReconciliationResolution = "resolved_kkeg" | "resolved_lost";
@@ -159,6 +180,10 @@ export interface StatementTransaction {
   installmentInfo: string | null;
   /** Sözleşmeye ek: CSV'deki veya karttan çıkarılan ödeme tipi. */
   paymentType: StatementPaymentType;
+  /** Sözleşmeye ek (#15 onayı bekliyor): satır türü. */
+  transactionKind: StatementTransactionKind;
+  /** Sözleşmeye ek (#15 onayı bekliyor): taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
+  installmentTotal: number | null;
   reconciliationStatus: ReconciliationStatus;
   matchScore: number;
   matchedReceiptId: string | null;
@@ -175,11 +200,37 @@ export interface ReconciliationSummary {
   cash100: number;
   resolvedKkeg: number;
   resolvedLost: number;
+  noReceiptNeeded: number;
+}
+
+/** Yüklenmiş ekstre (Sözleşmeye ek, #15 onayı bekliyor). Yeni ekstre gelince eskisi 48 saat arşivde kalır. */
+export interface StatementInfo extends StatementSourceInfo {
+  id: string;
+  fileName: string | null;
+  rowCount: number;
+  uploadedAt: string;
+  /** null: geçerli ekstre. Doluysa arşivde; expiresAt zamanına kadar geri alınabilir. */
+  archivedAt: string | null;
+  expiresAt: string | null;
+}
+
+/** Şirket kartıyla ödenmiş, ekstre döneminde olduğu hâlde ekstrede karşılığı bulunmayan fiş. */
+export interface ReceiptWithoutTransaction {
+  receiptId: string;
+  merchantName: string | null;
+  receiptDate: string;
+  grandTotal: number;
+  cardLast4: string | null;
+  reason: string;
 }
 
 export interface ReconciliationResult {
   summary: ReconciliationSummary;
   transactions: StatementTransaction[];
+  // Sözleşmeye ek (#15 onayı bekliyor):
+  statement?: StatementInfo | null;
+  archivedStatements?: StatementInfo[];
+  receiptsWithoutTransaction?: ReceiptWithoutTransaction[];
 }
 
 // ---- WhatsApp mesaj günlüğü & simülatör (API_CONTRACT.md §5) ----

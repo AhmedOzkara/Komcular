@@ -1,301 +1,51 @@
-// Banka / kredi kartı ekstre mutabakatı: CSV ayrıştırma + puanlamalı fiş eşleştirme.
-// Tamamen deterministik koddur; AI'a matematik yaptırılmaz.
+// Banka / kredi kartı ekstre mutabakatı: puanlamalı fiş eşleştirme, ekstre saklama ve kayıt. Ekstre dosyası
+// statementParser.ts'te ayrıştırılır. Tamamen deterministik koddur; AI'a matematik yaptırılmaz.
 //
 // Puanlama (en fazla 100):
-//   Tutar birebir +50  |  taksit tutarı × taksit sayısı ≈ fiş toplamı +45
-//   Tarih aynı gün +30 |  1–3 gün provizyon kayması +20 (taksitte n. ay kaydırılır)
-//   Satıcı adı eşleşmesi +20
+//   Tutar birebir +50  |  ekstredeki taksitli işlem toplamı = fiş toplamı +50
+//                      |  taksit tutarı × taksit sayısı ≈ fiş toplamı +45
+//   Tarih aynı gün +30 |  1–3 gün provizyon kayması +20 (taksitte işlem tarihi veya n. ay)
+//   Satıcı adı eşleşmesi +20 (ödeme aracısı önekleri ve il adları sayılmaz)
+//   Kart: fişteki kartın son 4 hanesi ekstre satırıyla aynı +10, farklı −30
 //   ≥ 80 → matched, 50–79 → possible_match, eşleşme yok → missing_receipt
+// Atama: toplam puanı en yüksek eşleşme kümesi seçilir (Macar algoritması); bir fiş tek satıra bağlanır, taksitli
+// fişin her taksiti ayrı satıra bağlanabilir.
 // Ödeme tipi: nakit satır → cash_100; şahsi kart / şirkete kayıtsız kart → personal_card_331.
+// Banka faizi/masrafı, nakit avans ve iade → no_receipt_needed; iade edilen (fişsiz) harcama da belge istemez.
+// Ekstre saklama: yeni ekstre öncekinin yerine geçer; önceki 48 saat arşivde kalır ve geri alınabilir.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config";
 import { formatTL, toKurus } from "./core/journal";
 import { db, nowIso } from "./db";
-import { badRequest, notFound } from "./http";
+import { HttpError, notFound } from "./http";
 import { getCompanyProfile, listReceipts } from "./repo";
+import { decodeCsv, merchantMatches, type ParsedStatement, type ParsedStatementRow } from "./statementParser";
 import type {
+  ReceiptWithoutTransaction,
   ReconciliationResolution,
   ReconciliationResult,
   ReconciliationStatus,
   ReconciliationSummary,
+  StatementInfo,
   StatementPaymentType,
+  StatementSourceInfo,
   StatementTransaction,
+  StatementTransactionKind,
   StoredReceipt,
 } from "./types";
+
+export { decodeCsv, maskPii, merchantMatches, parseStatementCsv, parseStatementPdf, parseStatementSheets } from "./statementParser";
+export type { ParsedStatement, ParsedStatementRow, SkippedRow } from "./statementParser";
 
 export const MATCHED_MIN_SCORE = 80;
 export const POSSIBLE_MIN_SCORE = 50;
 const DATE_WINDOW_DAYS = 3;
-const MAX_ROWS = 5000;
-
-// ================================================================ CSV ayrıştırma
-
-export interface ParsedStatementRow {
-  date: string;
-  description: string;
-  amount: number;
-  cardLast4: string | null;
-  installmentInfo: string | null;
-  paymentType: StatementPaymentType;
-}
-
-export interface SkippedRow {
-  line: number;
-  reason: string;
-}
-
-/** UTF-8 (BOM'lu/BOM'suz); geçersizse Türkçe Excel'in Windows-1254 kodlaması. */
-export function decodeCsv(buf: Buffer): string {
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-  } catch {
-    text = new TextDecoder("windows-1254").decode(buf);
-  }
-  return text.replace(/^﻿/, "");
-}
-
-const TR_LOWER: Record<string, string> = { ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u" };
-const normKey = (s: string) =>
-  s
-    .toLocaleLowerCase("tr-TR")
-    .replace(/[çğıöşü]/g, (ch) => TR_LOWER[ch])
-    .replace(/[^a-z0-9]/g, "");
-
-type Column = "date" | "description" | "amount" | "cardLast4" | "installmentInfo" | "paymentType";
-
-const HEADER_ALIASES: Record<Column, string[]> = {
-  date: ["date", "tarih", "islemtarihi"],
-  description: ["description", "aciklama", "islemaciklamasi", "merchant", "isyeri"],
-  amount: ["amount", "tutar", "islemtutari"],
-  cardLast4: ["cardlast4", "kart", "kartno", "kartnumarasi", "kartson4"],
-  installmentInfo: ["installmentinfo", "installment", "taksit", "taksitbilgisi"],
-  paymentType: ["paymenttype", "odemetipi", "odemesekli", "odemeturu"],
-};
-
-const PAYMENT_ALIASES: Record<StatementPaymentType, string[]> = {
-  company_card: ["companycard", "sirketkarti", "ticarikart", "ticarikredikarti", "kurumsalkart"],
-  personal_card: ["personalcard", "sahsikart", "bireyselkart", "kisiselkart"],
-  bank_transfer: ["banktransfer", "havale", "eft", "fast", "banka", "debit", "bankakarti"],
-  cash: ["cash", "nakit"],
-};
-
-function detectDelimiter(headerLine: string): string {
-  const counts = [",", ";", "\t"].map((d) => [d, headerLine.split(d).length - 1] as const);
-  const [best, count] = counts.reduce((a, b) => (b[1] > a[1] ? b : a));
-  return count > 0 ? best : ",";
-}
-
-/** RFC 4180: tırnaklı alanlar, "" kaçışı, alan içinde satır sonu. */
-function parseCsvRecords(text: string, delimiter: string): Array<{ line: number; fields: string[] }> {
-  const records: Array<{ line: number; fields: string[] }> = [];
-  let fields: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  let line = 1;
-  let recordLine = 1;
-
-  const endRecord = () => {
-    fields.push(field);
-    if (fields.some((f) => f.trim() !== "")) records.push({ line: recordLine, fields });
-    fields = [];
-    field = "";
-  };
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else inQuotes = false;
-      } else {
-        if (ch === "\n") line++;
-        field += ch;
-      }
-    } else if (ch === '"' && field.trim() === "") {
-      field = "";
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      fields.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      endRecord();
-      line++;
-      recordLine = line;
-    } else {
-      field += ch;
-    }
-  }
-  if (field !== "" || fields.length > 0) endRecord();
-  return records;
-}
-
-/** "2026-12-05", "05.12.2026", "05/12/2026" → "2026-12-05" */
-function parseDate(raw: string): string | null {
-  let y: number, m: number, d: number;
-  let match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (match) [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  else if ((match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/))) {
-    [d, m, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  } else return null;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return dt.toISOString().slice(0, 10);
-}
-
-/** "2400.00", "2.400,00", "1,185.40", "-500,00", "(500)" , "2.400 TL" → sayı */
-function parseAmount(raw: string): number | null {
-  let s = raw.replace(/\s|TL|TRY|₺/gi, "");
-  if (!s) return null;
-  let negative = false;
-  if (/^\(.*\)$/.test(s)) {
-    negative = true;
-    s = s.slice(1, -1);
-  }
-  if (s.startsWith("-")) {
-    negative = true;
-    s = s.slice(1);
-  } else if (s.endsWith("-")) {
-    negative = true;
-    s = s.slice(0, -1);
-  } else if (s.startsWith("+")) s = s.slice(1);
-  if (!/^[\d.,]+$/.test(s)) return null;
-
-  const lastComma = s.lastIndexOf(",");
-  const lastDot = s.lastIndexOf(".");
-  if (lastComma >= 0 && lastDot >= 0) {
-    // Son ayraç ondalıktır.
-    s = lastComma > lastDot ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
-  } else if (lastComma >= 0) {
-    const decimals = s.length - lastComma - 1;
-    s = s.split(",").length === 2 && decimals !== 3 ? s.replace(",", ".") : s.replace(/,/g, "");
-  } else if (lastDot >= 0) {
-    const decimals = s.length - lastDot - 1;
-    if (s.split(".").length > 2 || decimals === 3) s = s.replace(/\./g, ""); // "2.400" = 2400 TL
-  }
-  const n = Number(s);
-  if (!Number.isFinite(n)) return null;
-  const rounded = Math.round(n * 100) / 100;
-  return negative ? -rounded : rounded;
-}
-
-function parseCard(raw: string): string | null {
-  const digits = raw.replace(/\D/g, "");
-  return digits.length >= 4 ? digits.slice(-4) : null;
-}
-
-function normalizeInstallment(n: number, total: number): string | null {
-  return total > 1 && total <= 36 && n >= 1 && n <= total ? `${n}/${total}` : null;
-}
-
-function parseInstallment(raw: string, description: string): string | null {
-  const fromColumn = raw.match(/(\d{1,2})\s*\/\s*(\d{1,2})/);
-  if (fromColumn) return normalizeInstallment(Number(fromColumn[1]), Number(fromColumn[2]));
-  const fromText = description.match(/(\d{1,2})\s*\/\s*(\d{1,2})\s*TAKS/i);
-  return fromText ? normalizeInstallment(Number(fromText[1]), Number(fromText[2])) : null;
-}
-
-function parsePaymentType(raw: string): StatementPaymentType | null {
-  const key = normKey(raw);
-  if (!key) return null;
-  for (const [type, aliases] of Object.entries(PAYMENT_ALIASES) as Array<[StatementPaymentType, string[]]>) {
-    if (aliases.includes(key)) return type;
-  }
-  return null;
-}
-
-/** KVKK: açıklamalardaki IBAN, kart numarası ve TCKN maskelenir (son 4 hane kalır). */
-export function maskPii(text: string): string {
-  return text
-    .replace(/\bTR\d{2}(?:\s?\d{4}){5}\s?\d{2}\b/gi, (m) => `TR** **** ${m.replace(/\D/g, "").slice(-4)}`)
-    .replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, (m) => `**** ${m.replace(/\D/g, "").slice(-4)}`)
-    .replace(/\b[1-9]\d{10}\b/g, (m) => `*******${m.slice(-4)}`);
-}
-
-/**
- * Beklenen başlık: date,description,amount,cardLast4,installmentInfo,paymentType
- * (Türkçe başlıklar, ";" ayraç, ondalık virgül ve gg.aa.yyyy tarih de kabul edilir.)
- */
-export function parseStatementCsv(
-  text: string,
-  companyCardLast4: string[],
-): { rows: ParsedStatementRow[]; skipped: SkippedRow[] } {
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
-  const records = parseCsvRecords(text, detectDelimiter(firstLine));
-  if (records.length === 0) throw badRequest("CSV dosyası boş.");
-
-  const header = records[0].fields.map(normKey);
-  const col = {} as Record<Column, number>;
-  for (const key of Object.keys(HEADER_ALIASES) as Column[]) {
-    col[key] = header.findIndex((h) => HEADER_ALIASES[key].includes(h));
-  }
-  const missing = (["date", "description", "amount"] as const).filter((k) => col[k] < 0);
-  if (missing.length) {
-    throw badRequest(
-      `CSV başlığında zorunlu sütunlar eksik (${missing.join(", ")}). ` +
-        "Beklenen başlık: date,description,amount,cardLast4,installmentInfo,paymentType",
-    );
-  }
-  if (records.length - 1 > MAX_ROWS) throw badRequest(`Tek ekstrede en fazla ${MAX_ROWS} satır yüklenebilir.`);
-
-  const skipped: SkippedRow[] = [];
-  const drafts: Array<ParsedStatementRow & { line: number; explicitType: StatementPaymentType | null }> = [];
-  for (const rec of records.slice(1)) {
-    const get = (k: Column) => (col[k] >= 0 ? (rec.fields[col[k]] ?? "").trim() : "");
-    const date = parseDate(get("date"));
-    if (!date) {
-      skipped.push({ line: rec.line, reason: `Geçersiz tarih: "${get("date").slice(0, 20)}"` });
-      continue;
-    }
-    const description = maskPii(get("description").replace(/\s+/g, " ")).slice(0, 200);
-    if (!description) {
-      skipped.push({ line: rec.line, reason: "Açıklama boş." });
-      continue;
-    }
-    const amount = parseAmount(get("amount"));
-    if (amount === null || amount === 0) {
-      skipped.push({ line: rec.line, reason: `Geçersiz tutar: "${get("amount").slice(0, 20)}"` });
-      continue;
-    }
-    const cardLast4 = parseCard(get("cardLast4"));
-    drafts.push({
-      line: rec.line,
-      date,
-      description,
-      amount,
-      cardLast4,
-      installmentInfo: parseInstallment(get("installmentInfo"), description),
-      explicitType: parsePaymentType(get("paymentType")),
-      paymentType: cardLast4 ? (companyCardLast4.includes(cardLast4) ? "company_card" : "personal_card") : "bank_transfer",
-    });
-  }
-
-  // Bazı bankalar harcamaları eksi yazar: satırların çoğu negatifse işaretler çevrilir.
-  const negatives = drafts.filter((d) => d.amount < 0).length;
-  const flip = negatives > drafts.length - negatives;
-
-  const rows: ParsedStatementRow[] = [];
-  for (const d of drafts) {
-    const amount = flip ? -d.amount : d.amount;
-    if (amount <= 0) {
-      skipped.push({ line: d.line, reason: "Alacak / iade / kart ödemesi satırı (harcama değil)." });
-      continue;
-    }
-    rows.push({
-      date: d.date,
-      description: d.description,
-      amount,
-      cardLast4: d.cardLast4,
-      installmentInfo: d.installmentInfo,
-      paymentType: d.explicitType ?? d.paymentType,
-    });
-  }
-  return { rows, skipped };
-}
+/** İade, harcamadan en fazla bu kadar gün sonra eşleştirilir. */
+const REFUND_WINDOW_DAYS = 120;
+/** Yeni ekstre yüklenince önceki ekstrenin arşivde kalma süresi. */
+export const STATEMENT_RETENTION_HOURS = 48;
 
 // ================================================================ Eşleştirme motoru
 
@@ -306,32 +56,10 @@ export interface TransactionInput {
   amount: number;
   cardLast4: string | null;
   installmentInfo: string | null;
+  installmentTotal: number | null;
   paymentType: StatementPaymentType;
+  kind: StatementTransactionKind;
   resolution: ReconciliationResolution | null;
-}
-
-const TR_UPPER: Record<string, string> = { Ç: "C", Ğ: "G", İ: "I", Ö: "O", Ş: "S", Ü: "U" };
-const MERCHANT_STOPWORDS = new Set([
-  "LTD", "STI", "TIC", "SAN", "TICARET", "SANAYI", "ANONIM", "SIRKETI", "LIMITED", "PAZARLAMA",
-  "MAGAZACILIK", "PETROLCULUK", "HIZMET", "HIZMETI", "HIZMETLERI", "ISTANBUL", "ANKARA", "IZMIR",
-  "TAKSIT", "NAKIT", "ODEME", "SUBE", "POS", "AVM",
-]);
-
-function merchantTokens(name: string): string[] {
-  return name
-    .toLocaleUpperCase("tr-TR")
-    .replace(/[ÇĞİÖŞÜ]/g, (ch) => TR_UPPER[ch])
-    .replace(/[^A-Z0-9]+/g, " ")
-    .split(" ")
-    .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !MERCHANT_STOPWORDS.has(t));
-}
-
-/** Ortak anlamlı kelime (veya ≥4 harfli ön ek): "OPET ISTANBUL 142" ~ "OPET PETROLCULUK A.S." */
-export function merchantMatches(statementText: string, merchantName: string | null): boolean {
-  if (!merchantName) return false;
-  const a = merchantTokens(statementText);
-  const b = merchantTokens(merchantName);
-  return a.some((x) => b.some((y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))));
 }
 
 const dayNumber = (iso: string) =>
@@ -341,6 +69,8 @@ function addMonths(iso: string, months: number): string {
   const dt = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + months, Number(iso.slice(8, 10))));
   return dt.toISOString().slice(0, 10);
 }
+
+const trDate = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 
 interface PairScore {
   score: number;
@@ -361,15 +91,21 @@ export function scorePair(tx: TransactionInput, receipt: StoredReceipt): PairSco
   if (Math.abs(txK - grandK) <= 1) {
     amountPts = 50;
     amountText = `Tutar birebir (${formatTL(tx.amount)})`;
+  } else if (installment && tx.installmentTotal !== null && Math.abs(toKurus(tx.installmentTotal) - grandK) <= 1) {
+    amountPts = 50;
+    usedInstallment = installment;
+    amountText = `Taksit ${installment.n}/${installment.total}: ekstredeki işlem toplamı ${formatTL(tx.installmentTotal)} = fiş toplamı`;
   } else if (installment && Math.abs(txK * installment.total - grandK) <= 100) {
     amountPts = 45;
     usedInstallment = installment;
     amountText = `Taksit ${installment.n}/${installment.total}: ${formatTL(tx.amount)} × ${installment.total} = fiş toplamı ${formatTL(receipt.grandTotal)}`;
   }
 
-  // Taksitli harcamada n. taksit, fiş tarihinden (n-1) ay sonra ekstreye düşer.
-  const expectedDate = usedInstallment ? addMonths(receipt.receiptDate!, usedInstallment.n - 1) : receipt.receiptDate!;
-  const dayDiff = Math.round(dayNumber(tx.date) - dayNumber(expectedDate));
+  // Taksitli harcamada bazı bankalar işlem (fiş) tarihini, bazıları n. taksidin düştüğü ayı yazar: yakın olan alınır.
+  const dayDiffFrom = (expected: string) => Math.round(dayNumber(tx.date) - dayNumber(expected));
+  const candidates = [dayDiffFrom(receipt.receiptDate!)];
+  if (usedInstallment) candidates.push(dayDiffFrom(addMonths(receipt.receiptDate!, usedInstallment.n - 1)));
+  const dayDiff = candidates.reduce((best, diff) => (Math.abs(diff) < Math.abs(best) ? diff : best));
   const absDays = Math.abs(dayDiff);
   let datePts = 0;
   let dateText = `tarih farkı ${dayDiff > 0 ? "+" : ""}${dayDiff} gün (±${DATE_WINDOW_DAYS} gün penceresi dışında)`;
@@ -382,11 +118,26 @@ export function scorePair(tx: TransactionInput, receipt: StoredReceipt): PairSco
   }
 
   const merchant = merchantMatches(tx.description, receipt.merchantName);
+
+  // Fişte kartın son 4 hanesi okunduysa ekstre satırının kartıyla karşılaştırılır. Aynı kart yalnızca tutar
+  // tuttuğunda güçlendirir (tutarı farklı fişi olası eşleşmeye taşımaz); farklı kart her zaman zayıflatır.
+  let cardPts = 0;
+  let cardText = "";
+  if (tx.cardLast4 && receipt.cardLast4) {
+    if (tx.cardLast4 !== receipt.cardLast4) {
+      cardPts = -30;
+      cardText = `, ancak fişteki kart (****${receipt.cardLast4}) ekstredekinden (****${tx.cardLast4}) farklı`;
+    } else if (amountPts > 0) {
+      cardPts = 10;
+      cardText = `, kart ****${tx.cardLast4} aynı`;
+    }
+  }
+
   return {
-    score: amountPts + datePts + (merchant ? 20 : 0),
+    score: Math.max(0, Math.min(100, amountPts + datePts + (merchant ? 20 : 0) + cardPts)),
     absDays,
     installment: usedInstallment,
-    reason: `${amountText}, ${dateText}, ${merchant ? "satıcı eşleşti" : "satıcı adı farklı"}.`,
+    reason: `${amountText}, ${dateText}, ${merchant ? "satıcı eşleşti" : "satıcı adı farklı"}${cardText}.`,
   };
 }
 
@@ -403,13 +154,192 @@ const isCandidate = (r: StoredReceipt) =>
   r.grandTotal > 0 &&
   !r.flags.some((f) => f.code === "DUPLICATE_RECEIPT");
 
+const NO_RECEIPT_REASONS: Record<Exclude<StatementTransactionKind, "purchase">, string> = {
+  bank_fee: "Banka faizi / masrafı: fiş veya fatura aranmaz, ekstre belge yerine geçer (780 Finansman Giderleri).",
+  cash_advance: "Nakit avans / karttan havale: harcama değil, fiş aranmaz. Paranın kullanımı ayrıca belgelenmeli.",
+  refund: "İade / iptal (alacak): fiş aranmaz.",
+};
+
 const RESOLUTION_REASONS: Record<ReconciliationResolution, string> = {
   resolved_kkeg: "Mükellef WhatsApp'tan 'Şahsi Harcama / KKEG' seçti: gider/KDV indirimi yapılmaz (689 KKEG).",
   resolved_lost: "Mükellef WhatsApp'tan 'Fiş Kayıp' seçti: belge olmadan gider/KDV indirimi yapılamaz.",
 };
 
+interface Pair {
+  tx: TransactionInput;
+  receipt: StoredReceipt;
+  m: PairScore;
+  /** Fişin kullanılan "yuvası": tamamı veya n. taksidi. */
+  slot: string;
+}
+
+/** Toplam puanı en yüksek eşleşme (eşitlikte tarihi yakın olan). */
+const pairWeight = (p: Pair) => p.m.score * 100 + (99 - Math.min(p.m.absDays, 99));
+
 /**
- * Saf fonksiyon: ekstre satırlarını fişlerle puanlar ve açgözlü (en yüksek puan önce) eşleştirir.
+ * Macar algoritması (en düşük maliyet, satır ≤ sütun). cost[i][j]; dönüş: satır i → sütun.
+ * Karmaşıklık O(n²·m); bileşenler küçük olduğundan hızlıdır.
+ */
+function hungarian(cost: number[][]): number[] {
+  const n = cost.length;
+  const m = cost[0]?.length ?? 0;
+  const u = new Array<number>(n + 1).fill(0);
+  const v = new Array<number>(m + 1).fill(0);
+  const p = new Array<number>(m + 1).fill(0);
+  const way = new Array<number>(m + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array<number>(m + 1).fill(Infinity);
+    const used = new Array<boolean>(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= m; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= m; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0);
+  }
+  const assignment = new Array<number>(n).fill(-1);
+  for (let j = 1; j <= m; j++) if (p[j] > 0) assignment[p[j] - 1] = j - 1;
+  return assignment;
+}
+
+/** Bu boyutun üzerindeki bileşen açgözlü atanır (çok sayıda aynı tutarlı satır). */
+const MAX_OPTIMAL_COMPONENT = 400;
+
+/** Satır ↔ fiş yuvası en iyi atama: bağlantılı bileşenlere ayrılır, her biri Macar algoritmasıyla çözülür. */
+function assignPairs(pairs: Pair[]): Map<string, Pair> {
+  // Birleşim-bul: aynı satırı veya aynı fişi paylaşan adaylar aynı bileşendedir.
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let root = x;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    for (let cur = x; cur !== root; ) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+  const union = (a: string, b: string) => {
+    for (const k of [a, b]) if (!parent.has(k)) parent.set(k, k);
+    parent.set(find(a), find(b));
+  };
+  for (const p of pairs) union(`t:${p.tx.id}`, `r:${p.receipt.id}`);
+  const components = new Map<string, Pair[]>();
+  for (const p of pairs) {
+    const root = find(`t:${p.tx.id}`);
+    const list = components.get(root);
+    if (list) list.push(p);
+    else components.set(root, [p]);
+  }
+
+  const assigned = new Map<string, Pair>();
+  for (const group of components.values()) {
+    const txIds = [...new Set(group.map((p) => p.tx.id))];
+    const slots = [...new Set(group.map((p) => p.slot))];
+    let chosen: Pair[];
+    if (txIds.length * slots.length > MAX_OPTIMAL_COMPONENT * MAX_OPTIMAL_COMPONENT) {
+      chosen = greedy(group);
+    } else {
+      const BIG = 1_000_000;
+      const size = Math.max(slots.length, txIds.length);
+      const cost = txIds.map(() => new Array<number>(size).fill(BIG));
+      const byCell = new Map<string, Pair>();
+      const txIndex = new Map(txIds.map((id, i) => [id, i]));
+      const slotIndex = new Map(slots.map((slot, j) => [slot, j]));
+      for (const p of group) {
+        const i = txIndex.get(p.tx.id)!;
+        const j = slotIndex.get(p.slot)!;
+        const c = BIG - pairWeight(p);
+        if (c < cost[i][j]) {
+          cost[i][j] = c;
+          byCell.set(`${i}:${j}`, p);
+        }
+      }
+      chosen = hungarian(cost)
+        .map((j, i) => byCell.get(`${i}:${j}`))
+        .filter((p): p is Pair => !!p);
+    }
+    // Aynı fişin hem tamamı hem bir taksidi kullanılamaz: ağır olan kalır.
+    chosen.sort((a, b) => pairWeight(b) - pairWeight(a));
+    const fullUse = new Set<string>();
+    const partUse = new Set<string>();
+    for (const p of chosen) {
+      const full = p.m.installment === null;
+      if (fullUse.has(p.receipt.id) || (full && partUse.has(p.receipt.id))) continue;
+      (full ? fullUse : partUse).add(p.receipt.id);
+      assigned.set(p.tx.id, p);
+    }
+  }
+  return assigned;
+}
+
+/** Açgözlü atama: en yüksek puan önce (çok büyük bileşenler için yedek). */
+function greedy(pairs: Pair[]): Pair[] {
+  const sorted = [...pairs].sort((a, b) => pairWeight(b) - pairWeight(a) || a.tx.id.localeCompare(b.tx.id));
+  const usedTx = new Set<string>();
+  const usedSlot = new Set<string>();
+  const out: Pair[] = [];
+  for (const p of sorted) {
+    if (usedTx.has(p.tx.id) || usedSlot.has(p.slot)) continue;
+    usedTx.add(p.tx.id);
+    usedSlot.add(p.slot);
+    out.push(p);
+  }
+  return out;
+}
+
+/** İade satırı ↔ iade edilen harcama: aynı tutar, aynı satıcı, harcama iadeden önce (en yakın tarihli). */
+function pairRefunds(transactions: TransactionInput[]): Map<string, TransactionInput> {
+  const refundOf = new Map<string, TransactionInput>(); // harcama id → iade satırı
+  const purchases = transactions.filter((t) => t.kind === "purchase");
+  const refunds = transactions.filter((t) => t.kind === "refund").sort((a, b) => a.date.localeCompare(b.date));
+  for (const refund of refunds) {
+    const match = purchases
+      .filter(
+        (p) =>
+          !refundOf.has(p.id) &&
+          Math.abs(toKurus(p.amount) - toKurus(refund.amount)) <= 1 &&
+          p.date <= refund.date &&
+          dayNumber(refund.date) - dayNumber(p.date) <= REFUND_WINDOW_DAYS &&
+          merchantMatches(p.description, refund.description),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (match) {
+      refundOf.set(match.id, refund);
+      refundOf.set(refund.id, match);
+    }
+  }
+  return refundOf;
+}
+
+/**
+ * Saf fonksiyon: ekstre satırlarını fişlerle puanlar ve toplam puanı en yüksek eşleşmeyi seçer.
  * Bir fiş tek bir satıra bağlanır; taksitli fişin her taksit satırı ayrı ayrı bağlanabilir.
  */
 export function matchTransactions(
@@ -417,36 +347,31 @@ export function matchTransactions(
   receipts: StoredReceipt[],
   companyCardLast4: string[],
 ): StatementTransaction[] {
+  return matchWithDetails(transactions, receipts, companyCardLast4).transactions;
+}
+
+/** matchTransactions + eşleşmeyen kartlı fişler (ekstrede karşılığı olmayan). */
+export function matchWithDetails(
+  transactions: TransactionInput[],
+  receipts: StoredReceipt[],
+  companyCardLast4: string[],
+): { transactions: StatementTransaction[]; receiptsWithoutTransaction: ReceiptWithoutTransaction[] } {
   const candidates = receipts.filter(isCandidate);
-  const pairs: Array<{ tx: TransactionInput; receipt: StoredReceipt; m: PairScore }> = [];
+  const pairs: Pair[] = [];
   for (const tx of transactions) {
-    if (tx.resolution) continue;
+    if (tx.resolution || tx.kind !== "purchase") continue;
     for (const receipt of candidates) {
       if (!compatible(tx, receipt)) continue;
       const m = scorePair(tx, receipt);
-      if (m.score >= POSSIBLE_MIN_SCORE) pairs.push({ tx, receipt, m });
+      if (m.score >= POSSIBLE_MIN_SCORE) {
+        pairs.push({ tx, receipt, m, slot: m.installment ? `${receipt.id}#${m.installment.n}` : `${receipt.id}#full` });
+      }
     }
   }
-  pairs.sort((a, b) => b.m.score - a.m.score || a.m.absDays - b.m.absDays || a.tx.id.localeCompare(b.tx.id));
+  const assigned = assignPairs(pairs);
+  const refundOf = pairRefunds(transactions);
 
-  const assigned = new Map<string, (typeof pairs)[number]>();
-  const fullUse = new Set<string>();
-  const installmentUse = new Map<string, Set<number>>();
-  for (const p of pairs) {
-    if (assigned.has(p.tx.id)) continue;
-    const used = installmentUse.get(p.receipt.id);
-    if (fullUse.has(p.receipt.id)) continue;
-    if (p.m.installment) {
-      if (used?.has(p.m.installment.n)) continue;
-      installmentUse.set(p.receipt.id, (used ?? new Set()).add(p.m.installment.n));
-    } else {
-      if (used?.size) continue;
-      fullUse.add(p.receipt.id);
-    }
-    assigned.set(p.tx.id, p);
-  }
-
-  return transactions.map((tx) => {
+  const results = transactions.map((tx): StatementTransaction => {
     const base = {
       id: tx.id,
       date: tx.date,
@@ -455,12 +380,10 @@ export function matchTransactions(
       cardLast4: tx.cardLast4,
       installmentInfo: tx.installmentInfo,
       paymentType: tx.paymentType,
+      transactionKind: tx.kind,
+      installmentTotal: tx.installmentTotal,
     };
-    const result = (
-      reconciliationStatus: ReconciliationStatus,
-      matchReason: string,
-      p?: (typeof pairs)[number],
-    ): StatementTransaction => ({
+    const result = (reconciliationStatus: ReconciliationStatus, matchReason: string, p?: Pair): StatementTransaction => ({
       ...base,
       reconciliationStatus,
       matchScore: p?.m.score ?? 0,
@@ -472,26 +395,81 @@ export function matchTransactions(
 
     const p = assigned.get(tx.id);
     const matchInfo = p ? ` Eşleşen fiş ${p.receipt.id}: ${p.m.reason}` : "";
+    const counterpart = refundOf.get(tx.id);
 
+    if (tx.kind === "refund") {
+      const what = counterpart ? ` ${trDate(counterpart.date)} tarihli ${formatTL(counterpart.amount)} harcamanın (${counterpart.id}) iadesi.` : "";
+      return result("no_receipt_needed", `${NO_RECEIPT_REASONS.refund}${what}`);
+    }
     if (tx.paymentType === "cash") {
       return result("cash_100", `Nakit ödeme (100 Kasa): banka/kart ekstresinde aranmaz.${matchInfo}`, p);
     }
     const unregisteredCard = !!tx.cardLast4 && !companyCardLast4.includes(tx.cardLast4);
     if (tx.paymentType === "personal_card" || unregisteredCard) {
-      const why = unregisteredCard
-        ? `Şirkete kayıtlı olmayan kart (****${tx.cardLast4})`
-        : "Şahsi kart ile ödeme";
+      const why = unregisteredCard ? `Şirkete kayıtlı olmayan kart (****${tx.cardLast4})` : "Şahsi kart ile ödeme";
       return result("personal_card_331", `${why}: 331 Ortaklara Borçlar.${matchInfo}`, p);
     }
-    if (!p) return result("missing_receipt", "Ekstrede harcama var ancak eşleşen fiş/fatura bulunamadı.");
+    if (tx.kind !== "purchase") return result("no_receipt_needed", NO_RECEIPT_REASONS[tx.kind]);
 
+    const refundNote = counterpart
+      ? ` Dikkat: bu harcama ${trDate(counterpart.date)} tarihinde iade edilmiş (${counterpart.id}); fiş gider yazıldıysa iade belgesiyle düzeltilmeli.`
+      : "";
+    if (!p) {
+      if (counterpart) {
+        return result("no_receipt_needed", `Harcama ${trDate(counterpart.date)} tarihinde iade edilmiş (${counterpart.id}): fiş aranmaz.`);
+      }
+      return result("missing_receipt", "Ekstrede harcama var ancak eşleşen fiş/fatura bulunamadı.");
+    }
     if (p.receipt.status === "invalid") {
       const problem = p.receipt.flags.find((f) => f.severity === "error")?.message ?? "belge hatalı";
-      return result("possible_match", `${p.m.reason} Ancak eşleşen fiş (${p.receipt.id}) Hatalı: ${problem}`, p);
+      return result("possible_match", `${p.m.reason} Ancak eşleşen fiş (${p.receipt.id}) Hatalı: ${problem}${refundNote}`, p);
     }
-    if (p.m.score >= MATCHED_MIN_SCORE) return result("matched", p.m.reason, p);
-    return result("possible_match", `${p.m.reason} Müşavir onayı gerekli.`, p);
+    if (p.m.score >= MATCHED_MIN_SCORE) return result("matched", `${p.m.reason}${refundNote}`, p);
+    return result("possible_match", `${p.m.reason} Müşavir onayı gerekli.${refundNote}`, p);
   });
+
+  return { transactions: results, receiptsWithoutTransaction: receiptsMissingFromStatement(transactions, candidates, assigned, companyCardLast4) };
+}
+
+/**
+ * Şirket kartıyla ödenmiş, ekstre dönemindeki tarihte olduğu hâlde hiçbir satıra bağlanmamış fişler. Ekstrede
+ * karşılığı olmayan kartlı fiş, başka kartla / nakit ödenmiş ya da başka şirkete ait olabilir; müşavir bakmalı.
+ */
+function receiptsMissingFromStatement(
+  transactions: TransactionInput[],
+  candidates: StoredReceipt[],
+  assigned: Map<string, Pair>,
+  companyCardLast4: string[],
+): ReceiptWithoutTransaction[] {
+  // Dönem: taksitsiz şirket kartı harcamalarının tarih aralığı (taksit satırları eski tarih taşır).
+  const companyRows = transactions.filter(
+    (t) => t.kind === "purchase" && !t.installmentInfo && t.cardLast4 && companyCardLast4.includes(t.cardLast4),
+  );
+  if (companyRows.length === 0) return [];
+  const cards = new Set(companyRows.map((t) => t.cardLast4!));
+  const from = companyRows.reduce((min, t) => (t.date < min ? t.date : min), companyRows[0].date);
+  const to = companyRows.reduce((max, t) => (t.date > max ? t.date : max), companyRows[0].date);
+  const matched = new Set([...assigned.values()].map((p) => p.receipt.id));
+  return candidates
+    .filter(
+      (r) =>
+        r.paymentMethod === "company_card" &&
+        !matched.has(r.id) &&
+        r.receiptDate! >= from &&
+        r.receiptDate! <= to &&
+        (!r.cardLast4 || cards.has(r.cardLast4)),
+    )
+    .sort((a, b) => a.receiptDate!.localeCompare(b.receiptDate!))
+    .map((r) => ({
+      receiptId: r.id,
+      merchantName: r.merchantName,
+      receiptDate: r.receiptDate!,
+      grandTotal: r.grandTotal,
+      cardLast4: r.cardLast4,
+      reason:
+        `Fiş şirket kartıyla ödenmiş görünüyor${r.cardLast4 ? ` (****${r.cardLast4})` : ""} ancak ekstrede bu tutarda ` +
+        "harcama yok: başka kartla veya nakit ödenmiş, ekstrenin başka döneminde ya da başka bir mükellefe ait olabilir.",
+    }));
 }
 
 export function summarize(transactions: StatementTransaction[]): ReconciliationSummary {
@@ -505,10 +483,177 @@ export function summarize(transactions: StatementTransaction[]): ReconciliationS
     cash100: count("cash_100"),
     resolvedKkeg: count("resolved_kkeg"),
     resolvedLost: count("resolved_lost"),
+    noReceiptNeeded: count("no_receipt_needed"),
   };
 }
 
-// ================================================================ Veritabanı
+// ================================================================ Ekstre saklama (veritabanı)
+
+interface StatementRow {
+  id: string;
+  company_id: string;
+  file_name: string | null;
+  source: string;
+  row_count: number;
+  uploaded_at: string;
+  archived_at: string | null;
+  expires_at: string | null;
+}
+
+const toStatementInfo = (r: StatementRow): StatementInfo => ({
+  ...(JSON.parse(r.source) as StatementSourceInfo),
+  id: r.id,
+  fileName: r.file_name,
+  rowCount: r.row_count,
+  uploadedAt: r.uploaded_at,
+  archivedAt: r.archived_at,
+  expiresAt: r.expires_at,
+});
+
+const isoPlusHours = (now: Date, hours: number) =>
+  new Date(now.getTime() + hours * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+const isoOf = (now: Date) => now.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** Süresi dolan arşiv ekstrelerini satırlarıyla birlikte siler. */
+export function purgeExpiredStatements(now: Date = new Date()): number {
+  const at = isoOf(now);
+  return db.transaction(() => {
+    const expired = db
+      .prepare("SELECT id FROM statements WHERE archived_at IS NOT NULL AND expires_at <= ?")
+      .all(at) as Array<{ id: string }>;
+    for (const { id } of expired) {
+      db.prepare("DELETE FROM statement_transactions WHERE statement_id = ?").run(id);
+      db.prepare("DELETE FROM statements WHERE id = ?").run(id);
+    }
+    return expired.length;
+  })();
+}
+
+const activeStatementRow = (companyId: string) =>
+  db.prepare("SELECT * FROM statements WHERE company_id = ? AND archived_at IS NULL").get(companyId) as StatementRow | undefined;
+
+/** Geçerli ekstre ve geri alınabilir arşiv (yeniden eskiye). */
+export function listStatements(companyId: string, now: Date = new Date()): { statement: StatementInfo | null; archivedStatements: StatementInfo[] } {
+  purgeExpiredStatements(now);
+  const active = activeStatementRow(companyId);
+  const archived = db
+    .prepare("SELECT * FROM statements WHERE company_id = ? AND archived_at IS NOT NULL ORDER BY archived_at DESC, uploaded_at DESC")
+    .all(companyId) as StatementRow[];
+  return { statement: active ? toStatementInfo(active) : null, archivedStatements: archived.map(toStatementInfo) };
+}
+
+/** Satır kimliği: tüm ekstrelerde ve WhatsApp mesajlarında kullanılanların üstü (eski butonlar yeni satıra denk gelmez). */
+function nextTransactionNumber(): number {
+  const { maxId } = db
+    .prepare(
+      `SELECT MAX(n) AS maxId FROM (
+         SELECT COALESCE(MAX(CAST(SUBSTR(id, 4) AS INTEGER)), 500) AS n FROM statement_transactions
+         UNION ALL
+         SELECT COALESCE(MAX(CAST(SUBSTR(transaction_id, 4) AS INTEGER)), 500) FROM whatsapp_messages WHERE transaction_id LIKE 'tx_%'
+       )`,
+    )
+    .get() as { maxId: number };
+  return maxId;
+}
+
+const rowKey = (r: { date: string; amount: number; description: string; card_last4: string | null }) =>
+  `${r.date}|${toKurus(r.amount)}|${r.description}|${r.card_last4 ?? ""}`;
+
+/**
+ * Mükellefin WhatsApp kararlarını (KKEG / fiş kayıp) bir ekstreden diğerine taşır: aynı tarih, tutar, açıklama ve
+ * karttaki satır aynı harcamadır. Hedefte zaten karar varsa korunur.
+ */
+function carryResolutions(fromStatementId: string, toStatementId: string): void {
+  const decided = db
+    .prepare("SELECT date, amount, description, card_last4, resolution FROM statement_transactions WHERE statement_id = ? AND resolution IS NOT NULL")
+    .all(fromStatementId) as Array<{ date: string; amount: number; description: string; card_last4: string | null; resolution: ReconciliationResolution }>;
+  if (decided.length === 0) return;
+  const pool = new Map<string, ReconciliationResolution[]>();
+  for (const r of decided) pool.set(rowKey(r), [...(pool.get(rowKey(r)) ?? []), r.resolution]);
+  const targets = db
+    .prepare("SELECT id, date, amount, description, card_last4 FROM statement_transactions WHERE statement_id = ? AND resolution IS NULL ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)")
+    .all(toStatementId) as Array<{ id: string; date: string; amount: number; description: string; card_last4: string | null }>;
+  const update = db.prepare("UPDATE statement_transactions SET resolution = ? WHERE id = ?");
+  for (const t of targets) {
+    const resolution = pool.get(rowKey(t))?.shift();
+    if (resolution) update.run(resolution, t.id);
+  }
+}
+
+/**
+ * Yeni ekstreyi geçerli ekstre yapar. Önceki ekstre silinmez: STATEMENT_RETENTION_HOURS boyunca arşivde kalır ve
+ * restoreStatement ile geri alınabilir. Önceki ekstredeki WhatsApp kararları aynı satırlara taşınır.
+ */
+export function saveStatement(
+  companyId: string,
+  parsed: Pick<ParsedStatement, "rows" | "source">,
+  fileName: string | null,
+  now: Date = new Date(),
+): { statement: StatementInfo; previous: StatementInfo | null } {
+  purgeExpiredStatements(now);
+  return db.transaction(() => {
+    const previous = activeStatementRow(companyId);
+    if (previous) {
+      db.prepare("UPDATE statements SET archived_at = ?, expires_at = ? WHERE id = ?").run(
+        isoOf(now),
+        isoPlusHours(now, STATEMENT_RETENTION_HOURS),
+        previous.id,
+      );
+    }
+    const id = `stm_${crypto.randomBytes(6).toString("hex")}`;
+    const uploadedAt = isoOf(now);
+    db.prepare(
+      "INSERT INTO statements (id, company_id, file_name, source, row_count, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, companyId, fileName ? fileName.slice(0, 200) : null, JSON.stringify(parsed.source), parsed.rows.length, uploadedAt);
+
+    const first = nextTransactionNumber() + 1;
+    const insert = db.prepare(
+      `INSERT INTO statement_transactions (id, company_id, statement_id, date, description, amount, card_last4, installment_info,
+                                           installment_total, payment_type, kind, reconciliation_status, created_at)
+       VALUES (@id, @companyId, @statementId, @date, @description, @amount, @cardLast4, @installmentInfo,
+               @installmentTotal, @paymentType, @kind, 'missing_receipt', @createdAt)`,
+    );
+    parsed.rows.forEach((r: ParsedStatementRow, i) =>
+      insert.run({ ...r, id: `tx_${first + i}`, companyId, statementId: id, createdAt: uploadedAt }),
+    );
+    if (previous) carryResolutions(previous.id, id);
+
+    const saved = db.prepare("SELECT * FROM statements WHERE id = ?").get(id) as StatementRow;
+    const archived = previous ? (db.prepare("SELECT * FROM statements WHERE id = ?").get(previous.id) as StatementRow) : null;
+    return { statement: toStatementInfo(saved), previous: archived ? toStatementInfo(archived) : null };
+  })();
+}
+
+/** Eski davranış (testler / araçlar için): yeni ekstreyi kaydeder, öncekini arşivler. */
+export function replaceStatement(companyId: string, rows: ParsedStatementRow[]): void {
+  saveStatement(companyId, { rows, source: { format: "csv", bank: null, cards: [], periodEnd: null, totalCheck: "unavailable", totalMessage: null } }, null);
+}
+
+/**
+ * Arşivdeki ekstreyi yeniden geçerli yapar; şu anki ekstre 48 saatliğine arşive geçer. Sonradan verilen WhatsApp
+ * kararları geri alınan ekstrenin aynı satırlarına taşınır.
+ */
+export function restoreStatement(companyId: string, statementId: string, now: Date = new Date()): StatementInfo {
+  purgeExpiredStatements(now);
+  return db.transaction(() => {
+    const target = db.prepare("SELECT * FROM statements WHERE id = ? AND company_id = ?").get(statementId, companyId) as StatementRow | undefined;
+    if (!target) throw notFound(`Ekstre bulunamadı veya saklama süresi (${STATEMENT_RETENTION_HOURS} saat) doldu: ${statementId}`);
+    if (target.archived_at === null) throw new HttpError(409, "Bu ekstre zaten geçerli ekstre.");
+    const current = activeStatementRow(companyId);
+    if (current) {
+      db.prepare("UPDATE statements SET archived_at = ?, expires_at = ? WHERE id = ?").run(
+        isoOf(now),
+        isoPlusHours(now, STATEMENT_RETENTION_HOURS),
+        current.id,
+      );
+    }
+    db.prepare("UPDATE statements SET archived_at = NULL, expires_at = NULL WHERE id = ?").run(target.id);
+    if (current) carryResolutions(current.id, target.id);
+    return toStatementInfo(db.prepare("SELECT * FROM statements WHERE id = ?").get(target.id) as StatementRow);
+  })();
+}
+
+// ================================================================ Mutabakat (veritabanı)
 
 interface TransactionRow {
   id: string;
@@ -517,43 +662,29 @@ interface TransactionRow {
   amount: number;
   card_last4: string | null;
   installment_info: string | null;
+  installment_total: number | null;
   payment_type: StatementPaymentType;
+  kind: StatementTransactionKind | null;
   resolution: ReconciliationResolution | null;
 }
 
-/** Şirketin önceki ekstresini yenisiyle değiştirir (aynı dosyayı tekrar yüklemek mükerrer satır üretmez). */
-export function replaceStatement(companyId: string, rows: ParsedStatementRow[]): void {
-  db.transaction(() => {
-    // Kimlikler silinen satırlardan önce hesaplanır: eski ekranlardaki tx_ kimlikleri yeni satırlara denk gelmez.
-    const { maxId } = db
-      .prepare("SELECT COALESCE(MAX(CAST(SUBSTR(id, 4) AS INTEGER)), 500) AS maxId FROM statement_transactions")
-      .get() as { maxId: number };
-    db.prepare("DELETE FROM statement_transactions WHERE company_id = ?").run(companyId);
-    const insert = db.prepare(
-      `INSERT INTO statement_transactions (id, company_id, date, description, amount, card_last4, installment_info,
-                                           payment_type, reconciliation_status, created_at)
-       VALUES (@id, @companyId, @date, @description, @amount, @cardLast4, @installmentInfo,
-               @paymentType, 'missing_receipt', @createdAt)`,
-    );
-    const createdAt = nowIso();
-    rows.forEach((r, i) => insert.run({ ...r, id: `tx_${maxId + i + 1}`, companyId, createdAt }));
-  })();
-}
-
-/** Eşleştirmeyi güncel fişlerle yeniden çalıştırır, sonucu kaydeder ve döner. */
+/** Eşleştirmeyi güncel fişlerle yeniden çalıştırır, sonucu kaydeder ve döner (yalnızca geçerli ekstre). */
 export function reconcileCompany(companyId: string): ReconciliationResult {
   const company = getCompanyProfile(companyId);
   if (!company) throw notFound(`Mükellef bulunamadı: ${companyId}`);
+  const { statement, archivedStatements } = listStatements(companyId);
+  const empty: ReconciliationResult = { summary: summarize([]), transactions: [], statement, archivedStatements, receiptsWithoutTransaction: [] };
+  if (!statement) return empty;
 
   const rows = db
     .prepare(
-      `SELECT id, date, description, amount, card_last4, installment_info, payment_type, resolution
-       FROM statement_transactions WHERE company_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)`,
+      `SELECT id, date, description, amount, card_last4, installment_info, installment_total, payment_type, kind, resolution
+       FROM statement_transactions WHERE statement_id = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)`,
     )
-    .all(companyId) as TransactionRow[];
-  if (rows.length === 0) return { summary: summarize([]), transactions: [] };
+    .all(statement.id) as TransactionRow[];
+  if (rows.length === 0) return empty;
 
-  const transactions = matchTransactions(
+  const { transactions, receiptsWithoutTransaction } = matchWithDetails(
     rows.map((r) => ({
       id: r.id,
       date: r.date,
@@ -561,7 +692,9 @@ export function reconcileCompany(companyId: string): ReconciliationResult {
       amount: r.amount,
       cardLast4: r.card_last4,
       installmentInfo: r.installment_info,
+      installmentTotal: r.installment_total,
       paymentType: r.payment_type,
+      kind: r.kind ?? "purchase",
       resolution: r.resolution,
     })),
     listReceipts({ companyId }),
@@ -574,45 +707,68 @@ export function reconcileCompany(companyId: string): ReconciliationResult {
   );
   db.transaction(() => {
     for (const t of transactions) {
-      update.run({
-        id: t.id,
-        status: t.reconciliationStatus,
-        score: t.matchScore,
-        receiptId: t.matchedReceiptId,
-        reason: t.matchReason,
-      });
+      update.run({ id: t.id, status: t.reconciliationStatus, score: t.matchScore, receiptId: t.matchedReceiptId, reason: t.matchReason });
     }
   })();
 
-  return { summary: summarize(transactions), transactions };
+  return { summary: summarize(transactions), transactions, statement, archivedStatements, receiptsWithoutTransaction };
 }
 
 interface StoredTransactionRow extends TransactionRow {
   company_id: string;
+  statement_id: string | null;
   reconciliation_status: ReconciliationStatus;
   match_score: number;
   matched_receipt_id: string | null;
   match_reason: string | null;
 }
 
-/** Son mutabakat sonucuyla birlikte tek bir ekstre satırı. */
-export function getStatementTransaction(txId: string): (StatementTransaction & { companyId: string }) | undefined {
-  const r = db.prepare("SELECT * FROM statement_transactions WHERE id = ?").get(txId) as StoredTransactionRow | undefined;
-  if (!r) return undefined;
+export type StoredStatementTransaction = StatementTransaction & { companyId: string; statementId: string | null; active: boolean };
+
+function toStoredTransaction(r: StoredTransactionRow, active: boolean): StoredStatementTransaction {
   return {
     id: r.id,
     companyId: r.company_id,
+    statementId: r.statement_id,
+    active,
     date: r.date,
     description: r.description,
     amount: r.amount,
     cardLast4: r.card_last4,
     installmentInfo: r.installment_info,
     paymentType: r.payment_type,
+    transactionKind: r.kind ?? "purchase",
+    installmentTotal: r.installment_total,
     reconciliationStatus: r.reconciliation_status,
     matchScore: r.match_score,
     matchedReceiptId: r.matched_receipt_id,
     matchReason: r.match_reason ?? "",
   };
+}
+
+/** Son mutabakat sonucuyla birlikte tek bir ekstre satırı (active: geçerli ekstrede mi). */
+export function getStatementTransaction(txId: string): StoredStatementTransaction | undefined {
+  const r = db.prepare("SELECT * FROM statement_transactions WHERE id = ?").get(txId) as StoredTransactionRow | undefined;
+  if (!r) return undefined;
+  const active = !!r.statement_id && activeStatementRow(r.company_id)?.id === r.statement_id;
+  return toStoredTransaction(r, active);
+}
+
+/**
+ * Geçerli ekstredeki karşılık: satır arşivdeki bir ekstredeyse (mükellef eski bir WhatsApp mesajındaki butona bastı)
+ * geçerli ekstredeki aynı harcama (aynı tarih, tutar, açıklama, kart) döner; yoksa undefined.
+ */
+export function resolveActiveTransaction(txId: string): StoredStatementTransaction | undefined {
+  const found = getStatementTransaction(txId);
+  if (!found || found.active) return found;
+  const active = activeStatementRow(found.companyId);
+  if (!active) return undefined;
+  const candidates = db
+    .prepare("SELECT * FROM statement_transactions WHERE statement_id = ? AND date = ? ORDER BY CAST(SUBSTR(id, 4) AS INTEGER)")
+    .all(active.id, found.date) as StoredTransactionRow[];
+  const key = rowKey({ date: found.date, amount: found.amount, description: found.description, card_last4: found.cardLast4 });
+  const same = candidates.find((c) => rowKey(c) === key);
+  return same ? toStoredTransaction(same, true) : undefined;
 }
 
 /** Mükellefin WhatsApp kararı (null = kararı kaldır, normal eşleştirmeye dön). */

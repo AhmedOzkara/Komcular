@@ -202,6 +202,12 @@ export const api = {
     return request("/api/statements/upload", jsonBody("POST", { companyId, useDemoStatement: true }));
   },
 
+  /** POST /api/statements/:id/restore — arşivdeki (48 saat) ekstreyi yeniden geçerli yapar. */
+  restoreStatement(companyId: string, statementId: string): Promise<OkResponse> {
+    if (USE_MOCK) return Promise.reject(new ApiError("Demo (mock) modunda ekstre geri alma yok; gerçek API ile çalışır.", 400));
+    return request(`/api/statements/${encodeURIComponent(statementId)}/restore`, jsonBody("POST", { companyId }));
+  },
+
   /** GET /api/reconciliation?companyId=... */
   getReconciliation(companyId: string): Promise<ReconciliationResult> {
     if (USE_MOCK) return wrapMock(mockServer.getReconciliation(companyId));

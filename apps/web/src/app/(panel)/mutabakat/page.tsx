@@ -1,14 +1,29 @@
 "use client";
 
-import { CircleCheck, Download, Eye, FileSpreadsheet, FileUp, FileX, Landmark, MessageCircle, Send, Sparkles } from "lucide-react";
+import {
+  ArchiveRestore,
+  CircleCheck,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  FileUp,
+  FileX,
+  History,
+  Landmark,
+  MessageCircle,
+  Receipt,
+  Send,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReconStatusBadge, Spinner } from "@/components/ui";
 import { api, errorText, saveFile } from "@/lib/api";
-import { cn, formatDate, formatTL } from "@/lib/format";
+import { cn, formatDate, formatDateTime, formatTL } from "@/lib/format";
 import { TONE_ICON_CLASSES, type Tone } from "@/lib/labels";
-import type { ReconciliationStatus, ReconciliationTransaction } from "@/lib/types";
+import type { ReconciliationStatus, ReconciliationTransaction, StatementInfo } from "@/lib/types";
 import { useApiData } from "@/lib/use-api-data";
 
 /** Sade filtre grupları: 7 teknik durum yerine 4 anlaşılır grup + tümü. */
@@ -18,7 +33,7 @@ const GROUPS: Record<Exclude<Filter, "all">, ReconciliationStatus[]> = {
   matched: ["matched"],
   check: ["possible_match"],
   missing: ["missing_receipt"],
-  other: ["personal_card_331", "cash_100", "resolved_kkeg", "resolved_lost"],
+  other: ["personal_card_331", "cash_100", "resolved_kkeg", "resolved_lost", "no_receipt_needed"],
 };
 
 const TILES: Array<{ key: Filter; label: string; hint: string; tone: Tone }> = [
@@ -26,8 +41,21 @@ const TILES: Array<{ key: Filter; label: string; hint: string; tone: Tone }> = [
   { key: "matched", label: "Eşleşti", hint: "Fişi bulundu, sorun yok", tone: "good" },
   { key: "check", label: "Kontrol edin", hint: "Benzer fiş var, emin değiliz", tone: "warning" },
   { key: "missing", label: "Fişi yok", hint: "Mükellefe sorabilirsiniz", tone: "critical" },
-  { key: "other", label: "Diğer", hint: "Şahsi kart, nakit, yanıtlanan", tone: "neutral" },
+  { key: "other", label: "Diğer", hint: "Şahsi kart, nakit, banka masrafı, yanıtlanan", tone: "neutral" },
 ];
+
+const KIND_LABEL = { bank_fee: "Banka masrafı", cash_advance: "Nakit avans", refund: "İade" } as const;
+
+const FORMAT_LABEL: Record<StatementInfo["format"], string> = { csv: "CSV", pdf: "PDF", excel: "Excel" };
+const ACCEPTED_FILE = /\.(csv|txt|pdf|xlsx|xlsm|xls)$/i;
+
+/** "Örnek ekstre · Akbank PDF · 05.12.2026 14:30" */
+const describeStatement = (s: StatementInfo) =>
+  [s.fileName, [s.bank, FORMAT_LABEL[s.format]].filter(Boolean).join(" "), formatDateTime(s.uploadedAt)].filter(Boolean).join(" · ");
+
+/** Arşivdeki ekstrenin silinmesine kalan süre (saat, yukarı yuvarlanır). */
+const hoursLeft = (expiresAt: string | null) =>
+  expiresAt ? Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 3_600_000)) : 0;
 
 const SAMPLE_CSV = [
   "date,description,amount,cardLast4,installmentInfo,paymentType",
@@ -39,7 +67,7 @@ const SAMPLE_CSV = [
 export default function ReconciliationPage() {
   const { company, version, refresh, toast } = useApp();
   const companyId = company?.id ?? null;
-  const [busy, setBusy] = useState<null | "demo" | "csv">(null);
+  const [busy, setBusy] = useState<null | "demo" | "csv" | "restore">(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -52,6 +80,9 @@ export default function ReconciliationPage() {
   if (!company) return null;
 
   const transactions = recon.data?.transactions ?? [];
+  const statement = recon.data?.statement ?? null;
+  const archived = recon.data?.archivedStatements ?? [];
+  const notInStatement = recon.data?.receiptsWithoutTransaction ?? [];
   const receiptById = new Map((receipts.data ?? []).map((r) => [r.id, r]));
   const askedTx = new Set(
     (messages.data ?? []).flatMap((m) => (m.buttons ?? []).map((b) => b.id.split(":")[1]).filter(Boolean)),
@@ -77,8 +108,12 @@ export default function ReconciliationPage() {
 
   async function uploadCsv(file: File) {
     if (!companyId) return;
-    if (!/\.(csv|txt)$/i.test(file.name)) {
-      toast({ tone: "error", title: "Yalnızca CSV dosyası yükleyebilirsiniz." });
+    if (!ACCEPTED_FILE.test(file.name)) {
+      toast({
+        tone: "error",
+        title: "Ekstreyi PDF, Excel veya CSV olarak yükleyin.",
+        description: "Bankanın internet şubesinden indirdiğiniz hesap özeti (PDF veya Excel) olduğu gibi yüklenebilir.",
+      });
       return;
     }
     setBusy("csv");
@@ -88,7 +123,22 @@ export default function ReconciliationPage() {
       setFilter("all");
       refresh();
     } catch (e) {
-      toast({ tone: "error", title: "CSV işlenemedi", description: errorText(e) });
+      toast({ tone: "error", title: "Ekstre işlenemedi", description: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore(s: StatementInfo) {
+    if (!companyId) return;
+    setBusy("restore");
+    try {
+      const res = await api.restoreStatement(companyId, s.id);
+      toast({ tone: "success", title: "Önceki ekstre geri alındı", description: res.message });
+      setFilter("all");
+      refresh();
+    } catch (e) {
+      toast({ tone: "error", title: "Ekstre geri alınamadı", description: errorText(e) });
     } finally {
       setBusy(null);
     }
@@ -122,7 +172,7 @@ export default function ReconciliationPage() {
       <input
         ref={fileRef}
         type="file"
-        accept=".csv,text/csv,text/plain"
+        accept=".pdf,.xlsx,.xlsm,.xls,.csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain"
         className="sr-only"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -152,7 +202,7 @@ export default function ReconciliationPage() {
             title="Henüz ekstre yüklenmedi"
             description={
               <>
-                {company.name} için bankadan aldığınız ekstreyi (CSV) yükleyin ya da örnek ekstreyle deneyin. Dosyanın biçimini görmek
+                {company.name} için bankadan aldığınız ekstreyi (internet şubesinden indirilen PDF, Excel veya CSV) yükleyin ya da örnek ekstreyle deneyin. Dosyanın biçimini görmek
                 için örnek dosyayı indirebilirsiniz.
               </>
             }
@@ -175,6 +225,49 @@ export default function ReconciliationPage() {
         </Card>
       ) : (
         <>
+          {statement && (
+            <div className="mb-4 rounded-xl border border-gri-200 bg-white px-4 py-3 text-sm text-gri-600">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <FileSpreadsheet className="size-4 text-gri-400" aria-hidden />
+                <span className="font-semibold text-lacivert-950">Geçerli ekstre:</span>
+                <span>{describeStatement(statement)}</span>
+                {statement.periodEnd && <span>· hesap kesim {formatDate(statement.periodEnd)}</span>}
+              </p>
+              {statement.totalMessage && (
+                <p className={cn("mt-1 flex items-start gap-1.5", statement.totalCheck === "mismatch" ? "font-semibold text-uyari-yazi" : "text-basari-yazi")}>
+                  {statement.totalCheck === "mismatch" ? (
+                    <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  ) : (
+                    <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  )}
+                  {statement.totalMessage}
+                </p>
+              )}
+            </div>
+          )}
+
+          {archived.length > 0 && (
+            <div className="mb-4 rounded-xl border border-gri-200 bg-gri-50 px-4 py-3" role="region" aria-label="Önceki ekstreler">
+              <p className="flex items-center gap-2 text-sm font-semibold text-lacivert-950">
+                <History className="size-4 text-gri-500" aria-hidden />
+                Önceki ekstre{archived.length > 1 ? "ler" : ""} 48 saat saklanır; bir sorun varsa geri dönebilirsiniz.
+              </p>
+              <ul className="mt-2 space-y-2">
+                {archived.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 text-sm text-gri-600">
+                    <span>
+                      {describeStatement(s)} · {s.rowCount} satır ·{" "}
+                      <span className="font-medium">{hoursLeft(s.expiresAt)} saat sonra silinecek</span>
+                    </span>
+                    <Button size="sm" variant="secondary" icon={ArchiveRestore} loading={busy === "restore"} disabled={busy !== null} onClick={() => restore(s)}>
+                      Bu ekstreye geri dön
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
             {TILES.map((t) => {
               const active = filter === t.key;
@@ -230,8 +323,16 @@ export default function ReconciliationPage() {
                           <td className="px-3 py-3.5 align-top">
                             <p className="font-semibold text-slate-900">{tx.description}</p>
                             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-gri-600">
-                              {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : "Nakit"}
-                              {tx.installmentInfo && <Badge tone="brand">Taksit {tx.installmentInfo}</Badge>}
+                              {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : tx.paymentType === "bank_transfer" ? "Banka hesabı" : "Nakit"}
+                              {tx.installmentInfo && (
+                                <Badge tone="brand">
+                                  Taksit {tx.installmentInfo}
+                                  {tx.installmentTotal ? ` · toplam ${formatTL(tx.installmentTotal)}` : ""}
+                                </Badge>
+                              )}
+                              {tx.transactionKind && tx.transactionKind !== "purchase" && (
+                                <Badge tone="neutral">{KIND_LABEL[tx.transactionKind]}</Badge>
+                              )}
                             </p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-3.5 text-right align-top font-semibold tabular">{formatTL(tx.amount)}</td>
@@ -283,6 +384,29 @@ export default function ReconciliationPage() {
               </div>
             )}
           </Card>
+
+          {notInStatement.length > 0 && (
+            <Card className="mt-6">
+              <CardHeader
+                icon={Receipt}
+                title={`Ekstrede bulunmayan kartlı fişler (${notInStatement.length})`}
+                description="Şirket kartıyla ödenmiş görünen, ekstre döneminde olduğu hâlde ekstrede karşılığı olmayan fişler. Başka kartla / nakit ödenmiş ya da başka mükellefe ait olabilir."
+              />
+              <ul className="divide-y divide-slate-100">
+                {notInStatement.map((r) => (
+                  <li key={r.receiptId} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-[15px]">
+                    <Link href={`/fisler?id=${encodeURIComponent(r.receiptId)}`} className="font-semibold text-lacivert-700 hover:underline">
+                      {r.merchantName ?? r.receiptId}
+                    </Link>
+                    <span className="text-sm text-gri-600">
+                      {formatDate(r.receiptDate)}
+                      {r.cardLast4 ? ` · Kart ****${r.cardLast4}` : ""} · <span className="font-semibold tabular text-slate-900">{formatTL(r.grandTotal)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </>
       )}
     </>

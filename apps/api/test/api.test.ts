@@ -539,13 +539,17 @@ describe("ekstre mutabakatı", () => {
       cash100: 1,
       resolvedKkeg: 0,
       resolvedLost: 0,
+      noReceiptNeeded: 0,
     });
     assert.ok(json.transactions.every((t: any) => /^tx_\d+$/.test(t.id)));
+    assert.ok(json.transactions.every((t: any) => t.transactionKind === "purchase"));
+    assert.equal(json.statement.format, "csv");
 
     const opet = txBy(json, "OPET");
     assert.equal(opet.reconciliationStatus, "matched");
     assert.equal(opet.matchedReceiptId, "rcp_1001");
-    assert.equal(opet.matchScore, 90);
+    assert.equal(opet.matchScore, 100, "tutar + provizyon kayması + satıcı + aynı kart");
+    assert.ok(opet.matchReason.includes("kart ****4821 aynı"), opet.matchReason);
     assert.match(opet.matchReason, /Tutar birebir.*\+2 gün provizyon kayması.*satıcı eşleşti/);
 
     const teknosa = txBy(json, "TEKNOSA");
@@ -643,9 +647,11 @@ describe("ekstre mutabakatı", () => {
       "07.12.2026;HAVALE TR12 0006 1005 1978 6457 8413 26 KIRA;15.000,00;;;Havale\r\n";
     const { status, json } = await uploadCsv("cmp_teknoyildiz", csv);
     assert.equal(status, 200, JSON.stringify(json));
-    assert.equal(json.imported, 3);
-    assert.equal(json.summary.totalTransactions, 3, "yeni ekstre öncekinin yerine geçer");
-    assert.equal(json.skipped.length, 2);
+    assert.equal(json.imported, 4, "iade satırı da tutulur (belge aranmaz)");
+    assert.equal(json.summary.totalTransactions, 4, "yeni ekstre öncekinin yerine geçer");
+    assert.equal(json.skipped.length, 1);
+    const iade = txBy(json, "IADE ZARA");
+    assert.deepEqual([iade.transactionKind, iade.amount, iade.reconciliationStatus], ["refund", 4850, "no_receipt_needed"]);
 
     const opet = txBy(json, "OPET; ISTANBUL");
     assert.equal(opet.amount, 2400);
@@ -698,6 +704,269 @@ describe("ekstre mutabakatı", () => {
     const empty = await api("GET", "/api/reconciliation?companyId=cmp_demo");
     assert.deepEqual(empty.json.transactions, []);
     assert.equal(empty.json.summary.totalTransactions, 0);
+  });
+
+  test("banka CSV'si: üstte özet, altta adres; kart özetten, faiz ve BSMV 'belge gerekmez', taksit (02/03)", async () => {
+    const csv =
+      "Kart Türü / No:;Örnek Platinum / **** **** **** 4821;\r\n" +
+      "Hesap Kesim Tarihi;08.12.2026;\r\n" +
+      "Ekstre Borcu;3.026,53 TL;\r\n" +
+      "Tarih;Açıklama;Tutar;Puan;\r\n" +
+      "03.12.2026;IYZICO/ORNEK KIRTASIYE      ISTANBUL      TR;2.400,00 TL;0;\r\n" +
+      "04.12.2026;ÖRNEK MAĞAZA                 (02/03);500,00 TL;0;\r\n" +
+      "05.12.2026;İNTERNET Şb-Ödemeniz için Teşekkürler;-1.000,00 TL;0;\r\n" +
+      "08.12.2026;TOPLAM DÖNEM FAİZİ;120,50 TL;0;\r\n" +
+      "08.12.2026;NAKİT AVANS BSMV;6,03 TL;0;\r\n" +
+      "\r\nAkbank T.A.Ş.\r\nGenel Müdürlük: Örnek Mah. Örnek Cad. No:1\r\n";
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", csv);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.imported, 4);
+    assert.deepEqual(json.skipped.map((s: any) => s.reason), ["Alacak / kart ödemesi satırı (harcama değil)."], "adres satırları atlanan satır sayılmaz");
+    assert.deepEqual(
+      [json.statement.format, json.statement.bank, json.statement.cards, json.statement.periodEnd],
+      ["csv", "Akbank", ["4821"], "2026-12-08"],
+    );
+    assert.ok(json.transactions.every((t: any) => t.cardLast4 === "4821" && t.paymentType === "company_card"));
+    for (const text of ["FAİZİ", "BSMV"]) {
+      const fee = txBy(json, text);
+      assert.equal(fee.transactionKind, "bank_fee", text);
+      assert.equal(fee.reconciliationStatus, "no_receipt_needed", text);
+      assert.match(fee.matchReason, /780/);
+    }
+    assert.equal(json.summary.noReceiptNeeded, 2);
+    assert.equal(txBy(json, "ÖRNEK MAĞAZA").installmentInfo, "2/3");
+    assert.equal(txBy(json, "ÖRNEK MAĞAZA").transactionKind, "purchase");
+
+    // Belge gerekmeyen satır için mükellefe soru gönderilmez.
+    const ask = await api("POST", `/api/reconciliation/${txBy(json, "FAİZİ").id}/request-via-whatsapp`);
+    assert.equal(ask.status, 409);
+  });
+
+  // test/fixtures/ekstre-ornek.xlsx / .xls: UYDURMA ekstre, okuyucudan bağımsız bir kütüphaneyle (SheetJS) üretildi.
+  // Kapak sayfası + Borç/Alacak sütunları + ~300 benzersiz metin (xls'te metin tablosu CONTINUE kayıtlarına bölünür).
+  for (const file of ["ekstre-ornek.xlsx", "ekstre-ornek.xls"]) {
+    test(`Excel (${file.split(".").pop()}): kapak sayfası atlanır, borç/alacak sütunları, tarih hücreleri, iade eşleşir`, async () => {
+      const buf = fs.readFileSync(path.join(__dirname, "fixtures", file));
+      const { status, json } = await uploadCsv("cmp_teknoyildiz", buf, file);
+      assert.equal(status, 200, JSON.stringify(json));
+      assert.deepEqual(
+        [json.statement.format, json.statement.bank, json.statement.cards, json.statement.periodEnd, json.statement.fileName],
+        ["excel", "Garanti BBVA", ["4821"], "2026-12-02", file],
+      );
+      assert.equal(json.imported, 304, "4 satır + 300 market; ödeme atlanır");
+      assert.deepEqual(json.skipped.map((s: any) => s.reason), ["Alacak / kart ödemesi satırı (harcama değil)."]);
+
+      const flowers = txBy(json, "ÇİÇEKÇİ ŞÜKRÜ İSTANBUL");
+      const refund = txBy(json, "İADE ÇİÇEKÇİ");
+      assert.deepEqual([flowers.date, flowers.amount, flowers.transactionKind], ["2026-11-05", 245.5, "purchase"]);
+      assert.equal(flowers.reconciliationStatus, "no_receipt_needed", flowers.matchReason);
+      assert.match(flowers.matchReason, /iade edilmiş/);
+      assert.deepEqual([refund.transactionKind, refund.amount, refund.reconciliationStatus], ["refund", 245.5, "no_receipt_needed"]);
+      assert.ok(refund.matchReason.includes(flowers.id), refund.matchReason);
+      assert.equal(txBy(json, "ÖRNEK ELEKTRONİK").installmentInfo, "2/3");
+      assert.equal(txBy(json, "DÖNEM FAİZİ").transactionKind, "bank_fee");
+      assert.equal(txBy(json, "MARKET 299").amount, Math.round((10 + 299 / 7) * 100) / 100);
+    });
+  }
+
+  test("Excel: bankaların .xls adıyla verdiği HTML tablo ve Excel 2003 XML okunur; bozuk Excel anlaşılır 415", async () => {
+    const html =
+      "<html><head><meta charset='utf-8'><style>td{color:red}</style></head><body><table>" +
+      "<tr><td colspan='3'>Hesap Hareketleri</td></tr>" +
+      "<tr><th>Tarih</th><th>Açıklama</th><th>Tutar</th></tr>" +
+      "<tr><td>05.12.2026</td><td>OPET &amp; ISTANBUL 142</td><td>-2.400,00</td></tr>" +
+      "<tr><td>06.12.2026</td><td>ORNEK KIRTASIYE</td><td>-150,00</td></tr>" +
+      "<tr><td>07.12.2026</td><td>MAAS ODEMESI</td><td>5.000,00</td></tr>" +
+      "</table></body></html>";
+    const fromHtml = await uploadCsv("cmp_teknoyildiz", Buffer.from(html), "hareketler.xls");
+    assert.equal(fromHtml.status, 200, JSON.stringify(fromHtml.json));
+    assert.equal(fromHtml.json.statement.format, "excel");
+    assert.deepEqual(
+      fromHtml.json.transactions.map((t: any) => [t.date, t.description, t.amount]),
+      [["2026-12-05", "OPET & ISTANBUL 142", 2400], ["2026-12-06", "ORNEK KIRTASIYE", 150]],
+      "eksi harcama, artı gelen para (harcama değil)",
+    );
+
+    const xml =
+      '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
+      'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Ekstre"><Table>' +
+      '<Row><Cell><Data ss:Type="String">Tarih</Data></Cell><Cell><Data ss:Type="String">Açıklama</Data></Cell>' +
+      '<Cell><Data ss:Type="String">Tutar</Data></Cell></Row>' +
+      '<Row><Cell><Data ss:Type="DateTime">2026-12-05T00:00:00.000</Data></Cell><Cell><Data ss:Type="String">OPET ISTANBUL 142</Data></Cell>' +
+      '<Cell><Data ss:Type="Number">2400</Data></Cell></Row>' +
+      "</Table></Worksheet></Workbook>";
+    const fromXml = await uploadCsv("cmp_teknoyildiz", Buffer.from(xml), "ekstre.xls");
+    assert.equal(fromXml.status, 200, JSON.stringify(fromXml.json));
+    assert.deepEqual(fromXml.json.transactions.map((t: any) => [t.date, t.amount]), [["2026-12-05", 2400]]);
+
+    const broken = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)]);
+    const bad = await uploadCsv("cmp_teknoyildiz", broken, "ekstre.xlsx");
+    assert.equal(bad.status, 415);
+    assert.match(bad.json.message, /Excel/);
+    const ole = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600)]);
+    assert.equal((await uploadCsv("cmp_teknoyildiz", ole, "ekstre.xls")).status, 415);
+  });
+
+  test("tarih düzeni: ay/gün/yıl sütunu tanınır, iki haneli yıl, Excel seri günü", async () => {
+    const { parseDate, detectMonthFirst } = await import("../src/statementParser.js");
+    const { excelSerialToDate, isDateFormat } = await import("../src/spreadsheet.js");
+    assert.equal(detectMonthFirst(["11/23/2026", "12/01/2026"]), true);
+    assert.equal(detectMonthFirst(["23/11/2026", "01/12/2026"]), false);
+    assert.equal(detectMonthFirst(["01/02/2026"]), false, "belirsizse Türkiye düzeni (gün önce)");
+    assert.equal(parseDate("11/23/2026", true), "2026-11-23");
+    assert.equal(parseDate("05.12.26"), "2026-12-05");
+    assert.equal(excelSerialToDate(46361), "05.12.2026");
+    assert.equal(excelSerialToDate(59), "28.02.1900");
+    assert.equal(excelSerialToDate(61), "01.03.1900");
+    assert.ok(isDateFormat(14, undefined) && isDateFormat(164, "dd/mm/yyyy;@") && isDateFormat(165, '[$-41F]d mmmm yyyy'));
+    assert.ok(!isDateFormat(4, undefined) && !isDateFormat(166, '#,##0.00\\ "TL"') && !isDateFormat(167, "General"));
+
+    // Tarih biçimi verilmemiş Excel tarihleri düz sayıdır: yalnız tarih sütununda / "Tarihi" etiketinin yanında çevrilir.
+    const { parseStatementSheets } = await import("../src/statementParser.js");
+    const parsed = parseStatementSheets(
+      [{ name: "Ekstre", rows: [["Hesap Kesim Tarihi", "46358"], [], ["Tarih", "Açıklama", "Tutar"], ["46356", "ORNEK INSAAT", "45000"]] }],
+      [],
+    );
+    assert.equal(parsed.source.periodEnd, "2026-12-02");
+    assert.deepEqual(parsed.rows.map((r) => [r.date, r.amount]), [["2026-11-30", 45000]], "45.000 TL tutar tarihe çevrilmez");
+  });
+
+  test("ekstre saklama: yeni ekstre gelince eskisi 48 saat arşivde kalır, geri alınır, süresi dolunca silinir", async () => {
+    await api("POST", "/api/demo/reset");
+    const first = await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    assert.equal(first.status, 200);
+    assert.equal(first.json.previousStatement, null);
+    const zara = txBy(first.json, "ZARA");
+    const kkeg = await api("POST", "/api/whatsapp/simulate-button", { companyId: "cmp_teknoyildiz", transactionId: zara.id, action: "mark_kkeg" });
+    assert.equal(kkeg.status, 200, JSON.stringify(kkeg.json));
+
+    // Aynı ekstre yeniden: mükellefin WhatsApp kararı aynı harcamaya taşınır.
+    const second = await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
+    assert.equal(second.json.previousStatement.id, first.json.statement.id);
+    assert.match(second.json.message, /48 saat/);
+    const hours = (Date.parse(second.json.previousStatement.expiresAt) - Date.parse(second.json.previousStatement.archivedAt)) / 3_600_000;
+    assert.equal(hours, 48);
+    assert.notEqual(txBy(second.json, "ZARA").id, zara.id);
+    assert.equal(txBy(second.json, "ZARA").reconciliationStatus, "resolved_kkeg", "karar yeni ekstreye taşındı");
+
+    // Farklı bir ekstre: eskisi arşivde; dashboard sayacı yalnız geçerli ekstreden.
+    const csv = "date,description,amount,cardLast4,installmentInfo,paymentType\n2026-12-01,ORNEK KIRTASIYE,99.90,4821,,company_card\n";
+    const third = await uploadCsv("cmp_teknoyildiz", csv, "aralik.csv");
+    assert.equal(third.status, 200);
+    assert.equal(third.json.summary.totalTransactions, 1);
+    const list = await api("GET", "/api/statements?companyId=cmp_teknoyildiz");
+    assert.equal(list.json.retentionHours, 48);
+    assert.equal(list.json.statement.fileName, "aralik.csv");
+    assert.deepEqual(list.json.archivedStatements.map((s: any) => s.id), [second.json.statement.id, first.json.statement.id]);
+    const company = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === "cmp_teknoyildiz");
+    assert.equal(company.counts.missingStatements, 1);
+
+    // Eski mesajdaki butona basılırsa: geçerli ekstrede o harcama yok → işlem yapılmaz.
+    const stale = await api("POST", "/api/whatsapp/simulate-button", { companyId: "cmp_teknoyildiz", transactionId: zara.id, action: "mark_lost" });
+    assert.equal(stale.status, 409);
+    assert.match(stale.json.message, /arşiv/);
+
+    // Geri alma: arşivdeki ekstre geçerli olur, şu anki arşive geçer; karar korunur.
+    const restored = await api("POST", `/api/statements/${second.json.statement.id}/restore`, { companyId: "cmp_teknoyildiz" });
+    assert.equal(restored.status, 200, JSON.stringify(restored.json));
+    assert.equal(restored.json.statement.id, second.json.statement.id);
+    assert.equal(txBy(restored.json, "ZARA").reconciliationStatus, "resolved_kkeg");
+    assert.ok(restored.json.archivedStatements.some((s: any) => s.id === third.json.statement.id));
+    // Eski ekstrenin butonu, geçerli ekstredeki aynı harcamaya uygulanır.
+    const viaOld = await api("POST", "/api/whatsapp/simulate-button", { companyId: "cmp_teknoyildiz", transactionId: zara.id, action: "mark_lost" });
+    assert.equal(viaOld.status, 200, JSON.stringify(viaOld.json));
+    assert.equal(viaOld.json.transaction.id, txBy(restored.json, "ZARA").id);
+    assert.equal(viaOld.json.transaction.reconciliationStatus, "resolved_lost");
+
+    assert.equal((await api("POST", `/api/statements/${second.json.statement.id}/restore`, { companyId: "cmp_teknoyildiz" })).status, 409);
+    assert.equal((await api("POST", "/api/statements/stm_yok/restore", { companyId: "cmp_teknoyildiz" })).status, 404);
+    assert.equal((await api("POST", `/api/statements/${third.json.statement.id}/restore`, { companyId: "cmp_marmara" })).status, 404);
+
+    // 48 saat sonra arşiv satırlarıyla birlikte silinir; geçerli ekstre kalır.
+    const { purgeExpiredStatements, listStatements } = await import("../src/reconcile.js");
+    assert.equal(purgeExpiredStatements(new Date(Date.now() + 47 * 3_600_000)), 0);
+    assert.equal(purgeExpiredStatements(new Date(Date.now() + 49 * 3_600_000)), 2);
+    const after = listStatements("cmp_teknoyildiz");
+    assert.equal(after.statement!.id, second.json.statement.id);
+    assert.deepEqual(after.archivedStatements, []);
+    assert.equal((await api("POST", `/api/statements/${third.json.statement.id}/restore`, { companyId: "cmp_teknoyildiz" })).status, 404);
+    assert.equal((await api("GET", "/api/reconciliation?companyId=cmp_teknoyildiz")).json.summary.totalTransactions, second.json.imported);
+  });
+
+  test("eşleştirme: en iyi toplam atama, farklı kart, iade, ekstrede olmayan kartlı fiş", async () => {
+    const { matchTransactions, matchWithDetails } = await import("../src/reconcile.js");
+    const receipt = (id: string, grandTotal: number, receiptDate: string, merchantName: string, cardLast4: string | null = null) =>
+      ({ id, status: "pre_approved", receiptDate, grandTotal, flags: [], paymentMethod: "company_card", merchantName, cardLast4 }) as any;
+    const tx = (id: string, date: string, description: string, amount: number, extra: Record<string, unknown> = {}) => ({
+      id, date, description, amount, cardLast4: "1111", installmentInfo: null, installmentTotal: null,
+      paymentType: "company_card" as const, kind: "purchase" as const, resolution: null, ...extra,
+    });
+    const cards = ["1111", "2222"];
+
+    // Açgözlü seçim tx_2'ye en yüksek puanlı R1'i verir ve tx_1 fişsiz kalırdı; en iyi atama ikisini de eşleştirir.
+    const best = matchTransactions(
+      [tx("tx_1", "2026-07-12", "ALFA MARKET", 100), tx("tx_2", "2026-07-10", "ALFA MARKET", 100, { cardLast4: "2222" })],
+      [receipt("R1", 100, "2026-07-10", "ALFA MARKET"), receipt("R2", 100, "2026-07-07", "GAMMA", "2222")],
+      cards,
+    );
+    assert.deepEqual(best.map((t) => [t.id, t.matchedReceiptId, t.reconciliationStatus]), [
+      ["tx_1", "R1", "matched"],
+      ["tx_2", "R2", "matched"],
+    ]);
+
+    // Fişteki kart ekstredekinden farklı: tutar, tarih ve satıcı tutsa da yalnız olası eşleşme.
+    const [otherCard] = matchTransactions([tx("tx_1", "2026-07-10", "ALFA MARKET", 100)], [receipt("R1", 100, "2026-07-10", "ALFA MARKET", "9999")], cards);
+    assert.equal(otherCard.reconciliationStatus, "possible_match");
+    assert.match(otherCard.matchReason, /\*\*\*\*9999\) ekstredekinden \(\*\*\*\*1111\) farklı/);
+
+    // İade: fişi olmayan iade edilmiş harcama belge istemez; fişi olan uyarı alır. Kartlı fiş ekstrede yoksa listelenir.
+    const { transactions, receiptsWithoutTransaction } = matchWithDetails(
+      [
+        tx("tx_1", "2026-07-10", "BETA SPOR ISTANBUL", 250),
+        tx("tx_2", "2026-07-11", "ALFA MARKET", 100),
+        tx("tx_3", "2026-07-15", "IADE BETA SPOR", 250, { kind: "refund" }),
+        tx("tx_4", "2026-07-16", "ALFA MARKET IADE", 100, { kind: "refund" }),
+      ],
+      [receipt("R1", 100, "2026-07-11", "ALFA MARKET"), receipt("R9", 777, "2026-07-11", "DELTA YAPI"), receipt("R8", 50, "2026-06-01", "ESKI")],
+      cards,
+    );
+    const by = (id: string) => transactions.find((t) => t.id === id)!;
+    assert.equal(by("tx_1").reconciliationStatus, "no_receipt_needed");
+    assert.match(by("tx_1").matchReason, /iade edilmiş \(tx_3\)/);
+    assert.equal(by("tx_2").reconciliationStatus, "matched");
+    assert.match(by("tx_2").matchReason, /Dikkat: bu harcama .* iade edilmiş \(tx_4\)/);
+    assert.match(by("tx_3").matchReason, /tx_1/);
+    assert.deepEqual(receiptsWithoutTransaction.map((r) => r.receiptId), ["R9"], "dönem dışındaki fiş listelenmez");
+  });
+
+  test("eşleştirme: ödeme aracısı öneki ve il adı; ekstredeki taksit toplamı ve işlem tarihi; masraf fişe bağlanmaz", async () => {
+    const { matchTransactions, merchantMatches } = await import("../src/reconcile.js");
+    assert.ok(merchantMatches("IYZICO/ornekpazar.com.tr (01/03)", "ORNEKPAZAR TURKEY PERAKENDE HIZMETLERI LTD"));
+    assert.ok(merchantMatches("PAYTR ÖD/ORNEKDUKKAN (03/03)", "Ornekdukkan Elektronik"));
+    assert.ok(!merchantMatches("ORNEK KISI CANKIRI TR", "CANKIRI ET LOKANTASI"), "il adı satıcı sayılmaz");
+    assert.ok(!merchantMatches("PAYCELL/GETIR PERAKENDE", "PAYCELL ILETISIM"), "ödeme aracısı satıcı sayılmaz");
+
+    const receipt = (id: string, grandTotal: number, receiptDate: string, merchantName: string) =>
+      ({ id, status: "pre_approved", receiptDate, grandTotal, flags: [], paymentMethod: "company_card", merchantName }) as any;
+    const tx = (id: string, description: string, amount: number, extra: Record<string, unknown> = {}) => ({
+      id, date: "2026-07-16", description, amount, cardLast4: "4821", installmentInfo: null, installmentTotal: null,
+      paymentType: "company_card" as const, kind: "purchase" as const, resolution: null, ...extra,
+    });
+    const result = matchTransactions(
+      [
+        // Banka taksidi işlem tarihiyle ve toplam tutarla yazar ("3.750,00 TL'lik işlemin 3/3 taksidi").
+        tx("tx_1", "IYZICO *ORNEKPAZAR.COM.TISTANBUL TR", 1250, { installmentInfo: "3/3", installmentTotal: 3750 }),
+        tx("tx_2", "DÖNEM FAİZİ", 210.5, { kind: "bank_fee" }),
+      ],
+      [receipt("rcp_a", 3750, "2026-07-16", "ORNEKPAZAR TURKEY PERAKENDE"), receipt("rcp_b", 210.5, "2026-07-16", "ORNEK")],
+      ["4821"],
+    );
+    assert.equal(result[0].reconciliationStatus, "matched");
+    assert.equal(result[0].matchedReceiptId, "rcp_a");
+    assert.equal(result[0].matchScore, 100);
+    assert.match(result[0].matchReason, /işlem toplamı/);
+    assert.equal(result[1].reconciliationStatus, "no_receipt_needed");
+    assert.equal(result[1].matchedReceiptId, null);
   });
 });
 
@@ -993,6 +1262,8 @@ describe("whatsapp", () => {
   });
 
   test("Cloud API hatası → delivery failed; token yoksa → simulated (sunucu çökmez)", async () => {
+    // Önceki testlerin WhatsApp kararları yeniden yüklenen ekstreye taşınır; temiz başlangıç için sıfırlanır.
+    await api("POST", "/api/demo/reset");
     await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
     const zara = await txId("cmp_teknoyildiz", "ZARA");
 

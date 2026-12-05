@@ -304,7 +304,8 @@ function countPagesNeedingAi(evidence: PageEvidence[], qrPayloads: string[]) {
   }).length;
 }
 
-async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
+/** PDF'i açar; açılamazsa UnsupportedDocumentError. İş bitince task.destroy() çağrılmalı. */
+export async function openPdf(bytes: Buffer) {
   const lib = await pdfjs();
   const task = lib.getDocument({
     data: new Uint8Array(bytes),
@@ -315,12 +316,16 @@ async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
     cMapUrl: pdfAssets("cmaps"),
     cMapPacked: true,
   });
-  let document;
   try {
-    document = await task.promise;
+    return { lib, task, document: await task.promise };
   } catch {
+    await task.destroy().catch(() => undefined);
     throw new UnsupportedDocumentError("PDF açılamadı; dosya bozuk ya da parola korumalı olabilir.");
   }
+}
+
+async function preparePdf(bytes: Buffer): Promise<PreparedDocument> {
+  const { lib, task, document } = await openPdf(bytes);
   try {
     const pages: PreparedPage[] = [];
     const qrPayloads: string[] = [];
