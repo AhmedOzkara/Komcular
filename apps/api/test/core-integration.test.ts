@@ -40,7 +40,7 @@ Object.assign(process.env, {
 const muse = {
   server: null as Server | null,
   queue: [] as Array<{ status: number; content: string }>,
-  calls: [] as Array<{ path: string; auth: string; model: string; hasImage: boolean; promptText: string }>,
+  calls: [] as Array<{ path: string; auth: string; model: string; hasImage: boolean; imageTypes: string[]; promptText: string }>,
   /** Yanıt gecikmesi (yavaş model) ve aynı anda işlenen istek sayısı. */
   delayMs: 0,
   inFlight: 0,
@@ -62,6 +62,7 @@ async function startFakeMuse() {
         auth: req.headers.authorization ?? "",
         model: body.model,
         hasImage: user.some((p: any) => p.type === "image_url" && /^data:image\/png;base64,/.test(p.image_url?.url)),
+        imageTypes: user.filter((p: any) => p.type === "image_url").map((p: any) => /^data:([^;]+);/.exec(p.image_url?.url)?.[1] ?? ""),
         promptText: user.find((p: any) => p.type === "text")?.text ?? "",
       });
       const next = muse.queue.shift() ?? { status: 500, content: "beklenmeyen Muse çağrısı" };
@@ -124,10 +125,10 @@ async function api(method: string, url: string, body?: unknown) {
   return { status: res.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() as any };
 }
 
-async function analyze(companyId: string, image: Buffer = uniquePng()) {
+async function analyze(companyId: string, image: Buffer = uniquePng(), fileName = "fis.png") {
   const form = new FormData();
   form.append("companyId", companyId);
-  form.append("file", new Blob([new Uint8Array(image)], { type: "image/png" }), "fis.png");
+  form.append("file", new Blob([new Uint8Array(image)]), fileName);
   const res = await fetch(`${baseUrl}/api/receipts/analyze`, { method: "POST", body: form });
   return { status: res.status, json: (await res.json()) as any };
 }
@@ -148,7 +149,7 @@ const opetFuel = (over: object = {}) => ({
   documentType: "okc_fisi",
   hasNonFiscalNotice: false,
   merchantName: "OPET PETROLCULUK A.S.",
-  merchantVkn: "6440012345",
+  merchantVkn: "6440012348",
   receiptNo: "0187",
   receiptDate: "2026-12-04",
   plateDetected: "34 TKN 01",
@@ -169,7 +170,7 @@ const meyhane = (over: object = {}) => ({
   documentType: "okc_fisi",
   hasNonFiscalNotice: false,
   merchantName: "KARAKOY MEYHANE GIDA LTD. STI.",
-  merchantVkn: "5170098765",
+  merchantVkn: "5170098760",
   receiptNo: "0533",
   receiptDate: "2026-12-03",
   plateDetected: null,
@@ -422,5 +423,71 @@ describe("gerçek core: e-Arşiv karekod ve eksik alanlar", { skip: !HAS_CORE &&
     assert.equal(r.json.lineItems.length, 1);
     assert.equal(r.json.lineItems[0].vatRate, 0);
     assert.equal(r.json.lineItems[0].quantity, 1);
+  });
+});
+
+/** Tek sayfalı, metin içeren en küçük geçerli PDF (sentetik e-Arşiv fatura görünümü). */
+function minimalPdf(text: string) {
+  const content = `BT /F1 18 Tf 72 760 Td (${text}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = body.length;
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const entries = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  const xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${entries}`;
+  return Buffer.from(`${body}${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`, "latin1");
+}
+
+describe("gerçek core: PDF ve bir görselde birden çok fiş", { skip: !HAS_CORE && "services/core yok" }, () => {
+  test("PDF fatura → ilk sayfa JPEG'e çevrilip Muse'a gider, önizleme JPEG olarak saklanır", async () => {
+    muse.reply(opetFuel({ receiptNo: "0701", documentType: "e_arsiv" }));
+    const callsBefore = muse.calls.length;
+    const r = await analyze("cmp_teknoyildiz", minimalPdf(`E-ARSIV FATURA ${Date.now()}`), "fatura.pdf");
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(muse.calls.length - callsBefore, 1);
+    assert.deepEqual(muse.calls.at(-1)!.imageTypes, ["image/jpeg"]);
+    assert.equal(r.json.receiptNo, "0701");
+    assert.equal(r.json.extractionMethod, "ai");
+    assert.match(r.json.imageUrl, /\.jpg$/);
+    const preview = await fetch(baseUrl + r.json.imageUrl);
+    assert.equal(preview.status, 200);
+    assert.deepEqual([...new Uint8Array(await preview.arrayBuffer()).subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  });
+
+  test("bir fotoğrafta iki fiş → iki kayıt; yanıt ilk fiş + additionalReceipts", async () => {
+    muse.queue.push({ status: 200, content: JSON.stringify({ receipts: [
+      opetFuel({ receiptNo: "0801" }),
+      meyhane({ receiptNo: "0802", paymentMethod: "cash", cardLast4: null }),
+    ] }) });
+    const r = await analyze("cmp_teknoyildiz");
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.receiptNo, "0801");
+    assert.equal(r.json.additionalReceipts.length, 1);
+    const second = r.json.additionalReceipts[0];
+    assert.equal(second.receiptNo, "0802");
+    assert.notEqual(second.id, r.json.id);
+    const list = await api("GET", "/api/receipts?companyId=cmp_teknoyildiz");
+    const numbers = list.json.receipts.map((x: any) => x.receiptNo);
+    assert.ok(numbers.includes("0801") && numbers.includes("0802"));
+  });
+
+  test("bozuk PDF veya tanınmayan dosya → 415 ve anlaşılır mesaj; Muse çağrılmaz", async () => {
+    const callsBefore = muse.calls.length;
+    let r = await analyze("cmp_teknoyildiz", Buffer.from("%PDF-1.7\nbozuk"), "fatura.pdf");
+    assert.equal(r.status, 415);
+    assert.match(r.json.message, /PDF/);
+    r = await analyze("cmp_teknoyildiz", Buffer.from("düz metin"), "fis.txt");
+    assert.equal(r.status, 415);
+    assert.match(r.json.message, /HEIC/);
+    assert.equal(muse.calls.length, callsBefore);
   });
 });

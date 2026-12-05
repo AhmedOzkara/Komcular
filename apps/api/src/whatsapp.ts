@@ -8,7 +8,7 @@ import { config, isWhatsAppConfigured } from "./config";
 import { formatTL } from "./core/journal";
 import { db, insertWhatsAppMessage } from "./db";
 import { HttpError, notFound } from "./http";
-import { analyzeAndStoreReceipt } from "./receiptPipeline";
+import { analyzeAndStoreReceipts } from "./receiptPipeline";
 import { getStatementTransaction, reconcileCompany, setTransactionResolution } from "./reconcile";
 import { getCompanyProfile, listCompanies } from "./repo";
 import {
@@ -173,12 +173,13 @@ async function downloadMedia(mediaId: string): Promise<Buffer> {
   if (!meta.url || !(meta.url.startsWith("https://") || meta.url.startsWith(`${graphBaseUrl}/`))) {
     throw new Error("Medya adresi geçersiz.");
   }
-  if ((meta.file_size ?? 0) > config.maxUploadBytes) throw new Error("Görsel çok büyük (en fazla 10 MB).");
+  const limitMb = Math.round(config.maxUploadBytes / 1024 / 1024);
+  if ((meta.file_size ?? 0) > config.maxUploadBytes) throw new Error(`Dosya çok büyük (en fazla ${limitMb} MB).`);
 
   const fileRes = await fetch(meta.url, { headers: auth, signal: AbortSignal.timeout(20_000) });
   if (!fileRes.ok) throw new Error(`Medya indirilemedi (HTTP ${fileRes.status}).`);
   const buffer = Buffer.from(await fileRes.arrayBuffer());
-  if (buffer.length > config.maxUploadBytes) throw new Error("Görsel çok büyük (en fazla 10 MB).");
+  if (buffer.length > config.maxUploadBytes) throw new Error(`Dosya çok büyük (en fazla ${limitMb} MB).`);
   return buffer;
 }
 
@@ -341,8 +342,8 @@ function extractMessages(payload: any): IncomingMessage[] {
         if (m.type === "image") {
           msg.mediaId = m.image?.id;
           msg.caption = m.image?.caption;
-        } else if (m.type === "document" && String(m.document?.mime_type ?? "").startsWith("image/")) {
-          msg.type = "image"; // fotoğrafı "belge" olarak gönderenler
+        } else if (m.type === "document" && /^(image\/|application\/pdf$)/.test(String(m.document?.mime_type ?? ""))) {
+          msg.type = "image"; // fotoğrafı "belge" olarak gönderenler, e-Arşiv PDF'i ve iPhone HEIC
           msg.mediaId = m.document?.id;
           msg.caption = m.document?.caption ?? m.document?.filename;
         } else if (m.type === "interactive" && m.interactive?.button_reply) {
@@ -377,10 +378,10 @@ async function handleIncomingImage(company: CompanyProfile, msg: IncomingMessage
     delivery: "received",
     waMessageId: msg.waMessageId,
   });
-  let receipt: StoredReceipt;
+  let receipts: StoredReceipt[];
   try {
     const image = await downloadMedia(msg.mediaId!);
-    receipt = await analyzeAndStoreReceipt({
+    receipts = await analyzeAndStoreReceipts({
       company,
       image,
       fileName: msg.caption || `whatsapp-${msg.mediaId}`,
@@ -390,18 +391,21 @@ async function handleIncomingImage(company: CompanyProfile, msg: IncomingMessage
     console.warn(`[whatsapp] Fiş işlenemedi (${company.id}): ${err instanceof Error ? err.message : String(err)}`);
     const hint =
       err instanceof HttpError && err.status === 415
-        ? "Lütfen fişin fotoğrafını (JPG/PNG) gönderiniz."
+        ? "Lütfen fişin fotoğrafını ya da e-Arşiv PDF'ini gönderiniz."
         : "Lütfen birkaç dakika sonra tekrar gönderiniz.";
     await sendToCompany(company, { text: `⚠️ Fişiniz şu an işlenemedi. ${hint}` });
     return;
   }
   db.prepare("UPDATE whatsapp_messages SET image_url = ?, receipt_id = ? WHERE id = ?").run(
-    receipt.imageUrl,
-    receipt.id,
+    receipts[0].imageUrl,
+    receipts[0].id,
     inbound.id,
   );
-  if (receipt.whatsappAutoReply) {
-    await sendToCompany(company, { text: receipt.whatsappAutoReply, receiptId: receipt.id });
+  if (receipts.length > 1) {
+    await sendToCompany(company, { text: `📑 Gönderdiğiniz belgede ${receipts.length} fiş bulundu; her biri ayrı işlendi.` });
+  }
+  for (const receipt of receipts) {
+    if (receipt.whatsappAutoReply) await sendToCompany(company, { text: receipt.whatsappAutoReply, receiptId: receipt.id });
   }
 }
 

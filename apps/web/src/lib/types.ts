@@ -130,6 +130,8 @@ export interface ReceiptAnalysisResult {
   extractionMethod?: ExtractionMethod;
   /** Yapay zekâ kullanımı (#15 C). Karekoddan okunduysa null. */
   aiUsage?: AiUsage | null;
+  /** Yalnız POST /api/receipts/analyze yanıtında: aynı yüklemede bulunan diğer fişler (bir fotoğrafta birden çok fiş, çok sayfalı PDF). */
+  additionalReceipts?: ReceiptAnalysisResult[];
 }
 
 export type ExtractionMethod = "qr" | "ai" | "qr+ai";

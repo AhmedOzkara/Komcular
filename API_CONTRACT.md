@@ -90,7 +90,7 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 ### `POST /api/receipts/analyze`
 **Content-Type:** `multipart/form-data`
 - `companyId` (string, zorunlu)
-- `file` (image file: jpg/png/webp, zorunlu)
+- `file` (zorunlu): jpg/png/webp fotoğraf, iPhone HEIC/HEIF fotoğrafı veya PDF (e-Arşiv fatura). En fazla 20 MB. Tür, uzantıdan değil içerikten belirlenir; desteklenmeyen veya açılamayan dosya `415` döner.
 - `source` (`"web_upload" | "whatsapp" | "whatsapp_simulator"`, opsiyonel)
 
 **Response (`200 OK`):**
@@ -159,6 +159,15 @@ extractionMethod?: "qr" | "ai" | "qr+ai";
 aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
 ```
 Bu alanları `services/core` üretir. `apps/api` bunları olduğu gibi saklar ve `GET /api/receipts` yanıtında da döner.
+
+**Bir yüklemede birden çok fiş** (isteğe bağlı ek alan, ekip onayı bekliyor; eski istemciler kırılmaz):
+```ts
+// Yalnız POST /api/receipts/analyze yanıtında. Bir fotoğrafta yan yana çekilmiş birden çok fiş veya çok sayfalı
+// PDF'te birden çok fatura varsa: yanıtın kendisi ilk fiştir, diğerleri burada döner. Tek fişte alan hiç gelmez.
+// Her fiş ayrı kayıttır (ayrı id) ve GET /api/receipts listesinde ayrı görünür; hepsi aynı önizleme görselini paylaşır.
+additionalReceipts?: ReceiptAnalysisResult[];
+```
+PDF ve HEIC yüklemelerinde `imageUrl` görsele çevrilmiş önizlemeyi (PDF'in ilk sayfası, HEIC'in JPEG'i) gösterir.
 
 ### `GET /api/receipts?companyId=cmp_teknoyildiz&status=all`
 Dönen yapı: `{ "receipts": [ ...ReceiptAnalysisResult ] }`
@@ -332,4 +341,13 @@ export interface CoreAnalyzeInput {
 }
 
 export async function analyzeReceiptWithCore(input: CoreAnalyzeInput): Promise<ReceiptAnalysisResult>;
+```
+
+Ek dışa aktarımlar (isteğe bağlı; `apps/api` varsa kullanır, yoksa yukarıdaki tek fişlik fonksiyona düşer):
+```ts
+// Yüklenen dosyayı analize hazırlar: iPhone EXIF yönü, HEIC → JPEG, PDF → sayfa görselleri (+ gömülü e-Arşiv karekodu).
+// Desteklenmeyen/bozuk dosyada name === "UnsupportedDocumentError" olan hata atar.
+export async function prepareReceiptDocument(bytes: Buffer): Promise<PreparedDocument>;
+// Yüklemedeki tüm fişler; ilk eleman analyzeReceiptWithCore'un döndüğü fiştir.
+export async function analyzeReceiptsWithCore(input: CoreAnalyzeInput, prepared?: PreparedDocument): Promise<ReceiptAnalysisResult[]>;
 ```

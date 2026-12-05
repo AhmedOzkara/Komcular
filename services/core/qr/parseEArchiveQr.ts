@@ -22,14 +22,27 @@ function isDate(value: string) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+/**
+ * Bazı e-Arşiv sağlayıcıları karekodu bozuk JSON ile basıyor: alanlar arasında virgül yok ya da değerlerin içinde
+ * satır sonu var. Yalnızca bu iki biçim hatası onarılır; alan doğrulaması aynı sıkılıkta kalır.
+ */
+function parseLenientJson(payload: string): unknown {
+  const text = payload.trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    try {
+      // eslint-disable-next-line no-control-regex
+      return JSON.parse(text.replace(/"(\s*[\r\n]\s*)"/g, '",$1"').replace(/[\u0000-\u001f]+/g, " "));
+    } catch {
+      return null;
+    }
+  }
+}
+
 // GİB Karekod Standardı Kılavuzu §2.2 uses ProfileID, not InvoiceTypeCode, for e-Arşiv.
 export function parseEArchiveQr(payload: string): ParsedEArchiveQr | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(payload.trim());
-  } catch {
-    return null;
-  }
+  const value = parseLenientJson(payload);
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 
   const fields = new Map<string, unknown>();
@@ -54,20 +67,20 @@ export function parseEArchiveQr(payload: string): ParsedEArchiveQr | null {
     || !isDate(receiptDate) || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(ettn) || !invoiceType) return null;
 
   const subtotal = readAmount(fields.get("malhizmettoplam"));
-  const taxInclusive = readAmount(fields.get("vergidahil"));
+  const taxInclusive = readAmount(fields.get("vergidahil") ?? fields.get("vergilerdahil"));
   const payable = readAmount(fields.get("odenecek"));
   if (subtotal === null || taxInclusive === null || payable === null || payable === 0) return null;
 
   const groups = new Map<number, { net?: number; vat?: number }>();
   for (const [key, field] of fields) {
-    const match = /^(kdvmatrah|hesaplanankdv)\((\d{1,3}(?:[.,]\d{1,2})?)\)$/.exec(key);
+    const match = /^(kdvmatrahi?|hesaplanankdv)\((\d{1,3}(?:[.,]\d{1,2})?)\)$/.exec(key);
     if (!match) continue;
     const rate = Number(match[2].replace(",", "."));
     const amount = readAmount(field);
     if (amount === null || rate > 100) return null;
 
     const group = groups.get(rate) ?? {};
-    const kind = match[1] === "kdvmatrah" ? "net" : "vat";
+    const kind = match[1].startsWith("kdvmatrah") ? "net" : "vat";
     if (group[kind] !== undefined && group[kind] !== amount) return null;
     group[kind] = amount;
     groups.set(rate, group);
@@ -78,24 +91,27 @@ export function parseEArchiveQr(payload: string): ParsedEArchiveQr | null {
   const lineItems: ExtractedReceipt["lineItems"] = [];
   const lines: QrInvoiceEvidence["lines"][number][] = [];
   let vatTotal = 0;
+  // KDV hariç toplam matrahlardan alınır: malhizmettoplam indirim öncesi tutardır, indirimli faturada matrahla tutmaz.
+  let netTotal = 0;
 
   for (const [rate, { net, vat }] of [...groups.entries()].sort(([left], [right]) => left - right)) {
     if (net === undefined || vat === undefined || net + vat > maxCents) return null;
     lines.push({ net, vat, gross: net + vat });
     vatTotal += vat;
+    netTotal += net;
     lineItems.push({
       description: `Fatura KDV grubu (%${rate})`, quantity: null, grossAmount: (net + vat) / 100,
       vatRate: rate, category: "other", isAlcoholOrPersonal: false,
     });
   }
-  if (vatTotal > maxCents) return null;
+  if (vatTotal > maxCents || netTotal > maxCents) return null;
 
   return {
     buyerTaxId, ettn, invoiceType, lines, taxInclusive,
     receipt: {
       documentType: "e_arsiv", hasNonFiscalNotice: false, merchantName: null, merchantVkn, receiptNo, receiptDate,
       plateDetected: null, paymentMethod: "unknown", cardLast4: null, readabilityScore: 100, lineItems,
-      subtotal: subtotal / 100, vatTotal: vatTotal / 100, grandTotal: payable / 100, naceFit: "suspicious",
+      subtotal: netTotal / 100, vatTotal: vatTotal / 100, grandTotal: payable / 100, naceFit: "suspicious",
       shortTurkishExplanation: "Fatura tutarları GİB karekodundan okundu. Ödeme ve NACE uyumu belge üzerinden incelenmeli.",
     },
   };

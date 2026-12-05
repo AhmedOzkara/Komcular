@@ -8,7 +8,8 @@ import type { CoreAnalyzeInput, ExtractedLine, ExtractedReceipt } from "./types.
 
 const DEFAULT_API_URL = "https://integrate.api.nvidia.com/v1";
 const DEFAULT_MODEL = "meta/muse-glimmer-30b";
-const TIMEOUT_MS = 25_000;
+// Uzun fişlerde Muse Glimmer yanıtı 25 saniyeyi aşabiliyor (gerçek fiş ölçümü: medyan ~12 sn, uzun fişlerde 25 sn üstü).
+const TIMEOUT_MS = 45_000;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [1000, 3000];
 const MAX_ATTEMPTS = 3;
@@ -22,7 +23,7 @@ export interface MuseUsage {
 }
 
 interface ChatCompletion {
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }>;
   usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
 }
 
@@ -99,24 +100,58 @@ function parseLine(value: unknown): ExtractedLine {
   };
 }
 
-function parseReceipt(content: unknown): ExtractedReceipt {
+function optionalText(value: unknown) {
+  return value === undefined ? null : nullableText(value);
+}
+
+/** Türk belgelerindeki gün/ay/yıl tarihini kodla ISO biçimine çevirir; ay ile gün yer değiştirmez. */
+export function normalizeReceiptDate(value: string | null): string | null {
+  if (!value) return null;
+  const text = value.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const turkish = /^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{4}|\d{2})(?!\d)/.exec(text);
+  const [year, month, day] = iso ? [iso[1], iso[2], iso[3]]
+    : turkish ? [turkish[3].length === 2 ? `20${turkish[3]}` : turkish[3], turkish[2].padStart(2, "0"), turkish[1].padStart(2, "0")]
+    : [];
+  if (!year) return null;
+  const date = `${year}-${month}-${day}`;
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
+}
+
+/** Bir görselde en fazla bu kadar fiş işlenir; fazlası yanlış bölünmüş bir yanıttır. */
+const MAX_RECEIPTS_PER_UPLOAD = 10;
+
+/** Yanıt `{ "receipts": [...] }` biçimindedir; eski tek fiş nesnesi biçimi de kabul edilir. */
+function parseReceipts(content: unknown): ExtractedReceipt[] {
   if (typeof content !== "string") throw new Error("Muse Glimmer metin yanıtı eksik.");
   const cleaned = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
-  const receipt = jsonObject(JSON.parse(cleaned));
+  const payload = jsonObject(JSON.parse(cleaned));
+  if (!("receipts" in payload)) return [parseReceipt(payload)];
+  if (!Array.isArray(payload.receipts) || payload.receipts.length > MAX_RECEIPTS_PER_UPLOAD) {
+    throw new Error("Fiş JSON yapısı geçersiz.");
+  }
+  return payload.receipts.map((receipt) => parseReceipt(jsonObject(receipt)));
+}
+
+function parseReceipt(receipt: Record<string, unknown>): ExtractedReceipt {
   const readabilityScore = nullableNumber(receipt.readabilityScore);
   if (!Array.isArray(receipt.lineItems) || typeof receipt.hasNonFiscalNotice !== "boolean" ||
       readabilityScore === null || readabilityScore < 0 || readabilityScore > 100) {
     throw new Error("Fiş JSON yapısı geçersiz.");
   }
-  const merchantVkn = nullableText(receipt.merchantVkn)?.replace(/\s/g, "");
+  const merchantVkn = nullableText(receipt.merchantVkn)?.replace(/[\s.-]/g, "");
+  const mersis = optionalText(receipt.merchantMersisNo)?.replace(/[\s.-]/g, "");
   const cardLast4 = nullableText(receipt.cardLast4);
   return {
     documentType: enumValue(receipt.documentType, documentTypes),
+    documentTitle: optionalText(receipt.documentTitle),
     hasNonFiscalNotice: receipt.hasNonFiscalNotice,
     merchantName: nullableText(receipt.merchantName),
     merchantVkn: merchantVkn && /^\d{10,11}$/.test(merchantVkn) ? merchantVkn : null,
+    merchantMersisNo: mersis && /^\d{15,16}$/.test(mersis) ? mersis : null,
     receiptNo: nullableText(receipt.receiptNo),
-    receiptDate: nullableText(receipt.receiptDate),
+    receiptDate: normalizeReceiptDate(nullableText(receipt.receiptDate)),
     plateDetected: nullableText(receipt.plateDetected),
     paymentMethod: enumValue(receipt.paymentMethod, paymentMethods),
     cardLast4: cardLast4 && /^\d{4}$/.test(cardLast4) ? cardLast4 : null,
@@ -186,15 +221,39 @@ function tokenCount(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export interface MusePage {
+  imageBase64: string;
+  mimeType: string;
+}
+
+/** Tek fiş bekleyen çağıranlar için: görseldeki ilk fiş. */
 export async function extractReceiptWithMuseGlimmer(
   input: CoreAnalyzeInput,
   onUsage?: (usage: MuseUsage) => void,
 ): Promise<ExtractedReceipt> {
-  const mimeType = input.mimeType.trim().toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
-  const base64 = input.imageBase64.replace(/\s/g, "");
-  if (!/^image\/(jpeg|png|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    throw new Error("JPEG, PNG veya WebP biçiminde base64 fiş fotoğrafı gerekli.");
-  }
+  const [receipt] = await extractReceiptsWithMuseGlimmer(input, undefined, onUsage);
+  if (!receipt) throw new Error("Muse Glimmer görselde fiş bulamadı.");
+  return receipt;
+}
+
+/**
+ * Görseldeki (veya PDF sayfalarındaki) her fişi ayrı ayrı okur. `pages` verilmezse girişteki tek görsel kullanılır.
+ * Görselde fiş yoksa boş dizi döner.
+ */
+export async function extractReceiptsWithMuseGlimmer(
+  input: CoreAnalyzeInput,
+  pages: MusePage[] = [{ imageBase64: input.imageBase64, mimeType: input.mimeType }],
+  onUsage?: (usage: MuseUsage) => void,
+): Promise<ExtractedReceipt[]> {
+  const images = pages.map((page) => {
+    const mimeType = page.mimeType.trim().toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
+    const base64 = page.imageBase64.replace(/\s/g, "");
+    if (!/^image\/(jpeg|png|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      throw new Error("JPEG, PNG veya WebP biçiminde base64 fiş fotoğrafı gerekli.");
+    }
+    return { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } };
+  });
+  if (images.length === 0) throw new Error("Okunacak görsel yok.");
   const { model, key, url } = museSettings();
   const nvidia = url.origin === "https://integrate.api.nvidia.com";
   const openRouter = url.origin === "https://openrouter.ai";
@@ -202,13 +261,17 @@ export async function extractReceiptWithMuseGlimmer(
   const body = JSON.stringify({
     model,
     temperature: 0,
-    max_tokens: 4096,
+    // Akıl yürütme token'ları da bu sınırdan harcanır; uzun market fişlerinde 4096 token JSON bitmeden tükeniyordu.
+    max_tokens: 8192,
     ...(nvidia && model === DEFAULT_MODEL ? { chat_template_kwargs: { reasoning_strength: "low" } } : {}),
     messages: [
       { role: "system", content: receiptExtractionPrompt },
       { role: "user", content: [
         { type: "text", text: `Mükellef faaliyeti: ${JSON.stringify({ naceCode: input.company.naceCode, naceDescription: input.company.naceDescription })}` },
-        { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ...(images.length > 1
+          ? [{ type: "text", text: `Aşağıdaki ${images.length} görsel aynı PDF dosyasının sırayla sayfalarıdır.` }]
+          : []),
+        ...images,
       ] },
     ],
   });
@@ -249,7 +312,7 @@ export async function extractReceiptWithMuseGlimmer(
         }
         const detail = shortProviderError(await response.text().catch(() => ""), key);
         const message = `Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`;
-        throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi 25 saniyelik istek sınırını aşıyor.` : message);
+        throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi ${TIMEOUT_MS / 1000} saniyelik istek sınırını aşıyor.` : message);
       }
       requestId = null;
       const completion = await response.json().catch(() => null) as ChatCompletion | null;
@@ -262,8 +325,12 @@ export async function extractReceiptWithMuseGlimmer(
         latencyMs: Math.round(performance.now() - requestStartedAt),
       });
       try {
-        return parseReceipt(completion?.choices?.[0]?.message?.content);
+        return parseReceipts(completion?.choices?.[0]?.message?.content);
       } catch {
+        // Token sınırında kesilen yanıt aynı istekle tekrarlanınca yine kesilir; süre ve kota boşa harcanmaz.
+        if (completion?.choices?.[0]?.finish_reason === "length") {
+          throw new Error("Muse Glimmer yanıtı uzunluk sınırında kesildi; fişin daha yakından çekilmiş fotoğrafını gönderin.");
+        }
         if (retriedInvalidJson || attempt === MAX_ATTEMPTS) throw new Error("Muse Glimmer okunabilir fiş JSON'u döndürmedi.");
         retriedInvalidJson = true;
       }

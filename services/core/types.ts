@@ -43,9 +43,13 @@ export interface ExtractedLine {
 
 export interface ExtractedReceipt {
   documentType: DocumentType;
+  /** Belgede basılı başlık; mali değeri olmayan belge türlerini kodla da yakalamak için. */
+  documentTitle?: string | null;
   hasNonFiscalNotice: boolean;
   merchantName: string | null;
   merchantVkn: string | null;
+  /** MERSİS numarası VKN'yi içerir; okunan VKN'yi doğrulamak ve kurtarmak için kullanılır. */
+  merchantMersisNo?: string | null;
   receiptNo: string | null;
   receiptDate: string | null;
   plateDetected: string | null;
@@ -123,4 +127,8 @@ export interface ReceiptAnalysisResult {
   defterBeyanEntries?: DefterBeyanEntry[];
   whatsappAutoReply: string;
   createdAt: string;
+  /** #15: fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
+  extractionMethod?: "qr" | "ai" | "qr+ai";
+  /** #15/#16: yapay zekâ kullanımı; bir görselde birden çok fiş varsa çağrının token'ları fişlere bölünür. */
+  aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
 }

@@ -2,7 +2,7 @@ import { Router } from "express";
 import multer from "multer";
 import { config } from "../config";
 import { HttpError, badRequest, notFound } from "../http";
-import { analyzeAndStoreReceipt } from "../receiptPipeline";
+import { SUPPORTED_UPLOADS_TEXT, analyzeAndStoreReceipts } from "../receiptPipeline";
 import { reconcileCompany } from "../reconcile";
 import { bulkApprove, companyIdExists, decideReceipt, getCompanyProfile, listReceipts, undoDecision } from "../repo";
 import { RECEIPT_SOURCES, RECEIPT_STATUSES, type ReceiptSource, type ReceiptStatus } from "../types";
@@ -29,11 +29,12 @@ receiptsRouter.post("/analyze", upload.single("file"), async (req, res) => {
   if (!RECEIPT_SOURCES.includes(source)) throw badRequest(`source şunlardan biri olmalı: ${RECEIPT_SOURCES.join(", ")}`);
 
   const file = req.file;
-  if (!file?.buffer?.length) throw badRequest("Fiş görseli 'file' alanında gönderilmeli (jpg/png/webp).");
+  if (!file?.buffer?.length) throw badRequest(`Fiş 'file' alanında gönderilmeli (${SUPPORTED_UPLOADS_TEXT}).`);
 
-  const receipt = await analyzeAndStoreReceipt({ company, image: file.buffer, fileName: file.originalname, source });
-  await notifyReceiptAnalyzed(receipt, company); // WhatsApp sohbeti / otomatik uyarı
-  res.json(receipt);
+  const [receipt, ...additionalReceipts] = await analyzeAndStoreReceipts({ company, image: file.buffer, fileName: file.originalname, source });
+  for (const stored of [receipt, ...additionalReceipts]) await notifyReceiptAnalyzed(stored, company); // WhatsApp sohbeti / otomatik uyarı
+  // Bir fotoğrafta birden çok fiş veya çok sayfalı PDF: ilk fiş yanıtın kendisidir, diğerleri additionalReceipts'te.
+  res.json(additionalReceipts.length > 0 ? { ...receipt, additionalReceipts } : receipt);
 });
 
 // GET /api/receipts?companyId=cmp_teknoyildiz&status=all  (status virgülle çoklu olabilir)
