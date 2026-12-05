@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test-core.ts qr/test-qr.ts media/test-media.ts einvoice/test-einvoice.ts summary/test-summary.ts"
+    "test": "node --test test-core.ts qr/test-qr.ts media/test-media.ts einvoice/test-einvoice.ts summary/test-summary.ts correction/test-correction.ts"
   },
   "dependencies": {
     "@jsquash/webp": "1.5.0",

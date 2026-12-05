@@ -145,6 +145,51 @@ export interface ReceiptAnalysisResult {
   aiUsage?: AiUsage | null;
   /** Yalnız POST /api/receipts/analyze yanıtında: aynı yüklemede bulunan diğer fişler (bir fotoğrafta birden çok fiş, çok sayfalı PDF). */
   additionalReceipts?: ReceiptAnalysisResult[];
+  /** #33: müşavir düzeltmelerinin denetim izi (yapay zekânın okuduğu → müşavirin girdiği). */
+  corrections?: ReceiptCorrectionEntry[];
+}
+
+export type CorrectionField =
+  | "documentType"
+  | "merchantName"
+  | "merchantVkn"
+  | "receiptNo"
+  | "receiptDate"
+  | "plateDetected"
+  | "paymentMethod"
+  | "cardLast4"
+  | "lineItems";
+
+export interface ReceiptCorrectionEntry {
+  field: CorrectionField;
+  from: unknown;
+  to: unknown;
+  at: string;
+  by: string | null;
+  note: string | null;
+}
+
+export interface ReceiptCorrectionLine {
+  description: string;
+  quantity: number | null;
+  /** KDV dahil satır tutarı. */
+  grossAmount: number;
+  vatRate: number;
+  category: LineCategory;
+}
+
+/** PATCH /api/receipts/:id/fields: yalnız değişen alanlar gönderilir. */
+export interface ReceiptCorrectionRequest {
+  documentType?: DocumentType;
+  merchantName?: string;
+  merchantVkn?: string;
+  receiptNo?: string;
+  receiptDate?: string;
+  plateDetected?: string | null;
+  paymentMethod?: PaymentMethod;
+  cardLast4?: string | null;
+  lineItems?: ReceiptCorrectionLine[];
+  accountantNote?: string;
 }
 
 /** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */

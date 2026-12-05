@@ -232,6 +232,28 @@ export function createReceipt(args: {
   })();
 }
 
+/**
+ * Müşavir düzeltmesinden sonra motorun yeni çıktısı (#33). `original_data` da güncellenir: onay ve KKEG kararı
+ * düzeltilmiş çıktı üzerinden verilir; yapay zekânın ilk okuduğu değerler `corrections` izinde kalır.
+ * Karar verilmiş fiş düzeltilemez (çağıran denetler).
+ */
+export function saveCorrectedReceipt(receipt: ReceiptAnalysisResult): StoredReceipt {
+  db.prepare(
+    `UPDATE receipts SET status = @status, merchant_vkn = @merchantVkn, receipt_date = @receiptDate, receipt_no = @receiptNo,
+                         grand_total = @grandTotal, data = @data, original_data = @data
+     WHERE id = @id`,
+  ).run({
+    id: receipt.id,
+    status: receipt.status,
+    merchantVkn: receipt.merchantVkn,
+    receiptDate: receipt.receiptDate,
+    receiptNo: receipt.receiptNo,
+    grandTotal: receipt.grandTotal,
+    data: JSON.stringify(receipt),
+  });
+  return getReceipt(receipt.id)!;
+}
+
 const invalidApprovalMessage = "Hatalı fiş onaylanamaz. Geçerli belgeyi yeniden yükleyin.";
 
 /**

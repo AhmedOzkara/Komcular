@@ -30,6 +30,7 @@ import type {
   HealthResponse,
   OkResponse,
   ReceiptAnalysisResult,
+  ReceiptCorrectionRequest,
   ReceiptDecisionRequest,
   ReceiptSource,
   ReceiptStatus,
@@ -334,6 +335,15 @@ export const api = {
   decideReceipt(id: string, decision: ReceiptDecisionRequest): Promise<ReceiptAnalysisResult> {
     if (USE_MOCK) return wrapMock(mockServer.decideReceipt(id, decision));
     return request(`/api/receipts/${encodeURIComponent(id)}/decision`, jsonBody("PATCH", decision));
+  },
+
+  /**
+   * PATCH /api/receipts/:id/fields (#33): yanlış okunan alanları düzeltir; vergi motoru yeniden çalışır, Muse çağrılmaz.
+   * preview=true kaydetmeden sonucu döner.
+   */
+  correctReceipt(id: string, body: ReceiptCorrectionRequest, preview = false): Promise<ReceiptAnalysisResult> {
+    if (USE_MOCK) return wrapMock(mockServer.correctReceipt(id, body, preview));
+    return request(`/api/receipts/${encodeURIComponent(id)}/fields${preview ? "?preview=true" : ""}`, jsonBody("PATCH", body));
   },
 
   /** POST /api/receipts/:id/undo-decision — kararı geri alır (#23). Backend'de yoksa ApiError.endpointMissing. */

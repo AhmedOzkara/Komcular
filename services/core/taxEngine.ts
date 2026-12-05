@@ -203,7 +203,7 @@ function resolvePayment(receipt: ExtractedReceipt, cardNumbers: string[]): Payme
   return "personal_card";
 }
 
-function calculateLine(gross: number, vatRate: number): Amounts {
+export function calculateLine(gross: number, vatRate: number): Amounts {
   const net = Math.round(gross * 100 / (100 + vatRate));
   return { net, vat: gross - net, gross };
 }

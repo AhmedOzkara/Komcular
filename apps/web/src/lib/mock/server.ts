@@ -3,15 +3,18 @@
  * API_CONTRACT.md'deki endpoint'leri tarayıcı içinde taklit eder. Durum localStorage'da
  * saklanır (sekme yenilense de demo bozulmaz); "Demo Sıfırla" seed'e döndürür.
  */
-import { formatAmount, formatDate } from "@/lib/format";
+import { formatAmount, formatDate, round2 } from "@/lib/format";
 import { canBulkApproveReceipt, INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receipt-approval";
 import type {
   Company,
+  CorrectionField,
   ExportFormat,
   ExportedFile,
   HealthResponse,
   OkResponse,
   ReceiptAnalysisResult,
+  ReceiptCorrectionEntry,
+  ReceiptCorrectionRequest,
   ReceiptDecisionRequest,
   ReceiptSource,
   ReconciliationResult,
@@ -278,6 +281,48 @@ async function toPreviewDataUrl(file: File, maxDim = 1000): Promise<string> {
   } catch {
     return "";
   }
+}
+
+/** Örnek veri modundaki oturum (lib/api.ts MOCK_ME ile aynı kişi). */
+const MOCK_USER_NAME = "Örnek Müşavir";
+
+const CORRECTION_LABEL: Record<CorrectionField, string> = {
+  documentType: "belge türü",
+  merchantName: "satıcı adı",
+  merchantVkn: "satıcı VKN",
+  receiptNo: "fiş no",
+  receiptDate: "tarih",
+  plateDetected: "plaka",
+  paymentMethod: "ödeme şekli",
+  cardLast4: "kart",
+  lineItems: "kalemler",
+};
+
+/** Düzeltmeyi fişe uygular; değişmeyen alanlar değişiklik sayılmaz. Satır tutarı KDV dahil gelir, nete çevrilir. */
+function applyCorrection(previous: ReceiptAnalysisResult, body: ReceiptCorrectionRequest) {
+  const corrected: ReceiptAnalysisResult = { ...previous };
+  const changes: Array<{ field: CorrectionField; from: unknown; to: unknown }> = [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const scalar = ["documentType", "merchantName", "merchantVkn", "receiptNo", "receiptDate", "plateDetected", "paymentMethod", "cardLast4"] as const;
+  for (const field of scalar) {
+    if (body[field] === undefined || same(body[field], previous[field])) continue;
+    changes.push({ field, from: previous[field], to: body[field] });
+    (corrected as unknown as Record<string, unknown>)[field] = body[field];
+  }
+  if (body.lineItems) {
+    const before = previous.lineItems.map(({ description, quantity, grossAmount, vatRate, category }) => ({ description, quantity, grossAmount, vatRate, category }));
+    if (!same(before, body.lineItems)) {
+      changes.push({ field: "lineItems", from: before, to: body.lineItems });
+      corrected.lineItems = body.lineItems.map((l) => {
+        const netAmount = round2((l.grossAmount * 100) / (100 + l.vatRate));
+        return {
+          description: l.description, quantity: l.quantity ?? 1, netAmount, vatRate: l.vatRate, vatAmount: round2(l.grossAmount - netAmount),
+          grossAmount: l.grossAmount, category: l.category, isKkeg: false, kkegRatio: 0, reason: "",
+        };
+      });
+    }
+  }
+  return { corrected, changes };
 }
 
 function draftFromReceipt(r: ReceiptAnalysisResult): ReceiptDraft {
@@ -561,6 +606,58 @@ export const mockServer = {
       save();
       return { ok: true, approvedCount, message: `${approvedCount} fiş onaylandı.` };
     }, 400),
+
+  /** PATCH /api/receipts/:id/fields (#33): örnek veri motoru düzeltilmiş taslakla yeniden çalışır. */
+  correctReceipt: (id: string, body: ReceiptCorrectionRequest, preview: boolean): Promise<ReceiptAnalysisResult> =>
+    respond(() => {
+      const s = getState();
+      for (const company of s.companies) {
+        const cs = s.byCompany[company.id];
+        const idx = cs.receipts.findIndex((r) => r.id === id);
+        if (idx < 0) continue;
+        const previous = cs.receipts[idx];
+        if (previous.status === "approved" || previous.status === "rejected") {
+          throw new MockHttpError("Karar verilmiş fiş düzeltilemez; önce kararı geri alın.", 409);
+        }
+        const { corrected, changes } = applyCorrection(previous, body);
+        if (changes.length === 0) throw new MockHttpError("Değişen bir alan yok.", 400);
+        const expense = previous.journalEntries.find((e) => e.debit > 0 && !/^(191|689)/.test(e.accountCode));
+        const draft: ReceiptDraft = {
+          ...draftFromReceipt(corrected),
+          readabilityScore: 100,
+          expenseAccount: expense ? { code: expense.accountCode, name: expense.accountName } : EXPENSE_ACCOUNTS.other,
+        };
+        const others = cs.receipts.filter((r) => r.id !== id);
+        const result = composeReceipt(draft, company, others, {
+          id: previous.id,
+          companyId: previous.companyId,
+          source: previous.source as ReceiptSource,
+          imageUrl: previous.imageUrl,
+          imageHash: previous.imageHash,
+          createdAt: previous.createdAt,
+          skipImageHashCheck: true,
+        });
+        const at = new Date().toISOString();
+        const corrections: ReceiptCorrectionEntry[] = [
+          ...(previous.corrections ?? []),
+          ...changes.map((c) => ({ ...c, at, by: MOCK_USER_NAME, note: body.accountantNote?.trim() || null })),
+        ];
+        const fields = [...new Set(corrections.map((c) => c.field))].map((f) => CORRECTION_LABEL[f]);
+        const next: ReceiptAnalysisResult = {
+          ...result,
+          extractionMethod: previous.extractionMethod,
+          aiUsage: previous.aiUsage,
+          corrections,
+          flags: [...result.flags, { code: "MANUAL_CORRECTION", severity: "info", message: `Müşavir düzeltti: ${fields.join(", ")}.` }],
+        };
+        if (!preview) {
+          cs.receipts[idx] = next;
+          save();
+        }
+        return structuredClone(next);
+      }
+      throw new MockHttpError(`Fiş bulunamadı: ${id}`, 404);
+    }),
 
   /** POST /api/receipts/:id/undo-decision (#23, #28): fiş ilk karardan önceki haline döner. */
   undoDecision: (id: string): Promise<ReceiptAnalysisResult> =>

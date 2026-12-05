@@ -27,6 +27,7 @@ import { INVALID_RECEIPT_APPROVAL_MESSAGE, isInvalidReceipt } from "@/lib/receip
 import type { Company, ReceiptAnalysisResult, ReceiptFlag } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Badge, Button, IconTile, ReceiptStatusBadge } from "../ui";
+import { CorrectionHistory, ReceiptCorrectionButton } from "./receipt-correction";
 import { ReceiptPhoto } from "./receipt-photo";
 import { useUndoDecision } from "./use-undo-decision";
 
@@ -78,6 +79,7 @@ export function ReceiptDrawer({
             </div>
             <div className="min-w-0 space-y-5">
               <Flags flags={receipt.flags} />
+              {receipt.corrections && <CorrectionHistory corrections={receipt.corrections} />}
               <Explanation text={receipt.aiExplanation} />
               <LineItemsTable receipt={receipt} />
               <SplitSummary receipt={receipt} />
@@ -670,8 +672,13 @@ function DecisionBar({
   if (!canDecide) {
     return (
       <div className="relative border-t border-cizgi bg-white px-5 py-4 text-[15px] text-slate-600 shadow-[0_-4px_12px_-6px_rgb(11_21_48/0.12)] lg:px-6">
-        <p className="font-semibold text-lacivert-950">Kesin onay mali müşavirdedir.</p>
-        <p className="text-sm">Eleman profiliyle belgeyi inceleyebilir, mükelleften eksik belge isteyebilirsiniz; onay ve ret büro sahibi ya da mali müşavirdedir (VUK Mük. Md. 227).</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-lacivert-950">Kesin onay mali müşavirdedir.</p>
+            <p className="text-sm">Eleman profiliyle belgeyi inceleyebilir, yanlış okunan alanı düzeltebilir, mükelleften eksik belge isteyebilirsiniz; onay ve ret büro sahibi ya da mali müşavirdedir (VUK Mük. Md. 227).</p>
+          </div>
+          <ReceiptCorrectionButton receipt={receipt} />
+        </div>
       </div>
     );
   }
@@ -684,6 +691,7 @@ function DecisionBar({
         placeholder="Müşavir notu (opsiyonel)"
         className="h-11 min-w-0 basis-full flex-1 rounded-lg sm:basis-auto sm:min-w-[220px] border border-slate-300 px-3 text-[15px] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
       />
+      <ReceiptCorrectionButton receipt={receipt} />
       {/* Telefonda üç karar düğmesi tek satırda eşit genişlikte. */}
       <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:gap-3">
         <Button

@@ -116,6 +116,31 @@ export async function analyzeEInvoices(
   return { results: out.results.map((r) => sanitize(r, input)), errors: out.errors };
 }
 
+export interface CoreCorrectionOutcome {
+  result: ReceiptAnalysisResult;
+  changes: Array<{ field: string; from: unknown; to: unknown }>;
+}
+
+/** Düzeltme geçersiz (API 400 döner). */
+export class CorrectionRejectedError extends Error {}
+
+/**
+ * Müşavir düzeltmesi (#33, services/core correctReceiptWithCore): vergi motoru düzeltilmiş veriyle yeniden çalışır,
+ * yapay zekâ çağrılmaz; bu yüzden mock modda da gerçek core'un deterministik motoru kullanılır. Core yoksa null.
+ */
+export async function correctReceipt(input: CoreAnalyzeInput, previous: ReceiptAnalysisResult, correction: unknown): Promise<CoreCorrectionOutcome | null> {
+  const mod = await loadCoreModule().catch(() => null);
+  const correct = mod?.correctReceiptWithCore;
+  if (typeof correct !== "function") return null;
+  try {
+    const out = (correct as (i: CoreAnalyzeInput, p: ReceiptAnalysisResult, c: unknown) => CoreCorrectionOutcome)(input, previous, correction);
+    return { result: sanitize(out.result, input), changes: out.changes };
+  } catch (err) {
+    if (err instanceof Error && err.name === "CorrectionError") throw new CorrectionRejectedError(err.message);
+    throw err;
+  }
+}
+
 export const activeAdapter = (): AdapterKind => activeKind;
 
 export interface AiSummaryText {

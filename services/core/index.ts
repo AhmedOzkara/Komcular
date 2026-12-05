@@ -14,6 +14,8 @@ export type { PdfTextCell, PdfTextLine } from "./media/pdfText.ts";
 export { EInvoiceError, categorizeItem, decodeXml, looksLikeUblInvoice, parseUblInvoice } from "./einvoice/parseUblInvoice.ts";
 export { SummaryRejectedError, unknownNumbers, writeCompanySummaryWithMuse } from "./summary/companySummary.ts";
 export type { AiCompanySummary } from "./summary/companySummary.ts";
+export { CorrectionError, VALID_VAT_RATES, correctReceiptWithCore } from "./correction/correctReceipt.ts";
+export type { CorrectionOutcome, FieldChange, ReceiptCorrection, ReceiptCorrectionLine } from "./correction/correctReceipt.ts";
 
 type QrModule = typeof import("./qr/extractEArchiveQr.ts");
 type EArchiveQr = import("./qr/extractEArchiveQr.ts").EArchiveQr;

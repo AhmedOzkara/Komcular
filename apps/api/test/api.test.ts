@@ -2399,3 +2399,86 @@ describe("kurulum: Excel'den mükellef içe alma ve öneriler", () => {
     await api("POST", "/api/demo/reset");
   });
 });
+
+// ---------------------------------------------------------------- müşavir düzeltmesi (#33)
+
+describe("müşavir düzeltmesi: PATCH /api/receipts/:id/fields", () => {
+  test("kayıtsız plaka düzeltilir: önizleme kaydetmez; kayıt durum, yevmiye ve denetim izini günceller; onay düzeltmeyi korur", async () => {
+    const { json: fis } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: uniquePng(), name: "kayitsiz-plaka.png" });
+    assert.equal(fis.status, "needs_review");
+    const wrongPlate = fis.plateDetected;
+
+    const preview = await api("PATCH", `/api/receipts/${fis.id}/fields?preview=true`, { plateDetected: "34 tkn 01" });
+    assert.equal(preview.status, 200, JSON.stringify(preview.json));
+    assert.equal(preview.json.plateDetected, "34 TKN 01");
+    assert.ok(!flagCodes(preview.json).includes("UNREGISTERED_PLATE"));
+    const stored = (await api("GET", "/api/receipts?companyId=cmp_teknoyildiz")).json.receipts.find((r: any) => r.id === fis.id);
+    assert.equal(stored.plateDetected, wrongPlate, "önizleme kaydetmez");
+
+    const saved = await api("PATCH", `/api/receipts/${fis.id}/fields`, { plateDetected: "34 TKN 01", accountantNote: "Plaka yanlış okunmuş." });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.id, fis.id);
+    assert.equal(saved.json.imageUrl, fis.imageUrl);
+    assert.ok(flagCodes(saved.json).includes("MANUAL_CORRECTION"));
+    assert.match(saved.json.flags.find((f: any) => f.code === "MANUAL_CORRECTION").message, /plaka/);
+    assert.deepEqual(
+      saved.json.corrections.map((c: any) => [c.field, c.from, c.to, c.by, c.note]),
+      [["plateDetected", wrongPlate, "34 TKN 01", "Ayşe Demir", "Plaka yanlış okunmuş."]],
+    );
+    assertBalanced(saved.json.journalEntries);
+
+    // Onay, düzeltilmiş çıktı üzerinden verilir; karar verilmiş fiş düzeltilemez.
+    const approved = await api("PATCH", `/api/receipts/${fis.id}/decision`, { decision: "approved" });
+    assert.equal(approved.json.status, "approved");
+    assert.equal(approved.json.plateDetected, "34 TKN 01");
+    assert.equal(approved.json.corrections.length, 1);
+    assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, { plateDetected: "34 TKN 02" })).status, 409);
+    const undone = await api("POST", `/api/receipts/${fis.id}/undo-decision`);
+    assert.equal(undone.json.plateDetected, "34 TKN 01", "geri alma düzeltmeyi silmez");
+  });
+
+  test("okunamayan fiş tarih ve satırlarla düzeltilince geçerli olur; toplamlar satırlardan kodla hesaplanır", async () => {
+    const { json: fis } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: uniquePng(), name: "bulanik.png" });
+    assert.equal(fis.status, "invalid");
+    const today = new Date().toISOString().slice(0, 10);
+    const r = await api("PATCH", `/api/receipts/${fis.id}/fields`, {
+      merchantName: "Örnek Kırtasiye",
+      receiptNo: "0815",
+      receiptDate: today,
+      paymentMethod: "cash",
+      lineItems: [
+        { description: "Toner", quantity: 1, grossAmount: 600, vatRate: 20, category: "office_supply" },
+        { description: "Kağıt", quantity: 2, netAmount: 100, vatRate: 20, category: "office_supply" },
+      ],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.notEqual(r.json.status, "invalid");
+    assert.equal(r.json.grandTotal, 720);
+    assert.equal(r.json.vatTotal, 120);
+    assertBalanced(r.json.journalEntries);
+  });
+
+  test("doğrulama: 404, bilinmeyen alan, boş gövde, geçersiz tarih / KDV oranı, değişiklik yok → 400; eleman düzeltebilir", async () => {
+    const { json: fis } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: uniquePng(), name: "kirtasiye.png" });
+    assert.equal((await api("PATCH", "/api/receipts/rcp_yok/fields", { merchantName: "x" })).status, 404);
+    assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, { grandTotal: 5 })).status, 400);
+    assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, {})).status, 400);
+    assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, { receiptDate: "2026-02-30" })).status, 400);
+    const badRate = await api("PATCH", `/api/receipts/${fis.id}/fields`, {
+      lineItems: [{ description: "x", grossAmount: 10, vatRate: 7, category: "office_supply" }],
+    });
+    assert.equal(badRate.status, 400);
+    assert.match(JSON.stringify(badRate.json), /KDV oranı/);
+    assert.equal((await api("PATCH", `/api/receipts/${fis.id}/fields`, { merchantName: fis.merchantName })).status, 400);
+
+    const staff = (await api("POST", "/api/auth/demo-login", { userId: "usr_3" })).json.token;
+    const res = await fetch(`${baseUrl}/api/receipts/${fis.id}/fields`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${staff}` },
+      body: JSON.stringify({ merchantName: "Düzeltilmiş Kırtasiye" }),
+    });
+    const body = (await res.json()) as any;
+    assert.equal(res.status, 200);
+    assert.equal(body.corrections.at(-1).by, "Zeynep Arslan");
+  });
+});

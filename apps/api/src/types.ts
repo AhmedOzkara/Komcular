@@ -128,6 +128,22 @@ export interface ReceiptAnalysisResult {
   extractionMethod?: ExtractionMethod;
   /** #15 (isteğe bağlı): yapay zekâ kullanım bilgisi; karekoddan okunduysa null. */
   aiUsage?: AiUsage | null;
+  /** #33: müşavir düzeltmelerinin denetim izi (yapay zekânın okuduğu → müşavirin girdiği). */
+  corrections?: ReceiptCorrectionEntry[];
+}
+
+export type CorrectionField =
+  | "documentType" | "merchantName" | "merchantVkn" | "receiptNo" | "receiptDate"
+  | "plateDetected" | "paymentMethod" | "cardLast4" | "lineItems";
+
+export interface ReceiptCorrectionEntry {
+  field: CorrectionField;
+  from: unknown;
+  to: unknown;
+  at: string;
+  /** Düzelten kullanıcının adı. */
+  by: string | null;
+  note: string | null;
 }
 
 /** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */
