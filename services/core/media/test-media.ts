@@ -105,11 +105,41 @@ test("PDF: sayfalar görsele çevrilir, gömülü e-Arşiv karekodu okunur, sayf
   const page = await loadImage(invoice.pages[0].bytes);
   assert.equal(Math.max(page.width, page.height), 2000);
   assert.equal(invoice.qrPayloads.length, 1);
+  assert.equal(invoice.pagesNeedingAi, 0);
   assert.equal(parseEArchiveQr(invoice.qrPayloads[0])?.receipt.receiptNo, "ABC2026000000001");
 
   const long = await prepareReceiptDocument(buildPdf(Array.from({ length: MAX_PDF_PAGES + 2 }, () => text), qr));
   assert.equal(long.pages.length, MAX_PDF_PAGES);
   assert.deepEqual(long.qrPayloads, []);
+  assert.equal(long.pagesNeedingAi, 0, "kısa metinli karekodsuz sayfalar ayrı belge sayılmaz");
+});
+
+test("PDF: çok veri taşıyan yoğun e-Arşiv karekodu (modül başına bir piksel, kenar boşluksuz) okunur", async () => {
+  // Sağlayıcıların eklediği uzun alanlar karekodu yüksek sürüme çıkarır; jsQR bu kodları çözemiyordu.
+  const dense = JSON.stringify({ ...JSON.parse(qrInvoice), aciklama: "Sentetik açıklama ".repeat(40) });
+  const qr = await qrImage(dense);
+  assert.ok(qr.width > 100, `karekod yoğun olmalı (${qr.width} modül)`);
+  const invoice = await prepareReceiptDocument(buildPdf(["q 90 0 0 90 460 720 cm /Im1 Do Q"], qr));
+  assert.equal(parseEArchiveQr(invoice.qrPayloads[0] ?? "")?.receipt.receiptNo, "ABC2026000000001");
+  assert.equal(invoice.pagesNeedingAi, 0);
+});
+
+test("PDF: faturanın devam sayfası ayrı belge sayılmaz; başka fatura numarası veya uzun metin içeren sayfa sayılır", async () => {
+  const qr = await qrImage(qrInvoice);
+  const first = "BT /F1 12 Tf 72 760 Td (Fatura No: ABC2026000000001) Tj ET q 120 0 0 120 420 680 cm /Im1 Do Q";
+  // Kalem listesi: her satır ayrı (sayfa dışına taşan metin PDF'ten okunmaz).
+  const items = `BT /F1 8 Tf 10 TL 20 800 Td ${Array.from({ length: 40 }, (_, line) => `(Kalem ${line + 1} adet 10,00 TL) Tj T*`).join(" ")} ET`;
+  const secondPages = {
+    "iade bölümü": ["BT /F1 12 Tf 72 760 Td (Iade Edenin Adi Soyadi: Imzasi:) Tj ET", 0],
+    "aynı fatura no": [`BT /F1 8 Tf 300 810 Td (Fatura No: ABC2026000000001) Tj ET ${items}`, 0],
+    "başka fatura no": ["BT /F1 12 Tf 72 760 Td (Fatura No: XYZ2026000000099) Tj ET", 1],
+    "uzun metin": [items, 1],
+  } as const;
+  for (const [name, [second, expected]] of Object.entries(secondPages)) {
+    const document = await prepareReceiptDocument(buildPdf([first, second], qr));
+    assert.equal(document.qrPayloads.length, 1, name);
+    assert.equal(document.pagesNeedingAi, expected, name);
+  }
 });
 
 test("desteklenmeyen veya bozuk dosya anlaşılır hatayla reddedilir", async () => {
@@ -126,6 +156,17 @@ test("e-Arşiv karekodu: virgülü eksik veya değerinde satır sonu olan sağla
     assert.equal(parsed?.receipt.grandTotal, 120, payload);
     assert.equal(parsed?.receipt.vatTotal, 20);
   }
+
+  // Alanların arasında anahtarsız boş metin ve Türkçe binlik ayırıcılı tutarlar.
+  const strayValue = qrInvoice.replace('"avkntckn":"11111111111",', '"avkntckn":"11111111111 ", ",  ",');
+  assert.equal(parseEArchiveQr(strayValue)?.receipt.grandTotal, 120);
+  const thousands = {
+    ...JSON.parse(qrInvoice), malhizmettoplam: "2.000,00", "kdvmatrah(20)": "2.000,00", "hesaplanankdv(20)": "400,00",
+    vergidahil: "2.400,00", odenecek: "2,400.00",
+  };
+  const parsedThousands = parseEArchiveQr(JSON.stringify(thousands));
+  assert.deepEqual([parsedThousands?.receipt.subtotal, parsedThousands?.receipt.vatTotal, parsedThousands?.receipt.grandTotal], [2000, 400, 2400]);
+  assert.equal(parseEArchiveQr(JSON.stringify({ ...thousands, odenecek: "2.40.00" })), null, "bozuk tutar kabul edilmez");
 
   // KDV hariç toplam matrahtan alınır; malhizmettoplam indirim öncesi tutardır.
   const discounted = JSON.parse(qrInvoice);
