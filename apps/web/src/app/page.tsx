@@ -152,14 +152,14 @@ export default function WelcomePage() {
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-cizgi bg-white px-3 py-1 text-[13px] font-medium text-gri-700 shadow-kart">
                 <ShieldCheck className="size-3.5 text-lacivert-700" aria-hidden />
-                Mali müşavirin asistanı · son onay her zaman sizde
+                Mali müşavir asistanı
               </p>
               <h1 className="mt-6 text-[40px] font-semibold leading-[1.05] tracking-[-0.025em] text-balance sm:text-[56px]">
-                Fişi mükellef gönderir. Kontrolü DefterdarAI yapar.
+                Fiş, fatura ve ekstre işini DefterdarAI&apos;a bırakın.
               </h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-gri-700 text-pretty">
-                WhatsApp&apos;tan gelen fiş, fatura ve ekstreyi okur, 2026 vergi kurallarıyla kontrol eder, yevmiye kaydını hazırlar. Size bakmak,
-                onaylamak ve muhasebe programınıza aktarmak kalır.
+                Mükelleflerinizden gelen her belgeyi okur, kontrol eder ve kaydını hazırlar. Size yalnızca bakıp onaylamak kalır.
+                Zamanınızı evrağa değil, mükelleflerinize ayırırsınız.
               </p>
               <div className="mt-9 flex flex-wrap items-center gap-3">
                 <Link
