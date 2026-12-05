@@ -41,6 +41,8 @@ const graph = {
   calls: [] as Array<{ method: string; path: string; auth: string; body: any }>,
   media: new Map<string, Buffer>(),
   failNext: false,
+  /** true ise bir sonraki serbest metin / butonlu mesaj "24 saat penceresi kapalı" (131047) hatası alır; şablon geçer. */
+  windowClosedNext: false,
   /** >0 ise bir sonraki mesaj gönderimi bu kadar ms geç yanıtlanır (yavaş ağ / yavaş makine). */
   delayNextMs: 0,
   sent: () => graph.calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages")).map((c) => c.body),
@@ -62,6 +64,10 @@ async function startFakeGraph() {
         if (graph.failNext) {
           graph.failNext = false;
           return send(400, { error: { message: "Recipient phone number not in allowed list" } });
+        }
+        if (graph.windowClosedNext && call.body?.type !== "template") {
+          graph.windowClosedNext = false;
+          return send(400, { error: { code: 131047, message: "Re-engagement message" } });
         }
         const delay = graph.delayNextMs;
         graph.delayNextMs = 0;
@@ -1287,6 +1293,34 @@ describe("whatsapp", () => {
     }
   });
 
+  test("24 saat penceresi kapalı (131047): şablon tanımlıysa onaylı şablonla yeniden gönderilir, değilse anlaşılır hata", async () => {
+    const zara = await txId("cmp_teknoyildiz", "ZARA");
+    const { config } = await import("../src/config.js");
+
+    graph.windowClosedNext = true;
+    const noTemplate = await api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+    assert.equal(noTemplate.json.message.delivery, "failed");
+    assert.match(noTemplate.json.message.deliveryError, /WHATSAPP_TEMPLATE_NAME/);
+
+    config.whatsapp.templateName = "belge_hatirlatma";
+    try {
+      graph.windowClosedNext = true;
+      const before = graph.sent().length;
+      const sent = await api("POST", `/api/reconciliation/${zara}/request-via-whatsapp`);
+      assert.equal(sent.json.message.delivery, "sent");
+      const [first, retry] = graph.sent().slice(before);
+      assert.equal(first.type, "interactive");
+      assert.equal(retry.type, "template");
+      assert.equal(retry.template.name, "belge_hatirlatma");
+      assert.equal(retry.template.language.code, "tr");
+      const param = retry.template.components[0].parameters[0].text as string;
+      assert.ok(param.length > 0 && !/[\n\t]| {5}/.test(param), "şablon değişkeni tek satır olmalı");
+      assert.match(param, /ZARA/);
+    } finally {
+      config.whatsapp.templateName = "";
+    }
+  });
+
   test("yavaş Cloud API: gönderim sürerken mesaj 'simulated' görünmez, yanıt gelince 'sent' yazılır", async () => {
     const zara = await txId("cmp_teknoyildiz", "ZARA");
     const before = new Set((await messagesOf("cmp_teknoyildiz")).map((m) => m.id));
@@ -2330,7 +2364,7 @@ describe("kurulum: Excel'den mükellef içe alma ve öneriler", () => {
 
   test("Excel (.xlsx) içe alınır; eleman içe alamaz; başlıksız dosya 400", async () => {
     await api("POST", "/api/demo/reset");
-    const { writeXlsx } = await import("../src/xlsxWriter");
+    const { writeXlsx } = await import("../src/xlsxWriter.js");
     const xlsx = writeXlsx([
       {
         name: "Mükellefler",

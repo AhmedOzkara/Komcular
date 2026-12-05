@@ -57,6 +57,12 @@ export const config = {
     testRecipient: (process.env.WHATSAPP_TEST_RECIPIENT || "").replace(/\D/g, ""),
     /** Kayıtlı bir mükellefe ait olmayan numaradan gelen mesajlar bu mükellefe bağlanır (demo için). */
     defaultCompanyId: process.env.WHATSAPP_DEFAULT_COMPANY_ID || "",
+    /**
+     * Meta onaylı şablonun adı (ör. "belge_hatirlatma"). Mükellef son 24 saatte yazmadıysa Meta serbest metni reddeder
+     * (hata 131047); bu durumda mesaj, gövdesinde tek değişken ({{1}}) olan bu şablonla yeniden gönderilir.
+     */
+    templateName: process.env.WHATSAPP_TEMPLATE_NAME || "",
+    templateLanguage: process.env.WHATSAPP_TEMPLATE_LANGUAGE || "tr",
   },
   /** Localhost her zaman serbest; deploy edilen frontend originleri virgülle eklenir ("*" = herkes). */
   corsOrigins: (process.env.CORS_ORIGINS || "")
