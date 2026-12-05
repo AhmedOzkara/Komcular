@@ -99,7 +99,7 @@ const STEPS: Step[] = [
     optional: true,
     section: "Mükellefler",
     title: "Hatırlatma önerileri",
-    text: "Mükelleften istenmesi gerekenleri sistem kendisi çıkarır ve mesajı hazırlar: eksik fiş, fatura sınırı, beyanname günü yaklaşırken gelmeyen belgeler. Mesajı okuyup isterseniz değiştirir, tek tıkla WhatsApp'tan gönderirsiniz. Hiçbir hatırlatma siz göndermeden gitmez.",
+    text: "Mükelleften istenmesi gerekenleri sistem kendisi çıkarır ve mesajı hazırlar: belgesi eksik harcama, gelmeyen kart ekstresi, uzun süredir belge göndermeyen mükellef. Mesajı okuyup isterseniz değiştirir, tek tıkla WhatsApp'tan gönderirsiniz. Hiçbir hatırlatma siz göndermeden gitmez.",
   },
   {
     href: "/mukellefler",
