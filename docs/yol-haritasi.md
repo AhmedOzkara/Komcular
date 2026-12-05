@@ -33,7 +33,7 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 
 ## Faz 4 — İnsan gerektirenler 👤
 
-- Muse Glimmer fiş başına maliyet ölçümü (issue #16) ve GPU sunucu maliyeti.
+- ~~Muse Glimmer fiş başına maliyet ölçümü (issue #16)~~ ✅ 2026-12-05: yapay zekâyla okunan belge başına ≈ 0,17 TL, karekodlu/XML belge 0 TL; görsel küçültme doğruluğu düşürdüğü için uygulanmadı ([cost-report.md](cost-report.md)). Kalan: yerel GPU sunucu maliyeti.
 - Aktarım dosyalarının gerçek bir Luca / Zirve / Mikro / Logo programına yüklenip denenmesi.
 - Müşavir anketi: büroda kaç kişi (SMMM + eleman), kaç mükellef, kullanılan program, belgeler hangi kanaldan geliyor, belge toplamaya ve ekstre eşleştirmeye ayda kaç saat gidiyor, paket ve mükellef sayısına göre ödeme isteği, kendi numarası mı ortak numara mı, KVKK kaygısı, deneme süresi beklentisi.
 - Meta resmi fiyat sayfası ve coexistence belgelerinin doğrulanması; KVKK ifadeleri için hukukçu görüşü.
