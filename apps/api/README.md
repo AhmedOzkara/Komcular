@@ -117,7 +117,7 @@ Not: WhatsApp, işletmenin serbest metin ve buton mesajı gönderebilmesi için 
 
 ## Muhasebe programı aktarımı (`src/export.ts`)
 
-`GET /api/export?companyId=...&format=luca_csv|logo_xml|mikro_csv|zirve_csv[&includePreApproved=true]`
+`GET /api/export?companyId=...&format=luca_csv|logo_xml|mikro_csv|zirve_csv[&includePreApproved=true][&skipUnbalanced=true]`
 
 - Varsayılan olarak yalnızca `approved` fişler aktarılır. `includePreApproved=true` (veya `1`) verilirse `pre_approved` fişler de eklenir.
 - Her fiş ayrı bir **mahsup fişi** olur. Fişler belge tarihine göre sıralanır; açıklamada satıcı, belge türü/no ve sistem fiş kimliği (`rcp_...`) yer alır.
@@ -125,7 +125,8 @@ Not: WhatsApp, işletmenin serbest metin ve buton mesajı gönderebilmesi için 
   - Borç = Alacak olmalı.
   - Her satır yalnızca Borç ya da yalnızca Alacak taşımalı.
   - Hesap kodları şirketin defter türüne uymalı: bilançoda TDHP kodları, işletmede `DB.*` kodları.
-  - Tek bir fiş denetimden geçemezse **dosya hiç üretilmez**; `422` hatasının mesajı sorunlu fişleri listeler.
+  - Tek bir fiş denetimden geçemezse **dosya hiç üretilmez**; `422` hatasının mesajı sorunlu fişleri listeler, `code` alanı `EXPORT_UNBALANCED` olur. Böylece müşavirin onayladığı bir fiş habersizce defterden düşmez.
+  - Müşavir bilerek isterse `skipUnbalanced=true` ile sorunlu fişler atlanır ve dosya kalan fişlerle üretilir. Atlanan fişler `X-Export-Skipped-Count` ve `X-Export-Skipped-Ids` (virgülle ayrılmış fiş kimlikleri) başlıklarında bildirilir. Geçerli fiş hiç kalmıyorsa yine `422` döner.
 - Aktarılacak fiş yoksa `422` döner.
 - Yanıt `Content-Disposition: attachment; filename="luca_cmp_teknoyildiz_2026-12-04.csv"` ve `Cache-Control: no-store` başlıklarıyla gelir. `Content-Disposition` CORS'ta açık; `fetch` ile indirince dosya adı okunabilir.
 

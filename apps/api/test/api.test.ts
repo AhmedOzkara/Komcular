@@ -1561,6 +1561,42 @@ describe("muhasebe aktarımı", () => {
     assert.throws(() => renderExport({ ...company, ledgerType: "isletme" }, "luca_csv", [good]), is422(/TDHP kodlarıyla analiz edilmiş/));
   });
 
+  test("skipUnbalanced: sorunlu fiş atlanır, kalanlarla dosya üretilir; varsayılan yine 422 (EXPORT_UNBALANCED)", async () => {
+    const { renderExport, EXPORT_UNBALANCED } = await import("../src/export.js");
+    const { getCompanyProfile, getReceipt } = await import("../src/repo.js");
+    const company = getCompanyProfile("cmp_teknoyildiz")!;
+    const good = getReceipt("rcp_1001")!;
+    const empty = { ...good, id: "rcp_x3", journalEntries: [] }; // ör. kayıtsız plaka: core yevmiye üretmedi
+    const unbalanced = {
+      ...good,
+      id: "rcp_x4",
+      journalEntries: good.journalEntries.map((e, i) => (i === 0 ? { ...e, debit: e.debit + 1 } : e)),
+    };
+
+    // Varsayılan: onaylı fiş habersizce düşmesin diye dosya üretilmez; hata kodu istemciye "atlayarak indir" önerdirir.
+    assert.throws(
+      () => renderExport(company, "luca_csv", [good, empty]),
+      (err: any) => err.status === 422 && err.code === EXPORT_UNBALANCED && /rcp_x3 \(yevmiye satırı yok\)/.test(err.message),
+    );
+
+    for (const format of ["luca_csv", "logo_xml", "mikro_csv", "zirve_csv"] as const) {
+      const file = renderExport(company, format, [good, empty, unbalanced], new Date(), { skipUnbalanced: true });
+      const body = file.body.toString("utf8");
+      assert.equal(file.voucherCount, 1, format);
+      assert.deepEqual(file.skipped.map((s) => s.id), ["rcp_x3", "rcp_x4"], format);
+      assert.ok(body.includes("rcp_1001"), format);
+      assert.ok(!body.includes("rcp_x3") && !body.includes("rcp_x4"), format);
+    }
+
+    // Hiç geçerli fiş kalmıyorsa atlama seçeneğiyle de dosya üretilmez.
+    assert.throws(
+      () => renderExport(company, "luca_csv", [empty], new Date(), { skipUnbalanced: true }),
+      (err: any) => err.status === 422 && err.code === EXPORT_UNBALANCED,
+    );
+    // Sorun yoksa hiçbir şey atlanmaz.
+    assert.deepEqual(renderExport(company, "luca_csv", [good], new Date(), { skipUnbalanced: true }).skipped, []);
+  });
+
   test("güvenlik: satıcı adı Excel'de formül olarak çalışmaz, XML kaçışı bozulmaz", async () => {
     const { renderExport } = await import("../src/export.js");
     const { getCompanyProfile, getReceipt } = await import("../src/repo.js");

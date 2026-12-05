@@ -304,7 +304,7 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     assert.match(last.text, /12\.000,00 TL sınırını aşıyor/);
   });
 
-  test("kayıtsız plaka → needs_review, yevmiye taslağı yok; müşavir onaylarsa aktarım dosyası üretilmez (422)", async () => {
+  test("kayıtsız plaka → needs_review, yevmiye taslağı yok; onaylanırsa aktarım 422, müşavir isterse fiş atlanarak indirilir", async () => {
     muse.reply(opetFuel({ receiptNo: "0400", plateDetected: "06 ABC 123" }));
     const { json: r } = await analyze("cmp_marmara");
     assert.equal(r.status, "needs_review");
@@ -315,6 +315,18 @@ describe("gerçek services/core entegrasyonu (sahte Muse Glimmer)", { skip: !HAS
     const exp = await api("GET", "/api/export?companyId=cmp_marmara&format=luca_csv");
     assert.equal(exp.status, 422);
     assert.match(exp.json.message, new RegExp(`${r.id} \\(yevmiye satırı yok\\)`));
+    assert.equal(exp.json.code, "EXPORT_UNBALANCED");
+
+    // Müşavir "sorunlu fişleri atlayarak indir" derse dosya üretilir; atlanan fiş başlıklarda bildirilir.
+    const skip = await fetch(`${baseUrl}/api/export?companyId=cmp_marmara&format=luca_csv&skipUnbalanced=true`, {
+      headers: { Origin: "http://localhost:3000" },
+    });
+    const csv = await skip.text();
+    assert.equal(skip.status, 200, csv);
+    assert.equal(skip.headers.get("x-export-skipped-count"), "1");
+    assert.equal(skip.headers.get("x-export-skipped-ids"), r.id);
+    assert.match(skip.headers.get("access-control-expose-headers") ?? "", /X-Export-Skipped-Ids/);
+    assert.ok(!csv.includes(r.id), "atlanan fiş dosyada olmamalı");
   });
 
   test("mali değeri yoktur (bilgi fişi / slip) → invalid + NON_FISCAL_DOCUMENT + WhatsApp uyarısı", async () => {

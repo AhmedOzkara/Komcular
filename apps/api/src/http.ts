@@ -5,6 +5,8 @@ export class HttpError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** İsteğe bağlı makine kodu; istemci mesajı ayrıştırmadan hatayı tanısın (ör. EXPORT_UNBALANCED). */
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -26,16 +28,18 @@ const MULTER_MESSAGES: Partial<Record<multer.ErrorCode, string>> = {
   LIMIT_UNEXPECTED_FILE: "Beklenmeyen dosya alanı; görsel 'file' alanında gönderilmeli.",
 };
 
-/** Tüm hatalar { error: true, message } JSON'u olarak döner; sunucu asla çökmez. */
+/** Tüm hatalar { error: true, message, code? } JSON'u olarak döner; sunucu asla çökmez. */
 export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   if (res.headersSent) return next(err);
 
   let status = 500;
   let message = "Beklenmeyen bir sunucu hatası oluştu.";
+  let code: string | undefined;
 
   if (err instanceof HttpError) {
     status = err.status;
     message = err.message;
+    code = err.code;
   } else if (err instanceof multer.MulterError) {
     status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
     message = MULTER_MESSAGES[err.code] ?? `Dosya yükleme hatası: ${err.message}`;
@@ -50,5 +54,5 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     console.error("[api] Beklenmeyen hata:", err instanceof Error ? err.stack : String(err));
   }
 
-  res.status(status).json({ error: true, message });
+  res.status(status).json(code ? { error: true, message, code } : { error: true, message });
 };
