@@ -127,4 +127,8 @@ export interface ReceiptAnalysisResult {
   defterBeyanEntries?: DefterBeyanEntry[];
   whatsappAutoReply: string;
   createdAt: string;
+  /** #15: fişin nasıl okunduğu. "qr": e-Arşiv karekodundan, yapay zekâ kullanılmadan. */
+  extractionMethod?: "qr" | "ai" | "qr+ai";
+  /** #15/#16: yapay zekâ kullanımı; bir görselde birden çok fiş varsa çağrının token'ları fişlere bölünür. */
+  aiUsage?: { promptTokens: number; completionTokens: number; latencyMs: number } | null;
 }

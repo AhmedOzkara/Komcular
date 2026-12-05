@@ -238,3 +238,13 @@ export interface CoreAnalyzeInput {
   company: CoreCompany;
   existingFingerprints: ReceiptFingerprint[];
 }
+
+/**
+ * services/core'un yüklenen dosyadan hazırladığı belge (prepareReceiptDocument): fotoğraf düz JPEG/PNG/WEBP'ye,
+ * iPhone HEIC JPEG'e, PDF sayfa görsellerine çevrilir. İlk sayfa fişin önizleme görseli olarak saklanır.
+ */
+export interface PreparedUpload {
+  kind: "jpeg" | "png" | "webp" | "heic" | "pdf";
+  pages: Array<{ bytes: Buffer; mimeType: "image/jpeg" | "image/png" | "image/webp" }>;
+  qrPayloads: string[];
+}

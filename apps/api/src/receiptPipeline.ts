@@ -1,14 +1,16 @@
-// Fiş görseli → (Muse Glimmer / mock) analiz → kayıt → ekstre mutabakatını yenile.
+// Fiş görseli / PDF → (Muse Glimmer / mock) analiz → kayıt → ekstre mutabakatını yenile.
 // Hem POST /api/receipts/analyze hem WhatsApp webhook'u bu akışı kullanır.
 import { createHash } from "node:crypto";
-import { analyzeReceipt } from "./core/adapter";
+import { UnsupportedUploadError, analyzeReceipts, prepareUpload } from "./core/adapter";
 import { toCoreCompany } from "./db";
 import { HttpError } from "./http";
 import { reconcileCompany } from "./reconcile";
 import { createReceipt, fingerprintsFor } from "./repo";
 import type { CompanyProfile, ReceiptSource, StoredReceipt } from "./types";
 
-/** Dosya uzantısına/Content-Type'a güvenmeden içerikten görsel türünü tespit eder. */
+export const SUPPORTED_UPLOADS_TEXT = "JPG, PNG, WEBP, HEIC (iPhone) fotoğraf veya PDF";
+
+/** Dosya uzantısına/Content-Type'a güvenmeden içerikten dosya türünü tespit eder. */
 export function sniffImage(buf: Buffer): { mime: string; ext: string } | null {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { mime: "image/jpeg", ext: "jpg" };
   if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
@@ -17,32 +19,55 @@ export function sniffImage(buf: Buffer): { mime: string; ext: string } | null {
   if (buf.length >= 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
     return { mime: "image/webp", ext: "webp" };
   }
+  // iPhone fotoğrafı (HEIC/HEIF) ve PDF: services/core görsele çevirir.
+  if (buf.length >= 12 && buf.toString("ascii", 4, 8) === "ftyp") return { mime: "image/heic", ext: "heic" };
+  if (buf.subarray(0, 1024).includes("%PDF-")) return { mime: "application/pdf", ext: "pdf" };
   return null;
 }
 
-export async function analyzeAndStoreReceipt(args: {
+const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+/**
+ * Yüklemedeki tüm fişleri analiz edip kaydeder. Bir fotoğrafta birden çok fiş veya çok sayfalı PDF birden çok
+ * kayıt üretebilir; ilk kayıt yüklemenin ana fişidir. Kayıtların hepsi aynı önizleme görselini paylaşır.
+ */
+export async function analyzeAndStoreReceipts(args: {
   company: CompanyProfile;
   image: Buffer;
   /** Mock adapter senaryo ipucu olarak kullanır (dosya adı veya WhatsApp açıklaması). */
   fileName?: string;
   source: ReceiptSource;
-}): Promise<StoredReceipt> {
+}): Promise<StoredReceipt[]> {
   const { company, image, source } = args;
   const kind = sniffImage(image);
-  if (!kind) throw new HttpError(415, "Sadece JPG, PNG veya WEBP görsel yüklenebilir.");
+  if (!kind) throw new HttpError(415, `Sadece ${SUPPORTED_UPLOADS_TEXT} yüklenebilir.`);
+
+  let prepared;
+  try {
+    prepared = await prepareUpload(image);
+  } catch (err) {
+    if (err instanceof UnsupportedUploadError) throw new HttpError(415, err.message);
+    throw err;
+  }
+  if (!prepared && !extensions[kind.mime]) {
+    throw new HttpError(415, "PDF ve HEIC dosyaları için services/core kurulu olmalı; fişin JPG/PNG fotoğrafını yükleyin.");
+  }
+  // Saklanan ve arayüzde gösterilen görsel: PDF'in ilk sayfası, HEIC'in JPEG'i ya da düzeltilmiş fotoğraf.
+  const preview = prepared?.pages[0] ?? { bytes: image, mimeType: kind.mime };
 
   const imageHash = createHash("sha256").update(image).digest("hex");
-  let analysis;
+  let analyses;
   try {
-    analysis = await analyzeReceipt(
+    analyses = await analyzeReceipts(
       {
-        imageBase64: image.toString("base64"),
-        mimeType: kind.mime,
+        imageBase64: preview.bytes.toString("base64"),
+        mimeType: preview.mimeType,
         imageHash,
         company: toCoreCompany(company),
         existingFingerprints: fingerprintsFor(company.id),
       },
       args.fileName,
+      prepared ?? undefined,
     );
   } catch (err) {
     if (err instanceof HttpError) throw err; // ör. Muse sırası dolu → 503
@@ -50,7 +75,10 @@ export async function analyzeAndStoreReceipt(args: {
     throw new HttpError(502, "Fiş analizi şu an yapılamadı (AI servisi yanıt vermedi). Lütfen tekrar deneyin.");
   }
 
-  const receipt = createReceipt({ analysis, companyId: company.id, source, imageHash, image, ext: kind.ext });
+  const ext = extensions[preview.mimeType] ?? "jpg";
+  const receipts = analyses.map((analysis) =>
+    createReceipt({ analysis, companyId: company.id, source, imageHash, image: preview.bytes, ext }),
+  );
   reconcileCompany(company.id); // yeni fiş, ekstredeki "eksik belge" satırını kapatabilir
-  return receipt;
+  return receipts;
 }

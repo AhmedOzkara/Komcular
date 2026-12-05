@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ChevronDown, ImageUp, ScanLine, SlidersHorizontal, X } from "lucide-react";
+import { Camera, ChevronDown, FileText, ImageUp, ScanLine, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { MOCK_SCENARIOS, USE_MOCK, api, errorText, type MockScenarioKey } from "@/lib/api";
 import { cn } from "@/lib/format";
@@ -9,8 +9,12 @@ import type { ReceiptAnalysisResult } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Button } from "../ui";
 
-const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
-const MAX_BYTES = 10 * 1024 * 1024;
+// iPhone fotoğrafları (HEIC) ve e-Arşiv PDF'leri backend'de görsele çevrilir.
+const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
+const ACCEPTED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".pdf"];
+const MAX_BYTES = 20 * 1024 * 1024;
+/** Dosya seçicinin kabul listesi: bazı tarayıcılar HEIC için boş tür verdiğinden uzantılar da eklenir. */
+export const ACCEPT_ATTR = [...ACCEPTED, ".heic", ".heif", ".pdf"].join(",");
 
 export const ANALYSIS_STEPS = [
   "Fotoğraf yükleniyor…",
@@ -20,9 +24,23 @@ export const ANALYSIS_STEPS = [
 ];
 
 export function validateImage(file: File): string | null {
-  if (!ACCEPTED.includes(file.type)) return "Yalnızca JPG, PNG veya WEBP fotoğraf yükleyebilirsiniz.";
-  if (file.size > MAX_BYTES) return "Dosya 10 MB sınırını aşıyor.";
+  const name = file.name.toLowerCase();
+  if (!ACCEPTED.includes(file.type) && !ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
+    return "JPG, PNG, WEBP, HEIC (iPhone) fotoğraf veya PDF yükleyebilirsiniz.";
+  }
+  if (file.size > MAX_BYTES) return "Dosya 20 MB sınırını aşıyor.";
   return null;
+}
+
+/** Tarayıcının kendisi gösterebildiği görsel mi (PDF ve çoğu tarayıcıda HEIC gösterilemez). */
+export function canPreview(file: File): boolean {
+  return ["image/jpeg", "image/png", "image/webp"].includes(file.type);
+}
+
+/** Bir fotoğrafta birden çok fiş veya çok sayfalı PDF: kaç fiş işlendiğini anlatan kısa not. */
+export function multiReceiptNote(receipt: ReceiptAnalysisResult): string | null {
+  const count = 1 + (receipt.additionalReceipts?.length ?? 0);
+  return count > 1 ? `Belgede ${count} fiş bulundu; her biri ayrı işlendi.` : null;
 }
 
 export function MockScenarioSelect({
@@ -136,7 +154,7 @@ export function ReceiptUploader({
       toast({ tone: "error", title: "Dosya kabul edilmedi", description: problem });
       return;
     }
-    const url = URL.createObjectURL(next);
+    const url = canPreview(next) ? URL.createObjectURL(next) : null;
     previewRef.current = url;
     setFile(next);
     setPreview(url);
@@ -159,10 +177,13 @@ export function ReceiptUploader({
     try {
       const receipt = await api.analyzeReceipt({ companyId, file, source: "web_upload", mockScenario: scenario });
       const meta = RECEIPT_STATUS[receipt.status];
+      const note = multiReceiptNote(receipt);
       toast({
         tone: receipt.status === "invalid" ? "error" : receipt.status === "needs_review" ? "warning" : "success",
-        title: `${receipt.merchantName}: ${meta?.label ?? receipt.status}`,
-        description: receipt.status === "invalid" ? "Mükellefe WhatsApp'tan otomatik uyarı gönderildi." : receipt.aiExplanation,
+        title: note ?? `${receipt.merchantName}: ${meta?.label ?? receipt.status}`,
+        description: note
+          ? [receipt, ...(receipt.additionalReceipts ?? [])].map((r) => `${r.merchantName}: ${RECEIPT_STATUS[r.status]?.label ?? r.status}`).join(" · ")
+          : receipt.status === "invalid" ? "Mükellefe WhatsApp'tan otomatik uyarı gönderildi." : receipt.aiExplanation,
       });
       pick(null);
       refresh();
@@ -190,10 +211,17 @@ export function ReceiptUploader({
           dragging ? "border-lacivert-500 bg-lacivert-50" : "border-gri-300 bg-gri-50",
         )}
       >
-        {preview ? (
+        {file ? (
           <>
-            {/* eslint-disable-next-line @next/next/no-img-element -- yerel önizleme (blob:) */}
-            <img src={preview} alt="Seçilen fiş önizlemesi" className="h-32 w-24 shrink-0 rounded-md object-cover shadow" />
+            {preview ? (
+              // eslint-disable-next-line @next/next/no-img-element -- yerel önizleme (blob:)
+              <img src={preview} alt="Seçilen fiş önizlemesi" className="h-32 w-24 shrink-0 rounded-md object-cover shadow" />
+            ) : (
+              <span className="grid h-32 w-24 shrink-0 place-items-center rounded-md bg-white text-brand-800 shadow ring-1 ring-slate-200">
+                <FileText className="size-8" aria-hidden />
+                <span className="sr-only">Önizlemesi olmayan dosya</span>
+              </span>
+            )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-base font-semibold text-slate-900">{file?.name}</p>
               <p className="text-sm text-slate-600">{file ? `${(file.size / 1024).toFixed(0)} KB` : ""} · {company?.name}</p>
@@ -217,14 +245,15 @@ export function ReceiptUploader({
             <span className="grid size-12 place-items-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-slate-200">
               <ImageUp className="size-6" aria-hidden />
             </span>
-            <span className="text-base font-semibold text-slate-900">Fiş fotoğrafını buraya bırakın</span>
-            <span className="text-sm text-slate-600">ya da tıklayıp seçin (JPG, PNG, WEBP · en fazla 10 MB)</span>
+            <span className="text-base font-semibold text-slate-900">Fiş fotoğrafını veya PDF&apos;ini buraya bırakın</span>
+            <span className="text-sm text-slate-600">ya da tıklayıp seçin (JPG, PNG, WEBP, iPhone HEIC, PDF · en fazla 20 MB)</span>
+            <span className="text-xs text-slate-500">Bir fotoğrafta birden çok fiş varsa her biri ayrı kaydedilir.</span>
           </button>
         )}
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPTED.join(",")}
+          accept={ACCEPT_ATTR}
           className="sr-only"
           onChange={(e) => {
             pick(e.target.files?.[0] ?? null);

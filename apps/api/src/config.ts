@@ -63,7 +63,8 @@ export const config = {
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean),
-  maxUploadBytes: 10 * 1024 * 1024,
+  // iPhone'un 48 MP fotoğrafları ve çok sayfalı PDF'ler için.
+  maxUploadBytes: 20 * 1024 * 1024,
 };
 
 /** Gerçek WhatsApp Cloud API gönderimi açık mı? Değilse mesajlar yalnızca veritabanına yazılır (simülatör). */

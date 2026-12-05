@@ -5,20 +5,34 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { config } from "../config";
-import type { CoreAnalyzeInput, ReceiptAnalysisResult, ReceiptStatus } from "../types";
+import type { CoreAnalyzeInput, PreparedUpload, ReceiptAnalysisResult, ReceiptStatus } from "../types";
 import { defterBeyanJournal, type CoreDefterBeyanEntry } from "./journal";
 import { ConcurrencyLimiter } from "./limiter";
 import { analyzeReceiptMock } from "./mockCore";
 
 type CoreAnalyzeFn = (input: CoreAnalyzeInput) => Promise<ReceiptAnalysisResult>;
+type CoreAnalyzeManyFn = (input: CoreAnalyzeInput, prepared?: PreparedUpload) => Promise<ReceiptAnalysisResult[]>;
+type CorePrepareFn = (bytes: Buffer) => Promise<PreparedUpload>;
 export type AdapterKind = "core" | "mock";
 
 let coreFn: CoreAnalyzeFn | null = null;
+let coreManyFn: CoreAnalyzeManyFn | null = null;
 let activeKind: AdapterKind = "mock";
+let coreModule: Promise<Record<string, unknown> | null> | undefined;
+
+/** services/core modülü tek sefer yüklenir; belge hazırlama (PDF/HEIC) mock modda da bu modülü kullanır. */
+function loadCoreModule(): Promise<Record<string, unknown> | null> {
+  coreModule ??= fs.existsSync(config.coreModulePath)
+    ? import(pathToFileURL(config.coreModulePath).href).then((mod) => (mod.default?.analyzeReceiptWithCore ? mod.default : mod))
+    : Promise.resolve(null);
+  return coreModule;
+}
 
 export async function initCoreAdapter(): Promise<AdapterKind> {
   coreFn = null;
+  coreManyFn = null;
   activeKind = "mock";
+  coreModule = undefined;
   if (config.coreMode === "mock") return activeKind;
 
   if (!fs.existsSync(config.coreModulePath)) {
@@ -29,16 +43,40 @@ export async function initCoreAdapter(): Promise<AdapterKind> {
   }
 
   try {
-    const mod = await import(pathToFileURL(config.coreModulePath).href);
-    const fn = mod.analyzeReceiptWithCore ?? mod.default?.analyzeReceiptWithCore;
+    const mod = await loadCoreModule();
+    const fn = mod?.analyzeReceiptWithCore;
     if (typeof fn !== "function") throw new Error("analyzeReceiptWithCore export'u bulunamadı.");
-    coreFn = fn;
+    coreFn = fn as CoreAnalyzeFn;
+    coreManyFn = typeof mod?.analyzeReceiptsWithCore === "function" ? (mod.analyzeReceiptsWithCore as CoreAnalyzeManyFn) : null;
     activeKind = "core";
   } catch (err) {
+    coreModule = undefined;
     if (config.coreMode === "core") throw err;
     console.warn(`[core] services/core yüklenemedi, mock adapter kullanılacak: ${(err as Error).message}`);
   }
   return activeKind;
+}
+
+/** Yüklenen dosya desteklenmiyor veya açılamıyor (API 415 döner). */
+export class UnsupportedUploadError extends Error {}
+
+/**
+ * Yüklenen dosyayı core ile analize hazırlar. Core yüklenemiyorsa null döner (yalnız JPG/PNG/WEBP işlenir).
+ * Desteklenmeyen veya bozuk dosyada UnsupportedUploadError atar.
+ */
+export async function prepareUpload(bytes: Buffer): Promise<PreparedUpload | null> {
+  const mod = await loadCoreModule().catch((err: Error) => {
+    console.warn(`[core] Belge hazırlama yüklenemedi: ${err.message}`);
+    return null;
+  });
+  const prepare = mod?.prepareReceiptDocument;
+  if (typeof prepare !== "function") return null;
+  try {
+    return await (prepare as CorePrepareFn)(bytes);
+  } catch (err) {
+    if (err instanceof Error && err.name === "UnsupportedDocumentError") throw new UnsupportedUploadError(err.message);
+    throw err;
+  }
 }
 
 export const activeAdapter = (): AdapterKind => activeKind;
@@ -46,19 +84,24 @@ export const activeAdapter = (): AdapterKind => activeKind;
 /** Web yükleme ve WhatsApp webhook'u aynı sınırlayıcıyı paylaşır (tek giriş noktası: analyzeReceipt). */
 export const museLimiter = new ConcurrencyLimiter(config.museMaxConcurrency, config.museQueueTimeoutMs);
 
-export async function analyzeReceipt(input: CoreAnalyzeInput, fileName?: string): Promise<ReceiptAnalysisResult> {
-  const result = coreFn ? await callCore(coreFn, input) : await analyzeReceiptMock(input, fileName);
-  return sanitize(result, input);
+/** Yüklemedeki tüm fişler (bir fotoğrafta birden çok fiş veya çok sayfalı PDF). Mock tek fiş döner. */
+export async function analyzeReceipts(input: CoreAnalyzeInput, fileName?: string, prepared?: PreparedUpload): Promise<ReceiptAnalysisResult[]> {
+  const core = coreFn;
+  const many = coreManyFn;
+  const results = !core ? [await analyzeReceiptMock(input, fileName)]
+    : many ? await callCore(input, () => many(input, prepared))
+    : [await callCore(input, () => core(input))];
+  return results.map((result) => sanitize(result, input));
 }
 
 /**
  * Mükerrer kontrolü sıradan ÖNCE: aynı görsel bu mükellefe daha önce yüklendiyse core, Muse'u çağırmadan
  * mükerrer sonucu döner; bu istek sırada beklemez. Diğer tüm analizler eşzamanlılık sınırından geçer.
  */
-function callCore(fn: CoreAnalyzeFn, input: CoreAnalyzeInput): Promise<ReceiptAnalysisResult> {
+function callCore<T>(input: CoreAnalyzeInput, run: () => Promise<T>): Promise<T> {
   const hash = input.imageHash.trim().toLowerCase(); // core'daki findImageDuplicate ile aynı karşılaştırma
   const sameImage = hash !== "" && input.existingFingerprints.some((f) => f.imageHash.trim().toLowerCase() === hash);
-  return sameImage ? fn(input) : museLimiter.run(() => fn(input));
+  return sameImage ? run() : museLimiter.run(run);
 }
 
 const AI_STATUSES = new Set<ReceiptStatus>(["pre_approved", "needs_review", "invalid"]);

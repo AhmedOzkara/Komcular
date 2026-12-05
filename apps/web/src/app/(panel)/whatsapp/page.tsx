@@ -6,6 +6,7 @@ import {
   Camera,
   CheckCheck,
   CircleAlert,
+  FileText,
   FileX,
   Image as ImageIcon,
   Lock,
@@ -22,7 +23,7 @@ import {
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
-import { MockScenarioSelect, validateImage } from "@/components/receipts/receipt-uploader";
+import { ACCEPT_ATTR, MockScenarioSelect, canPreview, multiReceiptNote, validateImage } from "@/components/receipts/receipt-uploader";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, NoticeBanner, PageHeader, ReceiptStatusBadge } from "@/components/ui";
 import { USE_MOCK, api, errorText, resolveImageUrl, type MockScenarioKey } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/config";
@@ -99,7 +100,7 @@ export default function WhatsappPage() {
       toast({ tone: "error", title: "Fotoğraf gönderilemez", description: problem });
       return;
     }
-    previewRef.current = URL.createObjectURL(next);
+    previewRef.current = canPreview(next) ? URL.createObjectURL(next) : null;
     setFile(next);
     setPreview(previewRef.current);
   }
@@ -122,8 +123,8 @@ export default function WhatsappPage() {
       }
       toast({
         tone: receipt.status === "invalid" ? "error" : receipt.status === "needs_review" ? "warning" : "success",
-        title: `Mükellef fişi işlendi: ${RECEIPT_STATUS[receipt.status]?.label ?? receipt.status}`,
-        description: `${receipt.merchantName} · ${formatTL(receipt.grandTotal)}`,
+        title: multiReceiptNote(receipt) ?? `Mükellef fişi işlendi: ${RECEIPT_STATUS[receipt.status]?.label ?? receipt.status}`,
+        description: [receipt, ...(receipt.additionalReceipts ?? [])].map((r) => `${r.merchantName} · ${formatTL(r.grandTotal)}`).join(" | "),
       });
       pick(null);
       refresh();
@@ -278,10 +279,16 @@ export default function WhatsappPage() {
                     {USE_MOCK && " (senaryo “Otomatik” kalırsa eksik işlemle eşleşir)"}.
                   </p>
                 )}
-                {file && preview && (
+                {file && (
                   <div className="flex items-center gap-2 rounded-lg bg-white p-2 shadow-sm">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- yerel önizleme */}
-                    <img src={preview} alt="" className="size-12 rounded object-cover" />
+                    {preview ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- yerel önizleme
+                      <img src={preview} alt="" className="size-12 rounded object-cover" />
+                    ) : (
+                      <span className="grid size-12 place-items-center rounded bg-slate-100 text-slate-500" aria-hidden>
+                        <FileText className="size-6" />
+                      </span>
+                    )}
                     <p className="min-w-0 flex-1 truncate text-sm font-medium">{file.name}</p>
                     {!sending && (
                       <button type="button" onClick={() => pick(null)} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Fotoğrafı kaldır">
@@ -319,7 +326,7 @@ export default function WhatsappPage() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept={ACCEPT_ATTR}
                     className="sr-only"
                     onChange={(e) => {
                       pick(e.target.files?.[0] ?? null);

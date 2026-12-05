@@ -550,3 +550,25 @@ test("Muse kullanım bilgisi her tamamlanan yanıtta ölçülür ve fiş JSON'un
   assert.deepEqual(measured.map(({ promptTokens, completionTokens }) => [promptTokens, completionTokens]), [[101, 15], [101, 89]]);
   assert.ok(measured.every(({ latencyMs }) => latencyMs >= 0));
 });
+
+test("bir fotoğraftaki birden çok fiş tek Muse çağrısıyla okunur ve ayrı ayrı değerlendirilir", async (context) => {
+  const second = { ...normal, receiptNo: "0043", merchantVkn: "1234567890", subtotal: 50, vatTotal: 10, grandTotal: 60,
+    lineItems: [line("Kalem", 60, 20, "office_supply")] };
+  const payload = { receipts: [normal, second] as unknown[] };
+  const requests = stubMuse(context, payload);
+  const { analyzeReceiptsWithCore } = await import("./index.ts");
+  const results = await analyzeReceiptsWithCore(input);
+  assert.equal(requests.mock.callCount(), 1);
+  assert.deepEqual(results.map(({ receiptNo, grandTotal, status, extractionMethod }) => [receiptNo, grandTotal, status, extractionMethod]),
+    [["0042", 120, "pre_approved", "ai"], ["0043", 60, "pre_approved", "ai"]]);
+  assert.notEqual(results[0].id, results[1].id);
+  // Sözleşmedeki tek fişlik giriş noktası ilk fişi döner.
+  assert.equal((await analyze()).receiptNo, "0042");
+
+  // Görselde fiş yoksa okunamayan belge olarak tek sonuç döner.
+  payload.receipts = [];
+  const [empty, ...rest] = await analyzeReceiptsWithCore(input);
+  assert.equal(rest.length, 0);
+  assert.equal(empty.status, "invalid");
+  assert.equal(empty.flags[0].code, "UNREADABLE_RECEIPT");
+});

@@ -119,10 +119,22 @@ export function normalizeReceiptDate(value: string | null): string | null {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
-function parseReceipt(content: unknown): ExtractedReceipt {
+/** Bir görselde en fazla bu kadar fiş işlenir; fazlası yanlış bölünmüş bir yanıttır. */
+const MAX_RECEIPTS_PER_UPLOAD = 10;
+
+/** Yanıt `{ "receipts": [...] }` biçimindedir; eski tek fiş nesnesi biçimi de kabul edilir. */
+function parseReceipts(content: unknown): ExtractedReceipt[] {
   if (typeof content !== "string") throw new Error("Muse Glimmer metin yanıtı eksik.");
   const cleaned = content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
-  const receipt = jsonObject(JSON.parse(cleaned));
+  const payload = jsonObject(JSON.parse(cleaned));
+  if (!("receipts" in payload)) return [parseReceipt(payload)];
+  if (!Array.isArray(payload.receipts) || payload.receipts.length > MAX_RECEIPTS_PER_UPLOAD) {
+    throw new Error("Fiş JSON yapısı geçersiz.");
+  }
+  return payload.receipts.map((receipt) => parseReceipt(jsonObject(receipt)));
+}
+
+function parseReceipt(receipt: Record<string, unknown>): ExtractedReceipt {
   const readabilityScore = nullableNumber(receipt.readabilityScore);
   if (!Array.isArray(receipt.lineItems) || typeof receipt.hasNonFiscalNotice !== "boolean" ||
       readabilityScore === null || readabilityScore < 0 || readabilityScore > 100) {
@@ -209,15 +221,39 @@ function tokenCount(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export interface MusePage {
+  imageBase64: string;
+  mimeType: string;
+}
+
+/** Tek fiş bekleyen çağıranlar için: görseldeki ilk fiş. */
 export async function extractReceiptWithMuseGlimmer(
   input: CoreAnalyzeInput,
   onUsage?: (usage: MuseUsage) => void,
 ): Promise<ExtractedReceipt> {
-  const mimeType = input.mimeType.trim().toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
-  const base64 = input.imageBase64.replace(/\s/g, "");
-  if (!/^image\/(jpeg|png|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    throw new Error("JPEG, PNG veya WebP biçiminde base64 fiş fotoğrafı gerekli.");
-  }
+  const [receipt] = await extractReceiptsWithMuseGlimmer(input, undefined, onUsage);
+  if (!receipt) throw new Error("Muse Glimmer görselde fiş bulamadı.");
+  return receipt;
+}
+
+/**
+ * Görseldeki (veya PDF sayfalarındaki) her fişi ayrı ayrı okur. `pages` verilmezse girişteki tek görsel kullanılır.
+ * Görselde fiş yoksa boş dizi döner.
+ */
+export async function extractReceiptsWithMuseGlimmer(
+  input: CoreAnalyzeInput,
+  pages: MusePage[] = [{ imageBase64: input.imageBase64, mimeType: input.mimeType }],
+  onUsage?: (usage: MuseUsage) => void,
+): Promise<ExtractedReceipt[]> {
+  const images = pages.map((page) => {
+    const mimeType = page.mimeType.trim().toLowerCase().replace(/^image\/jpg$/, "image/jpeg");
+    const base64 = page.imageBase64.replace(/\s/g, "");
+    if (!/^image\/(jpeg|png|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      throw new Error("JPEG, PNG veya WebP biçiminde base64 fiş fotoğrafı gerekli.");
+    }
+    return { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } };
+  });
+  if (images.length === 0) throw new Error("Okunacak görsel yok.");
   const { model, key, url } = museSettings();
   const nvidia = url.origin === "https://integrate.api.nvidia.com";
   const openRouter = url.origin === "https://openrouter.ai";
@@ -232,7 +268,10 @@ export async function extractReceiptWithMuseGlimmer(
       { role: "system", content: receiptExtractionPrompt },
       { role: "user", content: [
         { type: "text", text: `Mükellef faaliyeti: ${JSON.stringify({ naceCode: input.company.naceCode, naceDescription: input.company.naceDescription })}` },
-        { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ...(images.length > 1
+          ? [{ type: "text", text: `Aşağıdaki ${images.length} görsel aynı PDF dosyasının sırayla sayfalarıdır.` }]
+          : []),
+        ...images,
       ] },
     ],
   });
@@ -286,7 +325,7 @@ export async function extractReceiptWithMuseGlimmer(
         latencyMs: Math.round(performance.now() - requestStartedAt),
       });
       try {
-        return parseReceipt(completion?.choices?.[0]?.message?.content);
+        return parseReceipts(completion?.choices?.[0]?.message?.content);
       } catch {
         // Token sınırında kesilen yanıt aynı istekle tekrarlanınca yine kesilir; süre ve kota boşa harcanmaz.
         if (completion?.choices?.[0]?.finish_reason === "length") {
