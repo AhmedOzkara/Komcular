@@ -6,6 +6,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Button } from "@/components/ui";
 
 const KEY = "komcular.tour";
+// Tur bu tarayıcıda bir kez başladıysa panele girişte kendiliğinden yeniden açılmaz.
+const SEEN_KEY = "komcular.tour.seen";
 const START_EVENT = "komcular:tour-start";
 
 interface Step {
@@ -366,6 +368,9 @@ export function TourTarget({ id, children }: { id: string; children: ReactNode }
 
 export const startTour = () => window.dispatchEvent(new Event(START_EVENT));
 
+/** "Örnekleri sıfırla" sonrası: panele bir sonraki girişte tur yeniden kendiliğinden başlar. */
+export const resetTourSeen = () => window.localStorage.removeItem(SEEN_KEY);
+
 function readStep(): number | null {
   const raw = window.localStorage.getItem(KEY);
   const n = raw === null ? NaN : Number(raw);
@@ -497,11 +502,15 @@ export function TourGuide() {
     [router],
   );
 
-  // Kayıttan sonra (?tur=1) ya da profil menüsünden başlatılır.
+  // Panele ilk girişte kendiliğinden başlar; ayrıca kayıttan / açılış sayfasından (?tur=1) ve profil menüsünden başlatılır.
   useEffect(() => {
-    const start = () => go(0);
+    const start = () => {
+      window.localStorage.setItem(SEEN_KEY, "1");
+      go(0);
+    };
     window.addEventListener(START_EVENT, start);
-    if (params.get("tur") === "1") start();
+    const firstVisit = window.localStorage.getItem(SEEN_KEY) === null && readStep() === null;
+    if (params.get("tur") === "1" || firstVisit) start();
     return () => window.removeEventListener(START_EVENT, start);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

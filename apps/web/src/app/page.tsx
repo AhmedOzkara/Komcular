@@ -162,7 +162,7 @@ export default function WelcomePage() {
                   Ücretsiz deneyin <ArrowRight className="size-4" aria-hidden />
                 </Link>
                 <Link
-                  href="/panel"
+                  href="/mukellefler?tur=1"
                   className="inline-flex h-12 items-center gap-2 rounded-lg bg-white px-5 text-base font-semibold text-lacivert-950 ring-1 ring-inset ring-gri-300 transition-colors hover:bg-gri-50 hover:ring-gri-400"
                 >
                   Örnek panele bakın
