@@ -96,6 +96,26 @@ export async function extractPdfTextLines(bytes: Buffer): Promise<StatementPdfLi
   }
 }
 
+export interface EInvoiceAnalysis {
+  results: ReceiptAnalysisResult[];
+  errors: Array<{ name: string; message: string }>;
+}
+
+/**
+ * e-Fatura / e-Arşiv XML'leri (services/core analyzeEInvoicesWithCore). Yapay zekâ çağrılmaz; bu yüzden mock modda da
+ * gerçek core'un deterministik okuyucusu kullanılır. Core yüklenemiyorsa null.
+ */
+export async function analyzeEInvoices(
+  input: CoreAnalyzeInput,
+  documents: Array<{ name: string; hash: string; xml: string }>,
+): Promise<EInvoiceAnalysis | null> {
+  const mod = await loadCoreModule().catch(() => null);
+  const analyze = mod?.analyzeEInvoicesWithCore;
+  if (typeof analyze !== "function") return null;
+  const out = (analyze as (i: CoreAnalyzeInput, d: typeof documents) => EInvoiceAnalysis)(input, documents);
+  return { results: out.results.map((r) => sanitize(r, input)), errors: out.errors };
+}
+
 export const activeAdapter = (): AdapterKind => activeKind;
 
 /** Web yükleme ve WhatsApp webhook'u aynı sınırlayıcıyı paylaşır (tek giriş noktası: analyzeReceipt). */

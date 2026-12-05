@@ -970,55 +970,56 @@ describe("ekstre mutabakatı", () => {
   });
 });
 
-describe("whatsapp", () => {
-  const messagesOf = async (companyId: string) =>
-    (await api("GET", `/api/whatsapp/messages?companyId=${companyId}`)).json.messages as any[];
-  const reconciliation = async (companyId: string) =>
-    (await api("GET", `/api/reconciliation?companyId=${companyId}`)).json;
-  const txId = async (companyId: string, text: string) =>
-    (await reconciliation(companyId)).transactions.find((t: any) => t.description.includes(text)).id as string;
+// WhatsApp testlerinin ortak yardımcıları
+const messagesOf = async (companyId: string) =>
+  (await api("GET", `/api/whatsapp/messages?companyId=${companyId}`)).json.messages as any[];
+const reconciliation = async (companyId: string) =>
+  (await api("GET", `/api/reconciliation?companyId=${companyId}`)).json;
+const txId = async (companyId: string, text: string) =>
+  (await reconciliation(companyId)).transactions.find((t: any) => t.description.includes(text)).id as string;
 
-  async function waitFor<T>(check: () => Promise<T | undefined | null | false>, timeoutMs = 3000): Promise<T> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const value = await check();
-      if (value) return value;
-      if (Date.now() > deadline) throw new Error("waitFor: süre doldu");
-      await new Promise((r) => setTimeout(r, 25));
-    }
+async function waitFor<T>(check: () => Promise<T | undefined | null | false>, timeoutMs = 3000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error("waitFor: süre doldu");
+    await new Promise((r) => setTimeout(r, 25));
   }
+}
 
-  const waPayload = (from: string, message: Record<string, unknown>) => ({
-    object: "whatsapp_business_account",
-    entry: [
-      {
-        id: "WABA_ID",
-        changes: [
-          {
-            field: "messages",
-            value: {
-              messaging_product: "whatsapp",
-              metadata: { phone_number_id: WA_PHONE_ID },
-              contacts: [{ wa_id: from, profile: { name: "Test" } }],
-              messages: [{ from, timestamp: "1764870000", ...message }],
-            },
+const waPayload = (from: string, message: Record<string, unknown>) => ({
+  object: "whatsapp_business_account",
+  entry: [
+    {
+      id: "WABA_ID",
+      changes: [
+        {
+          field: "messages",
+          value: {
+            messaging_product: "whatsapp",
+            metadata: { phone_number_id: WA_PHONE_ID },
+            contacts: [{ wa_id: from, profile: { name: "Test" } }],
+            messages: [{ from, timestamp: "1764870000", ...message }],
           },
-        ],
-      },
-    ],
+        },
+      ],
+    },
+  ],
+});
+
+async function postWebhook(payload: unknown, secret = WA_APP_SECRET) {
+  const body = JSON.stringify(payload);
+  const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+  const res = await fetch(`${baseUrl}/api/webhook/whatsapp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Hub-Signature-256": signature },
+    body,
   });
+  return { status: res.status, json: (await res.json()) as any };
+}
 
-  async function postWebhook(payload: unknown, secret = WA_APP_SECRET) {
-    const body = JSON.stringify(payload);
-    const signature = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-    const res = await fetch(`${baseUrl}/api/webhook/whatsapp`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Hub-Signature-256": signature },
-      body,
-    });
-    return { status: res.status, json: (await res.json()) as any };
-  }
-
+describe("whatsapp", () => {
   test("hazırlık: demo sıfırla + TeknoYıldız demo ekstresi", async () => {
     await api("POST", "/api/demo/reset");
     const up = await api("POST", "/api/statements/upload", { companyId: "cmp_teknoyildiz", useDemoStatement: true });
@@ -1776,5 +1777,254 @@ describe("seed: #15 alanları ve okunamayan belge", () => {
     const r = json.receipts.find((x: any) => x.id === "rcp_1022");
     assert.equal(r.merchantName, "Okunamayan belge");
     assert.equal(r.status, "invalid");
+  });
+});
+
+// ---------------------------------------------------------------- e-Fatura XML ve WhatsApp'tan gelen belgeler (yol haritası 1.1 + 1.3)
+
+/** Sentetik UBL-TR e-Fatura (uydurma VKN'ler; alıcı Teknoyıldız'ın seed VKN'si). */
+function ublInvoice(no: string, lines: Array<[name: string, net: string, vat: string, rate: string]>, opts: { profile?: string; buyer?: string } = {}) {
+  const sum = (i: 1 | 2) => lines.reduce((t, l) => t + Number(l[i]), 0);
+  const total = (sum(1) + sum(2)).toFixed(2);
+  const sub = (net: string, vat: string, rate: string) =>
+    `<cac:TaxSubtotal><cbc:TaxableAmount currencyID="TRY">${net}</cbc:TaxableAmount><cbc:TaxAmount currencyID="TRY">${vat}</cbc:TaxAmount><cbc:Percent>${rate}</cbc:Percent><cac:TaxCategory><cac:TaxScheme><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<cbc:ProfileID>${opts.profile ?? "TICARIFATURA"}</cbc:ProfileID><cbc:ID>${no}</cbc:ID><cbc:UUID>0b7c6f1e-2a3b-4c5d-8e9f-${no.slice(-12).padStart(12, "0")}</cbc:UUID>
+<cbc:IssueDate>2026-11-18</cbc:IssueDate><cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode><cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">1111111111</cbc:ID></cac:PartyIdentification><cac:PartyName><cbc:Name>Örnek Kırtasiye Ltd.</cbc:Name></cac:PartyName></cac:Party></cac:AccountingSupplierParty>
+<cac:AccountingCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">${opts.buyer ?? "8360123456"}</cbc:ID></cac:PartyIdentification></cac:Party></cac:AccountingCustomerParty>
+<cac:PaymentMeans><cbc:PaymentMeansCode>42</cbc:PaymentMeansCode></cac:PaymentMeans>
+<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">${sum(2).toFixed(2)}</cbc:TaxAmount>${lines.map((l) => sub(l[1], l[2], l[3])).join("")}</cac:TaxTotal>
+<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount currencyID="TRY">${sum(1).toFixed(2)}</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount currencyID="TRY">${total}</cbc:TaxInclusiveAmount><cbc:PayableAmount currencyID="TRY">${total}</cbc:PayableAmount></cac:LegalMonetaryTotal>
+${lines.map((l, i) => `<cac:InvoiceLine><cbc:ID>${i + 1}</cbc:ID><cbc:InvoicedQuantity unitCode="C62">1</cbc:InvoicedQuantity><cbc:LineExtensionAmount currencyID="TRY">${l[1]}</cbc:LineExtensionAmount><cac:TaxTotal><cbc:TaxAmount currencyID="TRY">${l[2]}</cbc:TaxAmount>${sub(l[1], l[2], l[3])}</cac:TaxTotal><cac:Item><cbc:Name>${l[0]}</cbc:Name></cac:Item></cac:InvoiceLine>`).join("")}
+</Invoice>`;
+}
+
+async function simulateDocument(companyId: string, data: Buffer | string, name: string) {
+  const form = new FormData();
+  form.append("companyId", companyId);
+  form.append("file", new Blob([typeof data === "string" ? data : new Uint8Array(data)]), name);
+  const res = await fetch(`${baseUrl}/api/whatsapp/simulate-document`, { method: "POST", body: form });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
+describe("e-Fatura XML ve WhatsApp belge yönlendirme", () => {
+  test("web yüklemesi: e-Fatura XML yapay zekâsız okunur, SVG önizleme üretilir, aynı dosya ikinci kez mükerrer", async () => {
+    const xml = ublInvoice("KRT2026000000101", [["A4 Fotokopi Kağıdı", "1000.00", "200.00", "20"], ["Toner kartuş", "500.00", "100.00", "20"]]);
+    const { status, json } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: Buffer.from(xml), name: "fatura.xml", type: "application/xml" });
+    assert.equal(status, 200);
+    assert.equal(json.extractionMethod, "xml");
+    assert.equal(json.aiUsage, null);
+    assert.equal(json.documentType, "fatura");
+    assert.equal(json.merchantName, "Örnek Kırtasiye Ltd.");
+    assert.equal(json.grandTotal, 1800);
+    assert.equal(json.deductibleVat, 300);
+    assert.deepEqual(json.lineItems.map((l: any) => l.category), ["office_supply", "office_supply"]);
+    assert.ok(json.journalEntries.some((e: any) => e.accountCode === "102"), "PaymentMeansCode 42 → 102 Bankalar");
+    assert.match(json.imageUrl, /\.svg$/);
+    const svg = await fetch(baseUrl + json.imageUrl);
+    assert.equal(svg.headers.get("content-type"), "image/svg+xml");
+    assert.match(svg.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+    const svgText = await svg.text();
+    assert.match(svgText, /Örnek Kırtasiye Ltd\./);
+    assert.doesNotMatch(svgText, /<script/i);
+
+    const again = await analyze({ companyId: "cmp_teknoyildiz" }, { data: Buffer.from(xml), name: "fatura.xml", type: "application/xml" });
+    assert.equal(again.json.status, "invalid");
+    assert.ok(again.json.flags.some((f: any) => f.code === "DUPLICATE_RECEIPT"));
+  });
+
+  test("web yüklemesi: ZIP paketindeki e-Faturalar ayrı kayıt olur; okunamayan dosya uyarı olarak listelenir", async () => {
+    const { createZip } = await import("../src/zipWriter.js");
+    const zip = createZip([
+      { name: "faturalar/KRT2026000000201.xml", data: ublInvoice("KRT2026000000201", [["Klasör", "100.00", "20.00", "20"]]) },
+      { name: "faturalar/KRT2026000000202.xml", data: ublInvoice("KRT2026000000202", [["Kalem", "50.00", "10.00", "20"]], { profile: "EARSIVFATURA" }) },
+      { name: "faturalar/bozuk.xml", data: '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><cbc:ID>1</Invoice>' },
+      { name: "faturalar/general.xslt", data: "<xsl:stylesheet/>" },
+    ]);
+    const { status, json } = await analyze({ companyId: "cmp_teknoyildiz" }, { data: zip, name: "paket.zip", type: "application/zip" });
+    assert.equal(status, 200);
+    const all = [json, ...(json.additionalReceipts ?? [])];
+    assert.equal(all.length, 2);
+    assert.deepEqual(all.map((r: any) => r.documentType).sort(), ["e_arsiv", "fatura"]);
+    assert.ok(json.flags.some((f: any) => f.code === "EINVOICE_FILES_SKIPPED" && /bozuk\.xml/.test(f.message)));
+  });
+
+  test("web yüklemesi: e-Fatura olmayan XML ve dövizli fatura → 415 anlaşılır mesaj", async () => {
+    const other = await analyze({ companyId: "cmp_teknoyildiz" }, { data: Buffer.from("<root><a>1</a></root>"), name: "x.xml", type: "application/xml" });
+    assert.equal(other.status, 415);
+    const usd = ublInvoice("KRT2026000000301", [["Lisans", "10.00", "2.00", "20"]]).replace("<cbc:DocumentCurrencyCode>TRY", "<cbc:DocumentCurrencyCode>USD");
+    const res = await analyze({ companyId: "cmp_teknoyildiz" }, { data: Buffer.from(usd), name: "usd.xml", type: "application/xml" });
+    assert.equal(res.status, 415);
+    assert.match(res.json.message, /Dövizli fatura/);
+  });
+
+  test("simülatör: Excel ekstre WhatsApp'tan gelince ekstre olarak işlenir ve mükellefe özet gider", async () => {
+    await api("POST", "/api/demo/reset");
+    const xlsx = fs.readFileSync(path.join(__dirname, "fixtures", "ekstre-ornek.xlsx"));
+    const { status, json } = await simulateDocument("cmp_teknoyildiz", xlsx, "Hesap Özeti.xlsx");
+    assert.equal(status, 200);
+    assert.equal(json.kind, "statement");
+    assert.match(json.statementId, /^stm_/);
+    assert.match(json.replies.at(-1).text, /Ekstreniz alındı: \d+ hareket okundu/);
+    const rec = await reconciliation("cmp_teknoyildiz");
+    assert.equal(rec.statement.id, json.statementId);
+    assert.equal(rec.statement.format, "excel");
+    const inbound = (await messagesOf("cmp_teknoyildiz")).filter((m: any) => m.direction === "inbound").at(-1);
+    assert.deepEqual([inbound.text, inbound.delivery], ["📊 Ekstre: Hesap Özeti.xlsx", "simulated"]);
+    await api("POST", "/api/demo/reset");
+  });
+
+  test("simülatör: CSV ekstre, e-Fatura ve desteklenmeyen dosya içeriğe göre ayrılır", async () => {
+    await api("POST", "/api/demo/reset");
+    const csv = "Tarih;Açıklama;Tutar\n03.11.2026;ORNEK MARKET;150,00\n05.11.2026;ORNEK KAFE;80,00\n";
+    const st = await simulateDocument("cmp_teknoyildiz", csv, "ekstre.txt");
+    assert.equal(st.json.kind, "statement");
+
+    const inv = await simulateDocument("cmp_teknoyildiz", ublInvoice("KRT2026000000401", [["Zımba", "40.00", "8.00", "20"]]), "fatura.xml");
+    assert.equal(inv.json.kind, "einvoice");
+    assert.equal(inv.json.receipts[0].source, "whatsapp_simulator");
+    const msg = (await messagesOf("cmp_teknoyildiz")).find((m: any) => m.receiptId === inv.json.receipts[0].id && m.direction === "inbound");
+    assert.equal(msg.text, "🧾 e-Fatura: fatura.xml");
+
+    const bad = await simulateDocument("cmp_teknoyildiz", Buffer.from([1, 2, 3, 4, 5]), "x.bin");
+    assert.equal(bad.status, 200);
+    assert.deepEqual([bad.json.ok, bad.json.kind], [false, "unsupported"]);
+    assert.match(bad.json.replies[0].text, /dosya türü okunamadı/);
+    await api("POST", "/api/demo/reset");
+  });
+
+  test("webhook: WhatsApp'tan 'document' olarak gelen e-Fatura indirilip işlenir", async () => {
+    graph.media.set("MEDIAXML1", Buffer.from(ublInvoice("KRT2026000000501", [["Kırtasiye seti", "300.00", "60.00", "20"]], { buyer: "6120987654" })));
+    const res = await postWebhook(
+      waPayload("905552223344", {
+        id: "wamid.IN.DOC1",
+        type: "document",
+        document: { id: "MEDIAXML1", mime_type: "application/xml", filename: "KRT2026000000501.xml" },
+      }),
+    );
+    assert.equal(res.status, 200);
+    const inbound = await waitFor(async () =>
+      (await messagesOf("cmp_marmara")).find((m: any) => m.direction === "inbound" && m.text === "🧾 e-Fatura: KRT2026000000501.xml" && m.receiptId),
+    );
+    const receipt = (await api("GET", "/api/receipts?companyId=cmp_marmara")).json.receipts.find((r: any) => r.id === inbound.receiptId);
+    assert.deepEqual([receipt.source, receipt.extractionMethod, receipt.grandTotal], ["whatsapp", "xml", 360]);
+  });
+});
+
+// ---------------------------------------------------------------- birden çok WhatsApp numarası (yol haritası 1.2)
+
+describe("mükellefe birden çok WhatsApp numarası", () => {
+  test("whatsappPhones listesi kaydedilir; ilk numara ana numara olur, whatsappPhone yalnız ana numarayı değiştirir", async () => {
+    const created = await api("POST", "/api/companies", {
+      name: "Numara Deneme Ltd.",
+      vkn: "5556667778",
+      naceCode: "46.90",
+      ledgerType: "bilanco",
+      whatsappPhones: [{ phone: "0532 111 22 33", label: "Kurucu" }, "05321112244", { phone: "+905321112233", label: "tekrar" }],
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.json.company.whatsappPhone, "+905321112233");
+    assert.deepEqual(created.json.company.whatsappPhones, [
+      { phone: "+905321112233", label: "Kurucu" },
+      { phone: "+905321112244", label: null },
+    ]);
+
+    const updated = await api("POST", "/api/companies", { vkn: "5556667778", whatsappPhone: "05321112299" });
+    assert.equal(updated.json.company.whatsappPhone, "+905321112299");
+    assert.deepEqual(updated.json.company.whatsappPhones.map((p: any) => p.phone), ["+905321112299", "+905321112244"]);
+
+    const bad = await api("POST", "/api/companies", { vkn: "5556667778", whatsappPhones: [{ phone: "abc" }] });
+    assert.equal(bad.status, 400);
+    const tooMany = await api("POST", "/api/companies", {
+      vkn: "5556667778",
+      whatsappPhones: Array.from({ length: 11 }, (_, i) => `+90532111${1000 + i}`),
+    });
+    assert.equal(tooMany.status, 400);
+  });
+
+  test("webhook: ikinci numaradan (Şoför) gelen fiş mükellefe işlenir, yanıt gönderen numaraya gider", async () => {
+    await api("POST", "/api/demo/reset");
+    const company = (await api("GET", "/api/companies")).json.companies.find((c: any) => c.id === "cmp_teknoyildiz");
+    assert.deepEqual(company.whatsappPhones.map((p: any) => p.label), ["Kurucu ortak", "Şoför"]);
+
+    graph.media.set("MEDIASOFOR1", uniquePng());
+    const res = await postWebhook(
+      waPayload("905551119988", { id: "wamid.IN.SOFOR1", type: "image", image: { id: "MEDIASOFOR1", mime_type: "image/png", caption: "akaryakıt" } }),
+    );
+    assert.equal(res.status, 200);
+    const inbound = await waitFor(async () =>
+      (await messagesOf("cmp_teknoyildiz")).find((m: any) => m.direction === "inbound" && m.receiptId && m.senderLabel === "Şoför"),
+    );
+    assert.equal(inbound.text, "📷 akaryakıt");
+    await waitFor(async () => graph.sent().some((b: any) => b.to === "905551119988"));
+    assert.ok(!graph.sent().slice(-1).some((b: any) => b.to === "905551112233"), "yanıt ana numaraya değil şoföre gitti");
+    await api("POST", "/api/demo/reset");
+  });
+});
+
+// ---------------------------------------------------------------- büroya özel Excel çıktısı (yol haritası 1.4)
+
+describe("Excel (.xlsx) çıktısı", () => {
+  test("format=excel_xlsx: Özet, Belgeler, Satırlar, Yevmiye sayfaları; yevmiye dengeli; metin hücreleri formül olmaz", async () => {
+    await api("POST", "/api/demo/reset");
+    const res = await fetch(`${baseUrl}/api/export?companyId=cmp_teknoyildiz&format=excel_xlsx&includePreApproved=true`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.match(res.headers.get("content-disposition") ?? "", /belgeler_cmp_teknoyildiz_\d{4}-\d{2}-\d{2}\.xlsx/);
+    const buf = Buffer.from(await res.arrayBuffer());
+
+    const { readSpreadsheet } = await import("../src/spreadsheet.js");
+    const sheets = readSpreadsheet(buf);
+    assert.deepEqual(sheets.map((s) => s.name), ["Özet", "Belgeler", "Satırlar", "Yevmiye"]);
+    const [summary, documents, lines, journal] = sheets;
+    assert.equal(summary.rows.find((r) => r[0] === "Mükellef")?.[1], "TeknoYıldız Yazılım Ltd. Şti.");
+    assert.ok(summary.rows.some((r) => r[0] === "KDV oranı"));
+    assert.equal(documents.rows[0][0], "Tarih");
+    assert.equal(documents.rows.at(-1)?.[0], "TOPLAM");
+    assert.match(documents.rows[1][0], /^\d{2}\.\d{2}\.\d{4}$/, "tarih hücresi gerçek Excel tarihi");
+    assert.ok(lines.rows.length > documents.rows.length - 2, "her belgenin satırları ayrı");
+
+    const num = (v: string) => Number(v || 0);
+    const debit = journal.rows.slice(1).reduce((t, r) => t + Math.round(num(r[5]) * 100), 0);
+    const credit = journal.rows.slice(1).reduce((t, r) => t + Math.round(num(r[6]) * 100), 0);
+    assert.ok(debit > 0);
+    assert.equal(debit, credit);
+
+    // Ham XML: satıcı adları inline string, hiçbir hücrede formül yok.
+    const { unzipEntries } = await import("../src/spreadsheet.js");
+    const sheetXml = unzipEntries(buf).get("xl/worksheets/sheet2.xml")!().toString("utf8");
+    assert.ok(!sheetXml.includes("<f>"));
+    assert.ok(sheetXml.includes('t="inlineStr"'));
+  });
+
+  test("işletme defterinde de üretilir; aktarılacak belge yoksa 422", async () => {
+    const ok = await fetch(`${baseUrl}/api/export?companyId=cmp_bogazici&format=excel_xlsx&includePreApproved=true`);
+    assert.equal(ok.status, 200);
+    const created = await api("POST", "/api/companies", { name: "Boş Mükellef", vkn: "9998887776", naceCode: "62.01", ledgerType: "bilanco" });
+    const empty = await fetch(`${baseUrl}/api/export?companyId=${created.json.company.id}&format=excel_xlsx`);
+    assert.equal(empty.status, 422);
+  });
+});
+
+describe("simülatör: gönderen numara", () => {
+  test("senderPhone mükellefin numarasıysa gelen mesajda etiketi görünür; tanımsız numara 400", async () => {
+    await api("POST", "/api/demo/reset");
+    const form = new FormData();
+    form.append("companyId", "cmp_teknoyildiz");
+    form.append("senderPhone", "+90 555 111 99 88");
+    form.append("file", new Blob([ublInvoice("KRT2026000000601", [["Kalem", "10.00", "2.00", "20"]])]), "f.xml");
+    const res = await fetch(`${baseUrl}/api/whatsapp/simulate-document`, { method: "POST", body: form });
+    assert.equal(res.status, 200);
+    const inbound = (await messagesOf("cmp_teknoyildiz")).filter((m: any) => m.direction === "inbound").at(-1);
+    assert.equal(inbound.senderLabel, "Şoför");
+
+    const bad = new FormData();
+    bad.append("companyId", "cmp_teknoyildiz");
+    bad.append("senderPhone", "+905000000000");
+    bad.append("file", new Blob(["x"]), "f.txt");
+    assert.equal((await fetch(`${baseUrl}/api/whatsapp/simulate-document`, { method: "POST", body: bad })).status, 400);
+    await api("POST", "/api/demo/reset");
   });
 });

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config";
 import { applyFullKkeg } from "./core/journal";
-import { db, insertCompany, insertReceipt, nowIso } from "./db";
+import { contactsOf, db, insertCompany, insertReceipt, nowIso } from "./db";
 import { HttpError } from "./http";
 import type {
   Company,
@@ -16,6 +16,7 @@ import type {
   ReceiptStatus,
   StoredReceipt,
   Vehicle,
+  WhatsAppContact,
 } from "./types";
 
 // ---------------------------------------------------------------- Şirketler
@@ -30,6 +31,7 @@ interface CompanyRow {
   whatsapp_phone: string | null;
   company_card_last4: string;
   vehicles: string;
+  whatsapp_contacts: string | null;
 }
 
 const rowToProfile = (r: CompanyRow): CompanyProfile => ({
@@ -42,6 +44,10 @@ const rowToProfile = (r: CompanyRow): CompanyProfile => ({
   whatsappPhone: r.whatsapp_phone,
   companyCardLast4: JSON.parse(r.company_card_last4) as string[],
   vehicles: JSON.parse(r.vehicles) as Vehicle[],
+  whatsappPhones: contactsOf({
+    whatsappPhone: r.whatsapp_phone,
+    whatsappPhones: JSON.parse(r.whatsapp_contacts || "[]") as WhatsAppContact[],
+  }),
 });
 
 export function getCompanyProfile(id: string): CompanyProfile | undefined {
@@ -111,10 +117,12 @@ export function updateCompany(profile: CompanyProfile): void {
   db.prepare(
     `UPDATE companies SET name = @name, nace_code = @naceCode, nace_description = @naceDescription,
        ledger_type = @ledgerType, whatsapp_phone = @whatsappPhone,
-       company_card_last4 = @companyCardLast4, vehicles = @vehicles
+       company_card_last4 = @companyCardLast4, vehicles = @vehicles, whatsapp_contacts = @whatsappContacts
      WHERE id = @id`,
   ).run({
     ...profile,
+    whatsappPhone: contactsOf(profile)[0]?.phone ?? null,
+    whatsappContacts: JSON.stringify(contactsOf(profile)),
     companyCardLast4: JSON.stringify(profile.companyCardLast4),
     vehicles: JSON.stringify(profile.vehicles),
   });

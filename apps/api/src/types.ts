@@ -42,6 +42,13 @@ export interface CompanyCounts {
   missingStatements: number;
 }
 
+/** Mükellefe tanımlı WhatsApp numarası (ekip onayı bekliyor). İlk numara ana numaradır (whatsappPhone). */
+export interface WhatsAppContact {
+  phone: string;
+  /** Kim kullanıyor: "Şoför", "Muhasebe sorumlusu"... */
+  label: string | null;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -49,7 +56,10 @@ export interface Company {
   naceCode: string;
   naceDescription: string;
   ledgerType: LedgerType;
+  /** Ana numara: eksik belge talepleri ve hatırlatmalar buraya gider. */
   whatsappPhone: string | null;
+  /** Bu numaraların herhangi birinden gelen belge mükellefe işlenir (ekip onayı bekliyor). */
+  whatsappPhones: WhatsAppContact[];
   companyCardLast4: string[];
   vehicles: Vehicle[];
   kdvClosingPercent: number;
@@ -120,7 +130,8 @@ export interface ReceiptAnalysisResult {
   aiUsage?: AiUsage | null;
 }
 
-export type ExtractionMethod = "qr" | "ai" | "qr+ai";
+/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */
+export type ExtractionMethod = "qr" | "ai" | "qr+ai" | "xml";
 
 export interface AiUsage {
   promptTokens: number;
@@ -258,6 +269,8 @@ export interface WhatsAppMessage {
   transactionId: string | null;
   delivery: WhatsAppDelivery;
   deliveryError: string | null;
+  /** Gelen mesajı gönderen numaranın etiketi ("Şoför"); ekip onayı bekliyor. */
+  senderLabel?: string | null;
 }
 
 // ---- Kişi 2 ↔ Kişi 3 iç fonksiyon sözleşmesi (API_CONTRACT.md §7) ----

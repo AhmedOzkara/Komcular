@@ -1,0 +1,39 @@
+# Yol haritası (2026-12-05)
+
+Bu plan, ürün anlatımındaki ([pitch/urun-anlatimi.md](pitch/urun-anlatimi.md)) her iddianın demoda gerçekten çalışmasını ve müşavirin günlük işini kısaltan ekranların eklenmesini hedefler. Sözleşmeye (`API_CONTRACT.md`) eklenen alanlar "ekip onayı bekliyor" olarak işaretlenir.
+
+Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
+
+## Faz 1 — Anlatımdaki iddiaları doğru yap
+
+| # | İş | Neden | Durum |
+| :--- | :--- | :--- | :--- |
+| 1.1 | WhatsApp'tan gelen Excel / CSV / PDF ekstreyi otomatik tanıyıp ekstre olarak işlemek | Anlatım "WhatsApp'tan ekstre girdisi alıyoruz" diyor; önceden her belge fiş sayılıyordu. | ✅ |
+| 1.2 | Mükellefe birden çok WhatsApp numarası (ör. "Şoför", "Muhasebe sorumlusu") | "Şirkete tanımlı numaralardan" iddiası; önceden tek numara vardı. Yanıt gönderen numaraya gider. | ✅ (numara düzenleme ekranı 2.2 ile) |
+| 1.3 | e-Fatura / e-Arşiv XML (UBL-TR) ve ZIP okuma, yapay zekasız | "e-Fatura dosyalarını da alıyoruz"; jürinin "e-Fatura zaten var" sorusunun cevabı. | ✅ |
+| 1.4 | Büroya özel Excel (.xlsx) çıktısı | "Kendi bürolarına özel Excel çıktıları" iddiası; önceden yalnız CSV/XML vardı. | ✅ |
+
+## Faz 2 — Müşavirin önüne düşen ekranlar
+
+| # | İş | Neden | Durum |
+| :--- | :--- | :--- | :--- |
+| 2.1 | Hatırlatma önerileri: sistem önerir, müşavir tek tıkla WhatsApp'tan gönderir | Evrak kovalama işini bitirir; karar yine müşavirde. | ⬜ |
+| 2.2 | Mükellef özeti: tek bakışta durum + istenirse detay; yapay zekanın yazdığı kısa özet (rakamlar koddan) | Müşavir mükellefe baktığında her şeyi basitçe görür; yapay zekanın rolü büyür. | ⬜ |
+
+## Faz 3 — Ürünleşme (kayıt, deneme, paket, büro)
+
+| # | İş | Neden | Durum |
+| :--- | :--- | :--- | :--- |
+| 3.1 | Kayıt / giriş; büro; kullanıcı rolleri (büro sahibi, SMMM, eleman); Netflix tarzı kullanıcı ekleme; hangi müşavirin hangi mükelleflere baktığı paneli | Büro paketi ve sorumluluk takibi. Kesin onay yalnız SMMM rolünde. | ⬜ |
+| 3.2 | Ücretsiz deneme turu (tutorial): demo verisiyle sekmeler gezilir | İlk deneyim; satın alma öncesi ürünü tanıtır. | ⬜ |
+| 3.3 | Paket ekranı: solda tek kişilik (mükellef sayısına göre kademe), sağda büro (kullanıcı + mükellef limiti, "bizimle iletişime geçin") | Fiyatlar anketten sonra kesinleşir; ekran yer tutucu fiyatlarla hazırlanır. | ⬜ |
+| 3.4 | WhatsApp bağlama ekranı: Meta Embedded Signup + coexistence (müşavir mevcut numarasını korur) | Kurulumu elle yapmak ölçeklenmez. Gerçek bağlantı Meta uygulama onayı ister. | ⬜ |
+| 3.5 | Mükellef listesini Excel'den içe alma; şirket kartlarını ilk ekstreden, plakaları fişlerden önerme | Kurulum yükünü sıfıra yaklaştırır; müşavir yalnız onaylar. | ⬜ |
+
+## Faz 4 — İnsan gerektirenler 👤
+
+- Muse Glimmer fiş başına maliyet ölçümü (issue #16) ve GPU sunucu maliyeti.
+- Aktarım dosyalarının gerçek bir Luca / Zirve / Mikro / Logo programına yüklenip denenmesi.
+- Müşavir anketi: büroda kaç kişi (SMMM + eleman), kaç mükellef, kullanılan program, belgeler hangi kanaldan geliyor, belge toplamaya ve ekstre eşleştirmeye ayda kaç saat gidiyor, paket ve mükellef sayısına göre ödeme isteği, kendi numarası mı ortak numara mı, KVKK kaygısı, deneme süresi beklentisi.
+- Meta resmi fiyat sayfası ve coexistence belgelerinin doğrulanması; KVKK ifadeleri için hukukçu görüşü.
+- Meta uygulama incelemesi (Embedded Signup için Tech Provider onayı).

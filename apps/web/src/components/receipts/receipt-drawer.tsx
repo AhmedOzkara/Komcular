@@ -152,14 +152,18 @@ function DrawerHeader({
   );
 }
 
-/** Fiş karekoddan okunduysa bunu söyler; yapay zekâ ile okunanlarda rozet yok. */
+/** Fiş karekoddan veya e-Fatura XML'inden okunduysa bunu söyler; yapay zekâ ile okunanlarda rozet yok. */
 function ExtractionBadge({ receipt }: { receipt: ReceiptAnalysisResult }) {
   const method = receipt.extractionMethod;
-  if (method !== "qr" && method !== "qr+ai") return null;
+  if (method !== "qr" && method !== "qr+ai" && method !== "xml") return null;
   return (
     <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-bilgi-zemin px-2 py-1 text-[13px] font-medium text-bilgi-yazi ring-1 ring-inset ring-bilgi-cizgi">
       <QrCode className="size-4" aria-hidden />
-      {method === "qr" ? "Karekoddan okundu · yapay zekâ kullanılmadı" : "Tutarlar karekoddan, kalemler yapay zekâdan"}
+      {method === "qr"
+        ? "Karekoddan okundu · yapay zekâ kullanılmadı"
+        : method === "xml"
+          ? "e-Fatura XML'inden okundu · yapay zekâ kullanılmadı"
+          : "Tutarlar karekoddan, kalemler yapay zekâdan"}
     </p>
   );
 }

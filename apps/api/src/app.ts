@@ -35,7 +35,18 @@ export function createApp(): express.Express {
   );
 
   // Yüklenen fiş görselleri (/uploads/rcp_1001.jpg) ve seed örnek görseli (/assets/...)
-  app.use("/uploads", express.static(config.uploadsDir, { index: false, dotfiles: "deny", maxAge: "1h" }));
+  app.use(
+    "/uploads",
+    express.static(config.uploadsDir, {
+      index: false,
+      dotfiles: "deny",
+      maxAge: "1h",
+      // e-Fatura önizlemesi (SVG) kodla üretilir; yine de doğrudan açılırsa betik çalışmasın.
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".svg")) res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+      },
+    }),
+  );
   app.use("/assets", express.static(config.assetsDir, { index: false, maxAge: "1h" }));
 
   app.use("/api", systemRouter);

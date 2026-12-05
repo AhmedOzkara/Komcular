@@ -55,6 +55,13 @@ export interface CompanyCounts {
   missingStatements: number;
 }
 
+/** Mükellefe tanımlı WhatsApp numarası (ekip onayı bekliyor). */
+export interface WhatsappContact {
+  phone: string;
+  /** Kim kullanıyor: "Şoför", "Muhasebe sorumlusu"... */
+  label: string | null;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -63,6 +70,8 @@ export interface Company {
   naceDescription: string;
   ledgerType: LedgerType;
   whatsappPhone: string;
+  /** Ekip onayı bekliyor: ilk numara ana numaradır; hepsinden gelen belge bu mükellefe işlenir. */
+  whatsappPhones?: WhatsappContact[];
   companyCardLast4: string[];
   vehicles: Vehicle[];
   kdvClosingPercent: number;
@@ -136,7 +145,8 @@ export interface ReceiptAnalysisResult {
   additionalReceipts?: ReceiptAnalysisResult[];
 }
 
-export type ExtractionMethod = "qr" | "ai" | "qr+ai";
+/** "xml": e-Fatura / e-Arşiv XML dosyasından, yapay zekâ kullanılmadan (ekip onayı bekliyor). */
+export type ExtractionMethod = "qr" | "ai" | "qr+ai" | "xml";
 
 export interface AiUsage {
   promptTokens: number;
@@ -232,11 +242,36 @@ export interface WhatsappMessage {
   /** Gönderim durumu (#15 A). "failed" ise deliveryError nedenini anlatır. */
   delivery?: "sent" | "simulated" | "failed" | "received";
   deliveryError?: string | null;
+  /** Ekip onayı bekliyor: gelen mesajı gönderen numaranın etiketi ("Şoför"). */
+  senderLabel?: string | null;
+}
+
+/** POST /api/whatsapp/simulate-document yanıtı (ekip onayı bekliyor). */
+export interface SimulatedDocumentResult {
+  ok: boolean;
+  kind: "receipt" | "einvoice" | "statement" | "unsupported" | "failed";
+  receipts: ReceiptAnalysisResult[];
+  statementId: string | null;
+  replies: WhatsappMessage[];
+}
+
+/** POST /api/companies gövdesi (yeni mükellef veya güncelleme). */
+export interface CompanyInput {
+  id?: string;
+  name?: string;
+  vkn?: string;
+  naceCode?: string;
+  naceDescription?: string;
+  ledgerType?: LedgerType;
+  whatsappPhone?: string | null;
+  whatsappPhones?: WhatsappContact[];
+  companyCardLast4?: string[];
+  vehicles?: Vehicle[];
 }
 
 export type WhatsappAction = "upload_receipt" | "mark_kkeg" | "mark_lost";
 
-export type ExportFormat = "luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv";
+export type ExportFormat = "luca_csv" | "logo_xml" | "mikro_csv" | "zirve_csv" | "excel_xlsx";
 
 export interface HealthResponse {
   status: string;

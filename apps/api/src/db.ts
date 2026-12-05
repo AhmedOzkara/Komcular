@@ -13,6 +13,7 @@ import type {
   ReceiptFingerprint,
   ReceiptStatus,
   WhatsAppButton,
+  WhatsAppContact,
   WhatsAppDelivery,
   WhatsAppDirection,
   WhatsAppMessage,
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS companies (
   whatsapp_phone     TEXT,
   company_card_last4 TEXT NOT NULL DEFAULT '[]',  -- JSON string[]
   vehicles           TEXT NOT NULL DEFAULT '[]',  -- JSON Vehicle[]
+  whatsapp_contacts  TEXT NOT NULL DEFAULT '[]',  -- JSON WhatsAppContact[] (ilki = whatsapp_phone)
   created_at         TEXT NOT NULL
 );
 
@@ -102,6 +104,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
   delivery       TEXT NOT NULL CHECK (delivery IN ('simulated', 'sent', 'failed', 'received')),
   wa_message_id  TEXT,                           -- Meta mesaj kimliği (webhook tekrarlarını elemek için)
   delivery_error TEXT,
+  sender_label   TEXT,                           -- gelen mesajı gönderen numaranın etiketi ("Şoför")
   created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_wa_company ON whatsapp_messages(company_id, seq);
@@ -125,6 +128,8 @@ function openDatabase(): Database.Database {
   ensureColumn(conn, "statement_transactions", "installment_total", "REAL");
   ensureColumn(conn, "statement_transactions", "kind", "TEXT NOT NULL DEFAULT 'purchase'");
   ensureColumn(conn, "statement_transactions", "statement_id", "TEXT");
+  ensureColumn(conn, "companies", "whatsapp_contacts", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(conn, "whatsapp_messages", "sender_label", "TEXT");
   conn.exec("CREATE INDEX IF NOT EXISTS idx_tx_statement ON statement_transactions(statement_id)");
   adoptLegacyStatementRows(conn);
   return conn;
@@ -192,15 +197,24 @@ export function fingerprintOf(r: ReceiptAnalysisResult): ReceiptFingerprint {
 export function insertCompany(c: CompanyProfile, createdAt: string = nowIso()): void {
   db.prepare(
     `INSERT INTO companies (id, name, vkn, nace_code, nace_description, ledger_type, whatsapp_phone,
-                            company_card_last4, vehicles, created_at)
+                            company_card_last4, vehicles, whatsapp_contacts, created_at)
      VALUES (@id, @name, @vkn, @naceCode, @naceDescription, @ledgerType, @whatsappPhone,
-             @companyCardLast4, @vehicles, @createdAt)`,
+             @companyCardLast4, @vehicles, @whatsappContacts, @createdAt)`,
   ).run({
     ...c,
+    whatsappPhone: contactsOf(c)[0]?.phone ?? null,
     companyCardLast4: JSON.stringify(c.companyCardLast4),
     vehicles: JSON.stringify(c.vehicles),
+    whatsappContacts: JSON.stringify(contactsOf(c)),
     createdAt,
   });
+}
+
+/** Mükellefin WhatsApp numaraları; eski kayıtlarda yalnız ana numara vardır. İlk numara her zaman ana numaradır. */
+export function contactsOf(c: Pick<CompanyProfile, "whatsappPhone"> & { whatsappPhones?: WhatsAppContact[] }): WhatsAppContact[] {
+  const list = c.whatsappPhones?.length ? c.whatsappPhones : c.whatsappPhone ? [{ phone: c.whatsappPhone, label: null }] : [];
+  const seen = new Set<string>();
+  return list.filter((x) => !seen.has(x.phone) && seen.add(x.phone));
 }
 
 export interface ReceiptDecisionState {
@@ -246,6 +260,7 @@ export interface NewWhatsAppMessage {
   waMessageId?: string | null;
   deliveryError?: string | null;
   createdAt?: string;
+  senderLabel?: string | null;
 }
 
 export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
@@ -263,14 +278,16 @@ export function insertWhatsAppMessage(m: NewWhatsAppMessage): WhatsAppMessage {
     transactionId: m.transactionId ?? null,
     delivery: m.delivery,
     deliveryError: m.deliveryError ?? null,
+    ...(m.senderLabel ? { senderLabel: m.senderLabel } : {}),
   };
   db.prepare(
     `INSERT INTO whatsapp_messages (seq, id, company_id, direction, text, buttons, image_url, receipt_id,
-                                    transaction_id, delivery, wa_message_id, delivery_error, created_at)
+                                    transaction_id, delivery, wa_message_id, delivery_error, sender_label, created_at)
      VALUES (@seq, @id, @companyId, @direction, @text, @buttons, @imageUrl, @receiptId,
-             @transactionId, @delivery, @waMessageId, @deliveryError, @createdAt)`,
+             @transactionId, @delivery, @waMessageId, @deliveryError, @senderLabel, @createdAt)`,
   ).run({
     ...message,
+    senderLabel: m.senderLabel ?? null,
     seq: next,
     companyId: m.companyId,
     buttons: JSON.stringify(message.buttons),

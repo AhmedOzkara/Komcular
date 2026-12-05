@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prepareReceiptDocument, sniffDocument, type PreparedDocument, type PreparedPage } from "./media/prepareDocument.ts";
 import { extractReceiptsWithMuseGlimmer, type MusePage, type MuseUsage } from "./museGlimmerClient.ts";
+import { EInvoiceError, parseUblInvoice } from "./einvoice/parseUblInvoice.ts";
 import { parseEArchiveQr } from "./qr/parseEArchiveQr.ts";
 import { evaluateReceipt, findImageDuplicate } from "./taxEngine.ts";
 import type { CoreAnalyzeInput, ExtractedReceipt, ReceiptAnalysisResult } from "./types.ts";
@@ -10,6 +11,7 @@ export { MAX_PDF_PAGES, UnsupportedDocumentError, prepareReceiptDocument, sniffD
 export type { DocumentKind, PreparedDocument, PreparedPage } from "./media/prepareDocument.ts";
 export { extractPdfTextLines } from "./media/pdfText.ts";
 export type { PdfTextCell, PdfTextLine } from "./media/pdfText.ts";
+export { EInvoiceError, categorizeItem, decodeXml, looksLikeUblInvoice, parseUblInvoice } from "./einvoice/parseUblInvoice.ts";
 
 type QrModule = typeof import("./qr/extractEArchiveQr.ts");
 type EArchiveQr = import("./qr/extractEArchiveQr.ts").EArchiveQr;
@@ -145,6 +147,57 @@ export async function analyzeReceiptsWithCore(input: CoreAnalyzeInput, prepared?
   return planned.map((item) => result(input, item.receipt, {
     extractionMethod: item.method, aiUsage: payers.includes(item) ? aiUsage : null,
   }, item.qr));
+}
+
+export interface EInvoiceDocument {
+  /** Dosya adı (ZIP içindeki ad); hata mesajlarında kullanılır. */
+  name: string;
+  /** XML baytlarının SHA-256'sı: aynı dosya ikinci kez yüklenirse mükerrer yakalanır. */
+  hash: string;
+  xml: string;
+}
+
+export interface EInvoiceAnalysis {
+  results: ReceiptAnalysisResult[];
+  /** Okunamayan dosyalar ve nedenleri (ör. dövizli fatura, bozuk XML). */
+  errors: Array<{ name: string; message: string }>;
+}
+
+/**
+ * e-Fatura / e-Arşiv XML'leri (UBL-TR): yapay zekâ çağrılmaz, tutarlar faturadan birebir alınır ve vergi motorunda
+ * karekodlu fatura gibi değerlendirilir. Aynı yüklemedeki faturalar birbirinin mükerreri olarak da yakalanır.
+ */
+export function analyzeEInvoicesWithCore(input: CoreAnalyzeInput, documents: EInvoiceDocument[]): EInvoiceAnalysis {
+  const results: ReceiptAnalysisResult[] = [];
+  const errors: EInvoiceAnalysis["errors"] = [];
+  const fingerprints = [...input.existingFingerprints];
+  for (const doc of documents) {
+    const docInput: CoreAnalyzeInput = { ...input, imageHash: doc.hash, existingFingerprints: fingerprints };
+    const duplicate = findImageDuplicate(docInput);
+    let analysis: ReceiptAnalysisResult;
+    if (duplicate) {
+      analysis = { id: `rcp_${randomUUID()}`, source: "web_upload", imageUrl: "", createdAt: new Date().toISOString(),
+        ...evaluateReceipt(docInput, null, duplicate), extractionMethod: "xml", aiUsage: null };
+    } else {
+      let parsed;
+      try {
+        parsed = parseUblInvoice(doc.xml);
+      } catch (error) {
+        errors.push({ name: doc.name, message: error instanceof EInvoiceError ? error.message : "XML okunamadı." });
+        continue;
+      }
+      analysis = result(docInput, parsed.receipt, { extractionMethod: "xml", aiUsage: null }, parsed);
+      if (parsed.supplierTaxId && parsed.supplierTaxId === input.company.vkn.replace(/\s/g, "")) {
+        analysis.flags = [...analysis.flags, { code: "OWN_SALES_INVOICE", severity: "warning",
+          message: "Bu fatura mükellefin kendi düzenlediği satış faturası; gider olarak işlenmez." }];
+        if (analysis.status === "pre_approved") analysis.status = "needs_review";
+      }
+    }
+    results.push(analysis);
+    fingerprints.push({ receiptId: analysis.id, imageHash: doc.hash, merchantVkn: analysis.merchantVkn,
+      receiptDate: analysis.receiptDate, receiptNo: analysis.receiptNo, grandTotal: analysis.grandTotal });
+  }
+  return { results, errors };
 }
 
 /** API sözleşmesindeki tek fişlik giriş noktası: yüklemedeki ilk fişi döner. */

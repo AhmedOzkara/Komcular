@@ -9,12 +9,39 @@ import type { ReceiptAnalysisResult } from "@/lib/types";
 import { useApp } from "../app-provider";
 import { Button } from "../ui";
 
-// iPhone fotoğrafları (HEIC) ve e-Arşiv PDF'leri backend'de görsele çevrilir.
-const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
-const ACCEPTED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".pdf"];
+// iPhone fotoğrafları (HEIC) ve e-Arşiv PDF'leri backend'de görsele çevrilir; e-Fatura XML / ZIP yapay zekâsız okunur.
+const ACCEPTED = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "application/pdf",
+  "application/xml",
+  "text/xml",
+  "application/zip",
+  "application/x-zip-compressed",
+];
+const ACCEPTED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".pdf", ".xml", ".zip"];
 const MAX_BYTES = 20 * 1024 * 1024;
 /** Dosya seçicinin kabul listesi: bazı tarayıcılar HEIC için boş tür verdiğinden uzantılar da eklenir. */
-export const ACCEPT_ATTR = [...ACCEPTED, ".heic", ".heif", ".pdf"].join(",");
+export const ACCEPT_ATTR = [...ACCEPTED, ".heic", ".heif", ".pdf", ".xml", ".zip"].join(",");
+
+/** WhatsApp simülatörü: fişlere ek olarak ekstre (Excel / CSV) de gönderilebilir. */
+const STATEMENT_EXTENSIONS = [".xlsx", ".xlsm", ".xls", ".csv"];
+export const DOCUMENT_ACCEPT_ATTR = [ACCEPT_ATTR, ...STATEMENT_EXTENSIONS].join(",");
+
+/** Belge e-Fatura XML / ZIP ya da ekstre dosyası mı (fotoğraf değil)? */
+export function isDocumentFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return [".xml", ".zip", ...STATEMENT_EXTENSIONS].some((ext) => name.endsWith(ext));
+}
+
+export function validateDocument(file: File): string | null {
+  if (file.size > MAX_BYTES) return "Dosya 20 MB sınırını aşıyor.";
+  if (isDocumentFile(file)) return null;
+  return validateImage(file);
+}
 
 export const ANALYSIS_STEPS = [
   "Fotoğraf yükleniyor…",
@@ -26,7 +53,7 @@ export const ANALYSIS_STEPS = [
 export function validateImage(file: File): string | null {
   const name = file.name.toLowerCase();
   if (!ACCEPTED.includes(file.type) && !ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
-    return "JPG, PNG, WEBP, HEIC (iPhone) fotoğraf veya PDF yükleyebilirsiniz.";
+    return "JPG, PNG, WEBP, HEIC (iPhone) fotoğraf, PDF veya e-Fatura XML / ZIP yükleyebilirsiniz.";
   }
   if (file.size > MAX_BYTES) return "Dosya 20 MB sınırını aşıyor.";
   return null;
@@ -40,7 +67,10 @@ export function canPreview(file: File): boolean {
 /** Bir fotoğrafta birden çok fiş veya çok sayfalı PDF: kaç fiş işlendiğini anlatan kısa not. */
 export function multiReceiptNote(receipt: ReceiptAnalysisResult): string | null {
   const count = 1 + (receipt.additionalReceipts?.length ?? 0);
-  return count > 1 ? `Belgede ${count} fiş bulundu; her biri ayrı işlendi.` : null;
+  if (count <= 1) return null;
+  return receipt.extractionMethod === "xml"
+    ? `Pakette ${count} e-Fatura bulundu; her biri ayrı kaydedildi.`
+    : `Belgede ${count} fiş bulundu; her biri ayrı işlendi.`;
 }
 
 export function MockScenarioSelect({
@@ -245,9 +275,11 @@ export function ReceiptUploader({
             <span className="grid size-12 place-items-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-slate-200">
               <ImageUp className="size-6" aria-hidden />
             </span>
-            <span className="text-base font-semibold text-slate-900">Fiş fotoğrafını veya PDF&apos;ini buraya bırakın</span>
-            <span className="text-sm text-slate-600">ya da tıklayıp seçin (JPG, PNG, WEBP, iPhone HEIC, PDF · en fazla 20 MB)</span>
-            <span className="text-xs text-slate-500">Bir fotoğrafta birden çok fiş varsa her biri ayrı kaydedilir.</span>
+            <span className="text-base font-semibold text-slate-900">Fiş fotoğrafını, PDF&apos;ini veya e-Fatura dosyasını buraya bırakın</span>
+            <span className="text-sm text-slate-600">ya da tıklayıp seçin (JPG, PNG, WEBP, iPhone HEIC, PDF, e-Fatura XML / ZIP · en fazla 20 MB)</span>
+            <span className="text-xs text-slate-500">
+              Bir fotoğrafta birden çok fiş varsa her biri ayrı kaydedilir. e-Fatura XML&apos;i yapay zekâ kullanılmadan okunur.
+            </span>
           </button>
         )}
         <input
