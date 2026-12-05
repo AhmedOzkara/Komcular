@@ -19,6 +19,7 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 | :--- | :--- | :--- | :--- |
 | 2.1 | Hatırlatma önerileri: sistem önerir, müşavir tek tıkla WhatsApp'tan gönderir | Evrak kovalama işini bitirir; karar yine müşavirde. Üç kural: belgesi eksik harcama, gelmeyen kart ekstresi, 7 gündür belge yok. Aynı hatırlatma 3 gün tekrar önerilmez; mesaj göndermeden önce değiştirilebilir. Mükellefler ve Genel Bakış ekranlarında. | ✅ |
 | 2.2 | Mükellef özeti: tek bakışta durum + istenirse detay; yapay zekanın yazdığı kısa özet (rakamlar koddan) | Müşavir mükellefe baktığında her şeyi basitçe görür; yapay zekanın rolü büyür. Muse Glimmer yalnız butonla çağrılır, yazdığı her rakam koddaki rakamlarla denetlenir; rakamlar değişmedikçe yeniden çağrılmaz. Canlı deneme: 3/3 kabul, yaklaşık 5 sn ve 1.200 token. | ✅ |
+| 2.3 | Müşavir düzeltmesi: yanlış okunan alanı (tarih, plaka, kalem, KDV oranı…) düzeltip onaylamak (#33) | Bugün tek seçenek Reddet'ti; mükellef fişi yeniden gönderiyordu. Vergi motoru düzeltilmiş veriyle kodla yeniden çalışır, yapay zekâ çağrılmaz; kaydetmeden önce önizleme; denetim izi (AI ne okudu → müşavir ne girdi). | ✅ |
 
 ## Faz 3 — Ürünleşme (kayıt, deneme, paket, büro)
 

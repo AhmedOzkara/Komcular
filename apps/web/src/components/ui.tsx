@@ -250,6 +250,7 @@ export function Modal({
   description,
   icon,
   dismissable = true,
+  size = "md",
   children,
 }: {
   open: boolean;
@@ -258,6 +259,8 @@ export function Modal({
   description?: ReactNode;
   icon?: LucideIcon;
   dismissable?: boolean;
+  /** "lg": tablo içeren pencereler için geniş. */
+  size?: "md" | "lg";
   children: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -296,7 +299,7 @@ export function Modal({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="animate-toast-in relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-cizgi bg-white shadow-kart-ust odak-kapsayici sm:rounded-2xl"
+        className={`animate-toast-in relative max-h-[92vh] w-full ${size === "lg" ? "max-w-4xl" : "max-w-xl"} overflow-y-auto rounded-t-2xl border border-cizgi bg-white shadow-kart-ust odak-kapsayici sm:rounded-2xl`}
       >
         <div className="flex items-start justify-between gap-3 border-b border-gri-100 px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">

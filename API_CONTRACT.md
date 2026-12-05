@@ -254,6 +254,35 @@ Müşavirin son kararını (onay / KKEG / ret) geri alır; fiş karardan önceki
 
 Yanıt: güncel `ReceiptAnalysisResult`. Karar verilmemiş fişte `409` (`"Bu fişte geri alınacak bir karar yok."`), olmayan fişte `404`.
 
+### `PATCH /api/receipts/:id/fields` *(ek — #33, ekip onaylı)*
+Yapay zekânın yanlış okuduğu alanları müşavir (veya eleman) düzeltir. **Muse Glimmer yeniden çağrılmaz**; vergi motoru düzeltilmiş veriyle deterministik olarak yeniden çalışır (KDV, 12.000 TL sınırı, binek %70/%30, KKEG, mükerrer kontrolü, yevmiye) ve durum kurallara göre yeniden hesaplanır. Yalnız değişen alanlar gönderilir; hepsi isteğe bağlıdır.
+```ts
+{
+  documentType?: DocumentType;
+  merchantName?: string;
+  merchantVkn?: string;          // 10 haneli VKN ya da 11 haneli TCKN
+  receiptNo?: string;
+  receiptDate?: string;          // YYYY-MM-DD
+  plateDetected?: string | null;
+  paymentMethod?: PaymentMethod; // kart girilirse şirket kartı / şahsi kart ayrımı mükellefin kart listesinden yapılır
+  cardLast4?: string | null;
+  lineItems?: Array<{
+    description: string; quantity?: number | null;
+    grossAmount?: number;        // KDV dahil; verilmezse netAmount + KDV
+    netAmount?: number;
+    vatRate: 0 | 1 | 8 | 10 | 18 | 20;
+    category: LineCategory;
+  }>;                            // satırlar düzeltilirse toplamlar satırlardan kodla hesaplanır
+  accountantNote?: string;       // neden düzeltildi (en çok 500 karakter)
+}
+```
+- `?preview=true`: kaydetmeden yeni sonucu döner (arayüz kaydetmeden önce vergi ayrımını gösterir).
+- Yanıt: güncel `ReceiptAnalysisResult`. `flags` içine `{ code: "MANUAL_CORRECTION", severity: "info", message: "Müşavir düzeltti: tarih, plaka." }` eklenir. Kimlik, görsel, kaynak, `extractionMethod` ve `aiUsage` korunur.
+- Denetim izi: `corrections?: Array<{ field; from; to; at: string; by: string | null; note: string | null }>` (yapay zekânın okuduğu → müşavirin girdiği).
+- Karekoddan veya e-Fatura XML'inden okunan belgede tutarlar, VKN, numara, tarih ve belge türü düzeltilemez (`400`); plaka, ödeme şekli ve satıcı adı düzeltilebilir.
+- Karar verilmiş fiş düzeltilemez: `409` (önce `undo-decision`). Fiş yoksa `404`; değişen alan yoksa ya da geçersiz alan/değer varsa `400`.
+- Düzeltilmiş sonuç, onay ve KKEG kararının temeli olur; ekstre mutabakatı yeniden çalışır.
+
 ---
 
 ## 4. Banka & Kredi Kartı Ekstre Mutabakatı
