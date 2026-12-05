@@ -9,7 +9,7 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 | # | İş | Neden | Durum |
 | :--- | :--- | :--- | :--- |
 | 1.1 | WhatsApp'tan gelen Excel / CSV / PDF ekstreyi otomatik tanıyıp ekstre olarak işlemek | Anlatım "WhatsApp'tan ekstre girdisi alıyoruz" diyor; önceden her belge fiş sayılıyordu. | ✅ |
-| 1.2 | Mükellefe birden çok WhatsApp numarası (ör. "Şoför", "Muhasebe sorumlusu") | "Şirkete tanımlı numaralardan" iddiası; önceden tek numara vardı. Yanıt gönderen numaraya gider. | ✅ (numara düzenleme ekranı 2.2 ile) |
+| 1.2 | Mükellefe birden çok WhatsApp numarası (ör. "Şoför", "Muhasebe sorumlusu") | "Şirkete tanımlı numaralardan" iddiası; önceden tek numara vardı. Yanıt gönderen numaraya gider. | ✅ (numara düzenleme ekranı Genel Bakış'ta) |
 | 1.3 | e-Fatura / e-Arşiv XML (UBL-TR) ve ZIP okuma, yapay zekasız | "e-Fatura dosyalarını da alıyoruz"; jürinin "e-Fatura zaten var" sorusunun cevabı. | ✅ |
 | 1.4 | Büroya özel Excel (.xlsx) çıktısı | "Kendi bürolarına özel Excel çıktıları" iddiası; önceden yalnız CSV/XML vardı. | ✅ |
 
@@ -17,8 +17,8 @@ Durum: ⬜ yapılacak · 🔄 sürüyor · ✅ bitti · 👤 insan gerektirir
 
 | # | İş | Neden | Durum |
 | :--- | :--- | :--- | :--- |
-| 2.1 | Hatırlatma önerileri: sistem önerir, müşavir tek tıkla WhatsApp'tan gönderir | Evrak kovalama işini bitirir; karar yine müşavirde. | ⬜ |
-| 2.2 | Mükellef özeti: tek bakışta durum + istenirse detay; yapay zekanın yazdığı kısa özet (rakamlar koddan) | Müşavir mükellefe baktığında her şeyi basitçe görür; yapay zekanın rolü büyür. | ⬜ |
+| 2.1 | Hatırlatma önerileri: sistem önerir, müşavir tek tıkla WhatsApp'tan gönderir | Evrak kovalama işini bitirir; karar yine müşavirde. Üç kural: belgesi eksik harcama, gelmeyen kart ekstresi, 7 gündür belge yok. Aynı hatırlatma 3 gün tekrar önerilmez; mesaj göndermeden önce değiştirilebilir. Mükellefler ve Genel Bakış ekranlarında. | ✅ |
+| 2.2 | Mükellef özeti: tek bakışta durum + istenirse detay; yapay zekanın yazdığı kısa özet (rakamlar koddan) | Müşavir mükellefe baktığında her şeyi basitçe görür; yapay zekanın rolü büyür. Muse Glimmer yalnız butonla çağrılır, yazdığı her rakam koddaki rakamlarla denetlenir; rakamlar değişmedikçe yeniden çağrılmaz. Canlı deneme: 3/3 kabul, yaklaşık 5 sn ve 1.200 token. | ✅ |
 
 ## Faz 3 — Ürünleşme (kayıt, deneme, paket, büro)
 

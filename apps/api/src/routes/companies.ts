@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { HttpError, badRequest } from "../http";
 import { createCompany, findCompanyByVkn, getCompany, getCompanyProfile, listCompanies, updateCompany } from "../repo";
+import { buildCompanySummary, writeAiSummary } from "../companySummary";
 import { contactsOf } from "../db";
 import {
   LEDGER_TYPES,
@@ -18,6 +19,16 @@ export const companiesRouter = Router();
 
 companiesRouter.get("/", (_req, res) => {
   res.json({ companies: listCompanies() });
+});
+
+// GET /api/companies/:id/summary → tek bakışta durum + detay rakamları (deterministik) + kayıtlı yapay zekâ özeti
+companiesRouter.get("/:id/summary", (req, res) => {
+  res.json({ summary: buildCompanySummary(req.params.id) });
+});
+
+// POST /api/companies/:id/summary/ai → yalnız butonla: Muse Glimmer rakamlardan sade özet yazar (rakam uyduramaz)
+companiesRouter.post("/:id/summary/ai", async (req, res) => {
+  res.json(await writeAiSummary(req.params.id));
 });
 
 /**

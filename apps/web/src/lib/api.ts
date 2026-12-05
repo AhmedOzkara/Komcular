@@ -11,8 +11,10 @@ import { API_URL, USE_MOCK } from "./config";
 import { mockServer } from "./mock/server";
 import type { MockScenarioKey } from "./mock/seed";
 import type {
+  AiCompanySummary,
   Company,
   CompanyInput,
+  CompanySummary,
   ExportFormat,
   ExportedFile,
   HealthResponse,
@@ -22,6 +24,9 @@ import type {
   ReceiptSource,
   ReceiptStatus,
   ReconciliationResult,
+  ReminderKind,
+  RemindersResponse,
+  SendReminderResponse,
   SimulatedDocumentResult,
   WhatsappAction,
   WhatsappMessage,
@@ -115,6 +120,9 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
   return plain ? plain[1].trim() : fallback;
 }
 
+/** Mock backend'de olmayan özellikler: arayüz bu kartları gizler (isEndpointMissing). */
+const MOCK_UNSUPPORTED = new ApiError("Bu özellik demo (mock) modunda yok; gerçek API ile çalışır.", 404, true);
+
 // ---------------------------------------------------------------------------
 
 export const api = {
@@ -143,6 +151,32 @@ export const api = {
     if (USE_MOCK) throw new ApiError("Demo (mock) modunda mükellef bilgisi değiştirilemez; gerçek API ile çalışır.", 400);
     const res = await request<{ company: Company }>("/api/companies", jsonBody("POST", input));
     return res.company;
+  },
+
+  /** GET /api/companies/:id/summary — rakamlar koddan; kayıtlı yapay zekâ özeti varsa onunla. */
+  async getCompanySummary(companyId: string): Promise<CompanySummary> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const res = await request<{ summary: CompanySummary }>(`/api/companies/${encodeURIComponent(companyId)}/summary`);
+    return res.summary;
+  },
+
+  /** POST /api/companies/:id/summary/ai — Muse Glimmer çağırır: YALNIZCA butonla. */
+  async writeAiSummary(companyId: string): Promise<AiCompanySummary> {
+    if (USE_MOCK) throw MOCK_UNSUPPORTED;
+    const res = await request<{ aiSummary: AiCompanySummary }>(`/api/companies/${encodeURIComponent(companyId)}/summary/ai`, { method: "POST" });
+    return res.aiSummary;
+  },
+
+  /** GET /api/reminders[?companyId=...] — sistemin önerdiği hatırlatmalar. */
+  getReminders(companyId?: string): Promise<RemindersResponse> {
+    if (USE_MOCK) return Promise.reject(MOCK_UNSUPPORTED);
+    return request(`/api/reminders${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ""}`);
+  },
+
+  /** POST /api/reminders/send — müşavirin onayıyla mükellefin ana numarasına gider. */
+  sendReminder(input: { companyId: string; kind: ReminderKind; text?: string }): Promise<SendReminderResponse> {
+    if (USE_MOCK) return Promise.reject(MOCK_UNSUPPORTED);
+    return request("/api/reminders/send", jsonBody("POST", input));
   },
 
   /** GET /api/receipts?companyId=...&status=all */

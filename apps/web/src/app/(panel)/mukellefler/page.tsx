@@ -4,6 +4,7 @@ import { ArrowRight, Building2, Eye, FileX, OctagonX, Search, SearchX, ShieldChe
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useApp } from "@/components/app-provider";
+import { RemindersCard } from "@/components/reminders-card";
 import { Button, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { openWork, searchKey } from "@/lib/company";
 import { cn } from "@/lib/format";
@@ -54,6 +55,8 @@ export default function CompaniesPage() {
           </Card>
         ))}
       </div>
+
+      <RemindersCard className="mb-6" />
 
       <Card>
         <CardHeader

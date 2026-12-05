@@ -87,6 +87,32 @@ Request: `name`, `vkn`, `naceCode`, `naceDescription`, `ledgerType`, `whatsappPh
 **Birden çok WhatsApp numarası** *(ek — ekip onayı bekliyor; eski istemciler kırılmaz)*: mükellef nesnesinde
 `whatsappPhones: Array<{ phone: string; label: string | null }>` döner (ör. `[{ "phone": "+905551112233", "label": "Kurucu ortak" }, { "phone": "+905551119988", "label": "Şoför" }]`). İlk numara ana numaradır ve `whatsappPhone` ile aynıdır. Bu numaraların herhangi birinden gelen belge mükellefe işlenir; yanıt mesajı gönderen numaraya, eksik belge talebi ana numaraya gider. İstekte `whatsappPhones` verilirse liste tümüyle değişir (en fazla 10 numara; öğe metin ya da `{ phone, label }` olabilir); yalnız `whatsappPhone` verilirse ana numara değişir, diğerleri korunur.
 
+### `GET /api/companies/:id/summary` *(ek — ekip onayı bekliyor)*
+Mükellefin tek bakışta durumu. Tüm rakamlar kodla hesaplanır (yapay zekâ çağrılmaz).
+```ts
+{ summary: {
+  companyId: string; companyName: string; ledgerType: "bilanco" | "isletme";
+  kdvPeriod: string;          // "2026-12" — içinde bulunulan ay (Türkiye saati)
+  kdvPeriodLabel: string;     // "Aralık 2026"
+  kdvDueDate: string;         // "2027-01-28" — dönemi izleyen ayın 28'i
+  daysToKdvDue: number; kdvClosingPercent: number;
+  state: "ok" | "attention" | "urgent";   // urgent: hatalı belge var ya da son güne ≤7 gün ve açık iş var
+  headline: string;           // "5 belge kararınızı bekliyor, 1 belge hatalı, 2 harcamanın belgesi eksik."
+  highlights: string[];       // basit görünüm cümleleri
+  documents: { total; preApproved; needsReview; invalid; approved; rejected; fromWhatsapp; fromWeb; readByQr; readByAi; readByXml: number; lastReceivedAt: string | null };
+  amounts: { grandTotal; deductibleExpense; deductibleVat; kkegTotal: number };   // reddedilen ve hatalı hariç
+  statement: { fileName: string | null; uploadedAt: string; totalTransactions; matched; possibleMatch; missingReceipt; coveragePercent: number } | null;
+  whatsapp: { phoneCount: number; lastInboundAt: string | null; lastOutboundAt: string | null };
+  topIssues: Array<{ code: string; message: string; count: number }>;   // açık belgelerdeki en sık uyarılar (en çok 5)
+  reminders: ReminderSuggestion[];      // bkz. §5.1 GET /api/reminders
+  aiSummary: { summary: string; nextSteps: string[]; source: "muse" | "template"; note: string | null; createdAt: string; stale: boolean } | null;
+} }
+```
+
+### `POST /api/companies/:id/summary/ai` *(ek — ekip onayı bekliyor)*
+**Yalnızca müşavir butona basınca çağrılır.** Yukarıdaki rakamlar (VKN, telefon, dosya adı olmadan) Muse Glimmer'a yalnız metin olarak gider; model en fazla 3 cümlelik özet ve en fazla 3 öneri yazar. Yanıttaki her rakam verilen rakamlarla karşılaştırılır; verilmeyen bir rakam varsa özet kullanılmaz. Rakamlar değişmediyse kayıtlı Muse özeti döner (kota harcanmaz). Yapay zekâ kapalıysa (mock), hata verirse veya denetimden geçmezse aynı rakamlardan kurallarla yazılmış özet döner (`source: "template"`, `note` nedeni yazar).
+Yanıt: `{ aiSummary: { ... yukarıdaki gibi ... }, cached: boolean }`
+
 ---
 
 ## 3. Fiş / Fatura Analizi ve Yönetimi
@@ -356,6 +382,37 @@ Mükellef (gerçek WhatsApp veya web simülatöründen) hızlı yanıt butonuna 
 
 ---
 
+## 5.1 Hatırlatma Önerileri *(ek — ekip onayı bekliyor)*
+
+### `GET /api/reminders?companyId=cmp_teknoyildiz` *(ek — ekip onayı bekliyor)*
+`companyId` verilmezse tüm mükelleflerin önerileri döner. Sistem kurallarla önerir; **hiçbir hatırlatma kendiliğinden gönderilmez.**
+```ts
+{ kdvPeriod: string; kdvDueDate: string; suggestions: ReminderSuggestion[] }   // öncelik sırasıyla
+
+interface ReminderSuggestion {
+  id: string;                 // "<companyId>:<kind>"
+  companyId: string; companyName: string;
+  kind: "missing_receipts"    // geçerli ekstrede belgesi gelmemiş, son 3 günde sorulmamış harcamalar
+      | "statement_missing"   // şirket kartı tanımlı ama ekstre yok / 35 günden eski
+      | "no_documents";       // 7 gündür (veya hiç) belge gelmedi
+  priority: "high" | "medium" | "low";   // son güne ≤7 gün kaldıysa hepsi high
+  title: string; reason: string;
+  message: string;            // mükellefe gidecek hazır metin
+  transactionIds: string[];   // missing_receipts için sorulacak satırlar
+  canSend: boolean; blockedReason: string | null;   // ör. numara yok
+  lastSentAt: string | null;
+  needsTemplate: boolean;     // son 24 saatte mükelleften mesaj yok → gerçek WhatsApp'ta Meta onaylı şablonla gider
+}
+```
+Aynı tür hatırlatma gönderildikten sonra 3 gün önerilmez; tek satır için `request-via-whatsapp` ile istenen belge de bu süre içinde tekrar sorulmaz.
+
+### `POST /api/reminders/send` *(ek — ekip onayı bekliyor)*
+**Request (JSON):** `{ "companyId": "cmp_teknoyildiz", "kind": "missing_receipts", "text": "isteğe bağlı, müşavirin düzelttiği metin (en çok 1000 karakter)" }`
+Mükellefin ana numarasına gönderir. Öneri artık geçerli değilse veya gönderilemiyorsa `409`. Gönderim başarısızsa (`ok: false`) kayıt düşülmez, öneri yeniden çıkar.
+Yanıt: `{ ok: boolean; message: WhatsappMessage; suggestions: ReminderSuggestion[] }` (bu mükellefin güncel önerileri)
+
+---
+
 ## 6. Muhasebe Programı Aktarımı (Luca / Logo / Mikro / Zirve)
 
 ### `GET /api/export?companyId=cmp_teknoyildiz&format=luca_csv`
@@ -404,4 +461,7 @@ Ek dışa aktarımlar (isteğe bağlı; `apps/api` varsa kullanır, yoksa yukar�
 export async function prepareReceiptDocument(bytes: Buffer): Promise<PreparedDocument>;
 // Yüklemedeki tüm fişler; ilk eleman analyzeReceiptWithCore'un döndüğü fiştir.
 export async function analyzeReceiptsWithCore(input: CoreAnalyzeInput, prepared?: PreparedDocument): Promise<ReceiptAnalysisResult[]>;
+// (ek — ekip onayı bekliyor) Mükellef özeti: yalnız metin; yanıttaki rakamlar facts ile denetlenir, denetimden geçmezse
+// name === "SummaryRejectedError" olan hata atar.
+export async function writeCompanySummaryWithMuse(facts: unknown, onUsage?: (u: MuseUsage) => void): Promise<{ summary: string; nextSteps: string[] }>;
 ```

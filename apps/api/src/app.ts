@@ -6,6 +6,7 @@ import { companiesRouter } from "./routes/companies";
 import { exportRouter } from "./routes/export";
 import { receiptsRouter } from "./routes/receipts";
 import { reconciliationRouter } from "./routes/reconciliation";
+import { remindersRouter } from "./routes/reminders";
 import { whatsappRouter } from "./routes/whatsapp";
 import { systemRouter } from "./routes/system";
 
@@ -55,6 +56,7 @@ export function createApp(): express.Express {
   app.use("/api", reconciliationRouter); // /api/statements/upload, /api/reconciliation
   app.use("/api", whatsappRouter); // /api/webhook/whatsapp, /api/whatsapp/*
   app.use("/api", exportRouter); // /api/export
+  app.use("/api/reminders", remindersRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
