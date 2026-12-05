@@ -9,8 +9,21 @@ import type { CoreAnalyzeInput, ExtractedLine, ExtractedReceipt } from "./types.
 // Sağlayıcı: OpenRouter (OpenAI uyumlu). Yerel sunucuda çalıştırmak için MUSE_GLIMMER_API_URL değiştirilir.
 const DEFAULT_API_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL = "meta/muse-glimmer-30b";
-// Uzun fişlerde Muse Glimmer yanıtı 25 saniyeyi aşabiliyor (gerçek fiş ölçümü: medyan ~12 sn, uzun fişlerde 25 sn üstü).
+// Uzun fişlerde Muse Glimmer yanıtı 25 saniyeyi aşabiliyor (gerçek fiş ölçümü: medyan ~13 sn, %90'ı 31 sn altında).
 const TIMEOUT_MS = 45_000;
+// Zaman aşımında aynı istek bir kez az düşünmeyle ("low") tekrarlanır: ölçümde medyan ~9 sn, zaman aşımı yok; doğruluk biraz
+// düşük olduğu için yalnız yedek olarak kullanılır (docs/cost-report.md).
+const FALLBACK_TIMEOUT_MS = 30_000;
+const timeoutFromEnv = (name: string, fallback: number) => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+class MuseTimeoutError extends Error {
+  constructor() {
+    super("Muse Glimmer isteği zaman aşımına uğradı.");
+  }
+}
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [1000, 3000];
 const MAX_ATTEMPTS = 3;
@@ -241,9 +254,10 @@ export async function extractReceiptsWithMuseGlimmer(
   const { model, key, url } = museSettings();
   const openRouter = url.origin === "https://openrouter.ai";
   const authorization = `Bearer ${key}`;
-  const body = JSON.stringify({
+  const body = (reasoning?: { effort: "low" }) => JSON.stringify({
     model,
     temperature: 0,
+    ...(reasoning ? { reasoning: { ...reasoning, exclude: true } } : {}),
     // Akıl yürütme token'ları da bu sınırdan harcanır; uzun market fişlerinde 4096 token JSON bitmeden tükeniyordu.
     max_tokens: 8192,
     messages: [
@@ -257,9 +271,25 @@ export async function extractReceiptsWithMuseGlimmer(
       ] },
     ],
   });
+  const request = { url, key, authorization, openRouter, onUsage };
+  const timeoutMs = timeoutFromEnv("MUSE_GLIMMER_TIMEOUT_MS", TIMEOUT_MS);
+  try {
+    return await requestReceipts(request, body(), timeoutMs);
+  } catch (error) {
+    // Yerel sunucular "reasoning" alanını tanımayabilir; yedek yalnız OpenRouter'da.
+    if (!(error instanceof MuseTimeoutError) || !openRouter) throw error;
+    console.warn(`[muse] ${timeoutMs / 1000} sn içinde yanıt gelmedi; az düşünmeyle bir kez yeniden deneniyor.`);
+    return requestReceipts(request, body({ effort: "low" }), timeoutFromEnv("MUSE_GLIMMER_FALLBACK_TIMEOUT_MS", FALLBACK_TIMEOUT_MS));
+  }
+}
 
+async function requestReceipts(
+  { url, key, authorization, openRouter, onUsage }: { url: URL; key: string; authorization: string; openRouter: boolean; onUsage?: (usage: MuseUsage) => void },
+  body: string,
+  timeoutMs: number,
+): Promise<ExtractedReceipt[]> {
   const startedAt = performance.now();
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeoutMs);
   let transientRetries = 0;
   let retriedInvalidJson = false;
   let requestStartedAt = startedAt;
@@ -278,7 +308,7 @@ export async function extractReceiptsWithMuseGlimmer(
         let waitExceedsDeadline = false;
         if (attempt < MAX_ATTEMPTS && RETRYABLE_STATUS.has(response.status)) {
           const waitMs = retryAfterMs(response.headers.get("Retry-After"), RETRY_DELAYS_MS[transientRetries]);
-          waitExceedsDeadline = performance.now() - startedAt + waitMs >= TIMEOUT_MS;
+          waitExceedsDeadline = performance.now() - startedAt + waitMs >= timeoutMs;
           if (!waitExceedsDeadline) {
             await response.body?.cancel();
             if (waitMs > 0) await delay(waitMs, undefined, { signal });
@@ -288,7 +318,7 @@ export async function extractReceiptsWithMuseGlimmer(
         }
         const detail = shortProviderError(await response.text().catch(() => ""), key);
         const message = `Muse Glimmer HTTP ${response.status} hatası${detail ? `: ${detail}` : "."}`;
-        throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi ${TIMEOUT_MS / 1000} saniyelik istek sınırını aşıyor.` : message);
+        throw new Error(waitExceedsDeadline ? `${message} Sağlayıcının bekleme süresi ${timeoutMs / 1000} saniyelik istek sınırını aşıyor.` : message);
       }
       const completion = await response.json().catch(() => null) as ChatCompletion | null;
       signal.throwIfAborted();
@@ -310,7 +340,7 @@ export async function extractReceiptsWithMuseGlimmer(
         retriedInvalidJson = true;
       }
     } catch (error) {
-      if (signal.aborted) throw new Error("Muse Glimmer isteği zaman aşımına uğradı.");
+      if (signal.aborted) throw new MuseTimeoutError();
       throw error;
     }
   }

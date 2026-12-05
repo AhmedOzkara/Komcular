@@ -494,6 +494,36 @@ test("Sağlayıcı HTTP hatası: hata ayrıntısı HTTP durumuyla gösterilir", 
   await assert.rejects(analyze(), /HTTP 404.*Function not found/);
 });
 
+test("zaman aşımı: aynı istek bir kez az düşünmeyle (reasoning low) yeniden denenir; o da yetişmezse anlaşılır hata", async (context) => {
+  for (const [name, value] of [["MUSE_GLIMMER_TIMEOUT_MS", "60"], ["MUSE_GLIMMER_FALLBACK_TIMEOUT_MS", "60"]]) {
+    process.env[name] = value;
+    context.after(() => delete process.env[name]);
+  }
+  const hang = (options?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+  });
+  const bodies: Array<Record<string, unknown>> = [];
+  let slowFallback = false;
+  const calls = stubMuse(context, () => Response.json({}));
+  calls.mock.mockImplementation(async (_url: RequestInfo | URL, options?: RequestInit) => {
+    const body = JSON.parse(String(options?.body));
+    bodies.push(body);
+    if (!body.reasoning || slowFallback) return hang(options);
+    return Response.json({ choices: [{ message: { content: JSON.stringify(normal) } }] });
+  });
+
+  const result = await analyze();
+  assert.equal(result.status, "pre_approved");
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].reasoning, undefined, "ilk istek varsayılan düşünmeyle gider");
+  assert.deepEqual(bodies[1].reasoning, { effort: "low", exclude: true });
+
+  slowFallback = true;
+  bodies.length = 0;
+  await assert.rejects(analyze(), /zaman aşımına uğradı/);
+  assert.equal(bodies.length, 2, "yedek yalnız bir kez denenir");
+});
+
 test("Muse 429 sonrasında aynı istek ve zaman sınırıyla başarılı olur", async (context) => {
   const calls = stubMuse(context, (call: number) => call === 0
     ? new Response(null, { status: 429, headers: { "Retry-After": "0" } })
