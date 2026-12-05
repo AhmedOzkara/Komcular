@@ -27,6 +27,7 @@ Base URL (Local): `http://localhost:4000`
   - `"cash_100"` → Nakit Ödeme (Ekstre aranmaz)
   - `"resolved_kkeg"` → Mükellef WhatsApp'tan "Şahsi Harcama / KKEG" seçti
   - `"resolved_lost"` → Mükellef WhatsApp'tan "Fiş Kayıp" seçti
+  - `"no_receipt_needed"` → Banka faizi/masrafı (faiz, BSMV, KKDF, kart ücreti…) veya nakit avans; fiş aranmaz, mükellefe sorulmaz *(ek — #15 onayı bekliyor)*
 
 ---
 
@@ -211,6 +212,18 @@ Yanıt: güncel `ReceiptAnalysisResult`. Karar verilmemiş fişte `409` (`"Bu fi
 Örnek satır: `2026-12-05,OPET ISTANBUL 142,2400.00,4821,,company_card`
 Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_card`
 
+**Bankadan indirilen ekstreler** *(ek — #15 onayı bekliyor; yukarıdaki CSV biçimi aynen çalışır)*:
+- `file` banka CSV'si olabilir: başlık satırı dosyanın herhangi bir yerinde (üstte kart/hesap bilgisi, altta banka adı), `;` veya `,` ayraçlı, Türkçe sütun adları (`Tarih`, `Açıklama`/`İşlemler`, `Tutar`…), `5 Aralık 2026` veya `05.12.2026` tarihleri, `1.234,56` tutarları.
+- `file` **dijital PDF hesap özeti** olabilir (internet şubesinden indirilen). Metin yapay zekâ olmadan okunur; satırların toplamı ekstredeki `TOPLAM` ile karşılaştırılır. Taranmış (fotoğraf) PDF → `400`.
+- Excel (`.xlsx`/`.xls`) → `415` (CSV veya PDF olarak indirme önerisiyle). Dosya sınırı 10 MB.
+- Ödemeler (`+` işaretli veya `ÖDEME`) atlanır; faiz/BSMV/kart ücreti `bank_fee`, nakit avans/karttan havale `cash_advance` olarak işaretlenir ve `no_receipt_needed` olur.
+- Yanıt ek alanı `statement`:
+```json
+{ "format": "pdf", "bank": "Yapı Kredi", "cards": ["4821"], "periodEnd": "2026-12-02",
+  "totalCheck": "verified", "totalMessage": "Okunan satırlar ekstredeki toplamla kuruşu kuruşuna tuttu." }
+```
+`totalCheck`: `"verified"` | `"mismatch"` (eksik satır olabilir, uyarı) | `"unavailable"` (CSV'de toplam yok).
+
 ### `GET /api/reconciliation?companyId=cmp_teknoyildiz`
 ```json
 {
@@ -249,6 +262,11 @@ Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_
   ]
 }
 ```
+
+**İşlem nesnesinin ek alanları** *(#15 onayı bekliyor; eski istemciler kırılmaz)*:
+- `transactionKind`: `"purchase"` (fiş gereken harcama) | `"bank_fee"` | `"cash_advance"`
+- `installmentTotal`: taksitli işlemin toplam tutarı (ekstrede `3.750,00 TL'lik işlemin 3 / 3 taksidi` gibi yazıyorsa), yoksa `null`. Eşleştirmede fiş toplamıyla karşılaştırılır.
+- `summary.noReceiptNeeded`: `no_receipt_needed` satır sayısı.
 
 ### `POST /api/reconciliation/:txId/request-via-whatsapp`
 Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönderir:

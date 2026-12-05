@@ -539,8 +539,11 @@ describe("ekstre mutabakatı", () => {
       cash100: 1,
       resolvedKkeg: 0,
       resolvedLost: 0,
+      noReceiptNeeded: 0,
     });
     assert.ok(json.transactions.every((t: any) => /^tx_\d+$/.test(t.id)));
+    assert.ok(json.transactions.every((t: any) => t.transactionKind === "purchase"));
+    assert.equal(json.statement.format, "csv");
 
     const opet = txBy(json, "OPET");
     assert.equal(opet.reconciliationStatus, "matched");
@@ -698,6 +701,79 @@ describe("ekstre mutabakatı", () => {
     const empty = await api("GET", "/api/reconciliation?companyId=cmp_demo");
     assert.deepEqual(empty.json.transactions, []);
     assert.equal(empty.json.summary.totalTransactions, 0);
+  });
+
+  test("banka CSV'si: üstte özet, altta adres; kart özetten, faiz ve BSMV 'belge gerekmez', taksit (02/03)", async () => {
+    const csv =
+      "Kart Türü / No:;Örnek Platinum / **** **** **** 4821;\r\n" +
+      "Hesap Kesim Tarihi;08.12.2026;\r\n" +
+      "Ekstre Borcu;3.026,53 TL;\r\n" +
+      "Tarih;Açıklama;Tutar;Puan;\r\n" +
+      "03.12.2026;IYZICO/ORNEK KIRTASIYE      ISTANBUL      TR;2.400,00 TL;0;\r\n" +
+      "04.12.2026;ÖRNEK MAĞAZA                 (02/03);500,00 TL;0;\r\n" +
+      "05.12.2026;İNTERNET Şb-Ödemeniz için Teşekkürler;-1.000,00 TL;0;\r\n" +
+      "08.12.2026;TOPLAM DÖNEM FAİZİ;120,50 TL;0;\r\n" +
+      "08.12.2026;NAKİT AVANS BSMV;6,03 TL;0;\r\n" +
+      "\r\nAkbank T.A.Ş.\r\nGenel Müdürlük: Örnek Mah. Örnek Cad. No:1\r\n";
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", csv);
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.imported, 4);
+    assert.deepEqual(json.skipped.map((s: any) => s.reason), ["Alacak / iade / kart ödemesi satırı (harcama değil)."], "adres satırları atlanan satır sayılmaz");
+    assert.deepEqual(
+      [json.statement.format, json.statement.bank, json.statement.cards, json.statement.periodEnd],
+      ["csv", "Akbank", ["4821"], "2026-12-08"],
+    );
+    assert.ok(json.transactions.every((t: any) => t.cardLast4 === "4821" && t.paymentType === "company_card"));
+    for (const text of ["FAİZİ", "BSMV"]) {
+      const fee = txBy(json, text);
+      assert.equal(fee.transactionKind, "bank_fee", text);
+      assert.equal(fee.reconciliationStatus, "no_receipt_needed", text);
+      assert.match(fee.matchReason, /780/);
+    }
+    assert.equal(json.summary.noReceiptNeeded, 2);
+    assert.equal(txBy(json, "ÖRNEK MAĞAZA").installmentInfo, "2/3");
+    assert.equal(txBy(json, "ÖRNEK MAĞAZA").transactionKind, "purchase");
+
+    // Belge gerekmeyen satır için mükellefe soru gönderilmez.
+    const ask = await api("POST", `/api/reconciliation/${txBy(json, "FAİZİ").id}/request-via-whatsapp`);
+    assert.equal(ask.status, 409);
+  });
+
+  test("Excel ekstresi anlaşılır 415 ile reddedilir", async () => {
+    const xlsx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)]);
+    const { status, json } = await uploadCsv("cmp_teknoyildiz", xlsx, "ekstre.xlsx");
+    assert.equal(status, 415);
+    assert.match(json.message, /Excel/);
+  });
+
+  test("eşleştirme: ödeme aracısı öneki ve il adı; ekstredeki taksit toplamı ve işlem tarihi; masraf fişe bağlanmaz", async () => {
+    const { matchTransactions, merchantMatches } = await import("../src/reconcile.js");
+    assert.ok(merchantMatches("IYZICO/ornekpazar.com.tr (01/03)", "ORNEKPAZAR TURKEY PERAKENDE HIZMETLERI LTD"));
+    assert.ok(merchantMatches("PAYTR ÖD/ORNEKDUKKAN (03/03)", "Ornekdukkan Elektronik"));
+    assert.ok(!merchantMatches("ORNEK KISI CANKIRI TR", "CANKIRI ET LOKANTASI"), "il adı satıcı sayılmaz");
+    assert.ok(!merchantMatches("PAYCELL/GETIR PERAKENDE", "PAYCELL ILETISIM"), "ödeme aracısı satıcı sayılmaz");
+
+    const receipt = (id: string, grandTotal: number, receiptDate: string, merchantName: string) =>
+      ({ id, status: "pre_approved", receiptDate, grandTotal, flags: [], paymentMethod: "company_card", merchantName }) as any;
+    const tx = (id: string, description: string, amount: number, extra: Record<string, unknown> = {}) => ({
+      id, date: "2026-07-16", description, amount, cardLast4: "4821", installmentInfo: null, installmentTotal: null,
+      paymentType: "company_card" as const, kind: "purchase" as const, resolution: null, ...extra,
+    });
+    const result = matchTransactions(
+      [
+        // Banka taksidi işlem tarihiyle ve toplam tutarla yazar ("3.750,00 TL'lik işlemin 3/3 taksidi").
+        tx("tx_1", "IYZICO *ORNEKPAZAR.COM.TISTANBUL TR", 1250, { installmentInfo: "3/3", installmentTotal: 3750 }),
+        tx("tx_2", "DÖNEM FAİZİ", 210.5, { kind: "bank_fee" }),
+      ],
+      [receipt("rcp_a", 3750, "2026-07-16", "ORNEKPAZAR TURKEY PERAKENDE"), receipt("rcp_b", 210.5, "2026-07-16", "ORNEK")],
+      ["4821"],
+    );
+    assert.equal(result[0].reconciliationStatus, "matched");
+    assert.equal(result[0].matchedReceiptId, "rcp_a");
+    assert.equal(result[0].matchScore, 100);
+    assert.match(result[0].matchReason, /işlem toplamı/);
+    assert.equal(result[1].reconciliationStatus, "no_receipt_needed");
+    assert.equal(result[1].matchedReceiptId, null);
   });
 });
 

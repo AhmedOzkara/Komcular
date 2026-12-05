@@ -143,7 +143,27 @@ export type ReconciliationStatus =
   | "personal_card_331"
   | "cash_100"
   | "resolved_kkeg"
-  | "resolved_lost";
+  | "resolved_lost"
+  /** Sözleşmeye ek (#15 onayı bekliyor): banka faizi/masrafı veya nakit avans; fiş/fatura aranmaz. */
+  | "no_receipt_needed";
+
+/**
+ * Ekstre satırının türü. purchase: fiş/fatura gereken harcama; bank_fee: faiz, BSMV, KKDF, kart ücreti, kredili hayat
+ * sigortası (belge yerine ekstre geçer); cash_advance: nakit avans veya karttan havale (gider değil).
+ */
+export type StatementTransactionKind = "purchase" | "bank_fee" | "cash_advance";
+
+/** Yüklenen ekstrenin özeti: kaynak biçim, banka, kartlar ve ekstre toplamıyla sağlama. */
+export interface StatementSourceInfo {
+  format: "csv" | "pdf";
+  bank: string | null;
+  cards: string[];
+  /** Hesap kesim tarihi (YYYY-MM-DD). */
+  periodEnd: string | null;
+  /** verified: okunan satırlar ekstredeki TOPLAM ile kuruşu kuruşuna tuttu; mismatch: tutmadı (eksik satır olabilir). */
+  totalCheck: "verified" | "mismatch" | "unavailable";
+  totalMessage: string | null;
+}
 
 /** Mükellefin WhatsApp butonlarıyla verdiği, eşleştirmenin ezemeyeceği kararlar. */
 export type ReconciliationResolution = "resolved_kkeg" | "resolved_lost";
@@ -159,6 +179,10 @@ export interface StatementTransaction {
   installmentInfo: string | null;
   /** Sözleşmeye ek: CSV'deki veya karttan çıkarılan ödeme tipi. */
   paymentType: StatementPaymentType;
+  /** Sözleşmeye ek (#15 onayı bekliyor): satır türü. */
+  transactionKind: StatementTransactionKind;
+  /** Sözleşmeye ek (#15 onayı bekliyor): taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
+  installmentTotal: number | null;
   reconciliationStatus: ReconciliationStatus;
   matchScore: number;
   matchedReceiptId: string | null;
@@ -175,6 +199,7 @@ export interface ReconciliationSummary {
   cash100: number;
   resolvedKkeg: number;
   resolvedLost: number;
+  noReceiptNeeded: number;
 }
 
 export interface ReconciliationResult {

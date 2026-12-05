@@ -24,7 +24,9 @@ export type ReconciliationStatus =
   | "personal_card_331"
   | "cash_100"
   | "resolved_kkeg"
-  | "resolved_lost";
+  | "resolved_lost"
+  /** #15 onayı bekliyor: banka faizi/masrafı veya nakit avans; fiş aranmaz. */
+  | "no_receipt_needed";
 
 export type ReceiptSource = "web_upload" | "whatsapp" | "whatsapp_simulator";
 
@@ -155,6 +157,12 @@ export interface ReconciliationTransaction {
   amount: number;
   cardLast4: string | null;
   installmentInfo: string | null;
+  // #15 onayı bekliyor (backend gönderiyor; mock göndermeyebilir):
+  paymentType?: "company_card" | "personal_card" | "bank_transfer" | "cash";
+  /** purchase: fiş gereken harcama · bank_fee: faiz/BSMV/kart ücreti · cash_advance: nakit avans/karttan havale */
+  transactionKind?: "purchase" | "bank_fee" | "cash_advance";
+  /** Taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
+  installmentTotal?: number | null;
   reconciliationStatus: ReconciliationStatus;
   matchScore: number;
   matchedReceiptId: string | null;
@@ -167,6 +175,7 @@ export interface ReconciliationSummary {
   possibleMatch: number;
   missingReceipt: number;
   personalCard331: number;
+  noReceiptNeeded?: number;
 }
 
 export interface ReconciliationResult {

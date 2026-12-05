@@ -61,7 +61,9 @@ CREATE TABLE IF NOT EXISTS statement_transactions (
   amount                REAL NOT NULL,
   card_last4            TEXT,
   installment_info      TEXT,
+  installment_total     REAL,                    -- taksitli işlemin toplam tutarı (ekstrede yazıyorsa)
   payment_type          TEXT,
+  kind                  TEXT NOT NULL DEFAULT 'purchase', -- purchase | bank_fee | cash_advance
   reconciliation_status TEXT NOT NULL,
   match_score           INTEGER NOT NULL DEFAULT 0,
   matched_receipt_id    TEXT,
@@ -105,6 +107,8 @@ function openDatabase(): Database.Database {
   conn.exec(SCHEMA);
   ensureColumn(conn, "receipts", "pre_decision", "TEXT");
   ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
+  ensureColumn(conn, "statement_transactions", "installment_total", "REAL");
+  ensureColumn(conn, "statement_transactions", "kind", "TEXT NOT NULL DEFAULT 'purchase'");
   return conn;
 }
 

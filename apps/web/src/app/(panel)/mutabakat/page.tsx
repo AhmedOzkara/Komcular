@@ -18,7 +18,7 @@ const GROUPS: Record<Exclude<Filter, "all">, ReconciliationStatus[]> = {
   matched: ["matched"],
   check: ["possible_match"],
   missing: ["missing_receipt"],
-  other: ["personal_card_331", "cash_100", "resolved_kkeg", "resolved_lost"],
+  other: ["personal_card_331", "cash_100", "resolved_kkeg", "resolved_lost", "no_receipt_needed"],
 };
 
 const TILES: Array<{ key: Filter; label: string; hint: string; tone: Tone }> = [
@@ -26,8 +26,10 @@ const TILES: Array<{ key: Filter; label: string; hint: string; tone: Tone }> = [
   { key: "matched", label: "Eşleşti", hint: "Fişi bulundu, sorun yok", tone: "good" },
   { key: "check", label: "Kontrol edin", hint: "Benzer fiş var, emin değiliz", tone: "warning" },
   { key: "missing", label: "Fişi yok", hint: "Mükellefe sorabilirsiniz", tone: "critical" },
-  { key: "other", label: "Diğer", hint: "Şahsi kart, nakit, yanıtlanan", tone: "neutral" },
+  { key: "other", label: "Diğer", hint: "Şahsi kart, nakit, banka masrafı, yanıtlanan", tone: "neutral" },
 ];
+
+const KIND_LABEL = { bank_fee: "Banka masrafı", cash_advance: "Nakit avans" } as const;
 
 const SAMPLE_CSV = [
   "date,description,amount,cardLast4,installmentInfo,paymentType",
@@ -77,8 +79,12 @@ export default function ReconciliationPage() {
 
   async function uploadCsv(file: File) {
     if (!companyId) return;
-    if (!/\.(csv|txt)$/i.test(file.name)) {
-      toast({ tone: "error", title: "Yalnızca CSV dosyası yükleyebilirsiniz." });
+    if (!/\.(csv|txt|pdf)$/i.test(file.name)) {
+      toast({
+        tone: "error",
+        title: "Ekstreyi PDF veya CSV olarak yükleyin.",
+        description: "Bankanın internet şubesinden indirdiğiniz hesap özeti PDF'i olduğu gibi yüklenebilir.",
+      });
       return;
     }
     setBusy("csv");
@@ -88,7 +94,7 @@ export default function ReconciliationPage() {
       setFilter("all");
       refresh();
     } catch (e) {
-      toast({ tone: "error", title: "CSV işlenemedi", description: errorText(e) });
+      toast({ tone: "error", title: "Ekstre işlenemedi", description: errorText(e) });
     } finally {
       setBusy(null);
     }
@@ -122,7 +128,7 @@ export default function ReconciliationPage() {
       <input
         ref={fileRef}
         type="file"
-        accept=".csv,text/csv,text/plain"
+        accept=".pdf,.csv,application/pdf,text/csv,text/plain"
         className="sr-only"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -152,7 +158,7 @@ export default function ReconciliationPage() {
             title="Henüz ekstre yüklenmedi"
             description={
               <>
-                {company.name} için bankadan aldığınız ekstreyi (CSV) yükleyin ya da örnek ekstreyle deneyin. Dosyanın biçimini görmek
+                {company.name} için bankadan aldığınız ekstreyi (internet şubesinden indirilen PDF veya CSV) yükleyin ya da örnek ekstreyle deneyin. Dosyanın biçimini görmek
                 için örnek dosyayı indirebilirsiniz.
               </>
             }
@@ -230,8 +236,16 @@ export default function ReconciliationPage() {
                           <td className="px-3 py-3.5 align-top">
                             <p className="font-semibold text-slate-900">{tx.description}</p>
                             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-gri-600">
-                              {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : "Nakit"}
-                              {tx.installmentInfo && <Badge tone="brand">Taksit {tx.installmentInfo}</Badge>}
+                              {tx.cardLast4 ? `Kart ****${tx.cardLast4}` : tx.paymentType === "bank_transfer" ? "Banka hesabı" : "Nakit"}
+                              {tx.installmentInfo && (
+                                <Badge tone="brand">
+                                  Taksit {tx.installmentInfo}
+                                  {tx.installmentTotal ? ` · toplam ${formatTL(tx.installmentTotal)}` : ""}
+                                </Badge>
+                              )}
+                              {tx.transactionKind && tx.transactionKind !== "purchase" && (
+                                <Badge tone="neutral">{KIND_LABEL[tx.transactionKind]}</Badge>
+                              )}
                             </p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-3.5 text-right align-top font-semibold tabular">{formatTL(tx.amount)}</td>

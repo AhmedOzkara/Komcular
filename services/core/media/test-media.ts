@@ -5,6 +5,7 @@ import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
 import QRCode from "qrcode";
 import { parseEArchiveQr } from "../qr/parseEArchiveQr.ts";
+import { extractPdfTextLines } from "./pdfText.ts";
 import { MAX_PDF_PAGES, UnsupportedDocumentError, jpegOrientation, prepareReceiptDocument, sniffDocument } from "./prepareDocument.ts";
 
 const { loadImage } = createRequire(import.meta.url)("@napi-rs/canvas") as typeof import("@napi-rs/canvas");
@@ -140,6 +141,23 @@ test("PDF: faturanın devam sayfası ayrı belge sayılmaz; başka fatura numara
     assert.equal(document.qrPayloads.length, 1, name);
     assert.equal(document.pagesNeedingAi, expected, name);
   }
+});
+
+test("PDF metni: aynı yükseklikteki parçalar soldan sağa hücreli tek satır olur, sayfalar sırayla gelir", async () => {
+  const cell = (x: number, y: number, text: string) => `BT /F1 8 Tf ${x} ${y} Td (${text}) Tj ET`;
+  // Akış sırası bilerek karışık: satırlar yukarıdan aşağıya, hücreler soldan sağa sıralanmalı.
+  const first = [cell(400, 700, "1.250,00"), cell(40, 700, "16 Temmuz 2026"), cell(160, 701, "ORNEK MAGAZA"), cell(40, 760, "Islem Tarihi")].join(" ");
+  const lines = await extractPdfTextLines(buildPdf([first, cell(40, 780, "TOPLAM")]));
+  assert.deepEqual(lines.map((line) => [line.page, line.text]), [
+    [1, "Islem Tarihi"],
+    [1, "16 Temmuz 2026 ORNEK MAGAZA 1.250,00"],
+    [2, "TOPLAM"],
+  ]);
+  assert.deepEqual(lines[1].cells.map((c) => [Math.round(c.x), c.text]), [[40, "16 Temmuz 2026"], [160, "ORNEK MAGAZA"], [400, "1.250,00"]]);
+
+  // Taranmış (yalnız görsel) PDF'te metin yoktur; PDF olmayan dosya reddedilir.
+  assert.deepEqual(await extractPdfTextLines(buildPdf(["q 10 0 0 10 0 0 cm Q"])), []);
+  await assert.rejects(extractPdfTextLines(Buffer.from("merhaba")), UnsupportedDocumentError);
 });
 
 test("desteklenmeyen veya bozuk dosya anlaşılır hatayla reddedilir", async () => {

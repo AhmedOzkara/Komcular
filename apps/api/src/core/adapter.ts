@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { config } from "../config";
+import type { StatementPdfLine } from "../statementParser";
 import type { CoreAnalyzeInput, PreparedUpload, ReceiptAnalysisResult, ReceiptStatus } from "../types";
 import { defterBeyanJournal, type CoreDefterBeyanEntry } from "./journal";
 import { ConcurrencyLimiter } from "./limiter";
@@ -73,6 +74,22 @@ export async function prepareUpload(bytes: Buffer): Promise<PreparedUpload | nul
   if (typeof prepare !== "function") return null;
   try {
     return await (prepare as CorePrepareFn)(bytes);
+  } catch (err) {
+    if (err instanceof Error && err.name === "UnsupportedDocumentError") throw new UnsupportedUploadError(err.message);
+    throw err;
+  }
+}
+
+/**
+ * Dijital PDF'in (banka ekstresi) metni satır satır (services/core extractPdfTextLines). Core yüklenemiyorsa null.
+ * PDF açılamıyorsa UnsupportedUploadError atar.
+ */
+export async function extractPdfTextLines(bytes: Buffer): Promise<StatementPdfLine[] | null> {
+  const mod = await loadCoreModule().catch(() => null);
+  const extract = mod?.extractPdfTextLines;
+  if (typeof extract !== "function") return null;
+  try {
+    return await (extract as (bytes: Buffer) => Promise<StatementPdfLine[]>)(bytes);
   } catch (err) {
     if (err instanceof Error && err.name === "UnsupportedDocumentError") throw new UnsupportedUploadError(err.message);
     throw err;

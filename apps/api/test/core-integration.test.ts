@@ -491,3 +491,86 @@ describe("gerçek core: PDF ve bir görselde birden çok fiş", { skip: !HAS_COR
     assert.equal(muse.calls.length, callsBefore);
   });
 });
+
+/** Konumlu metin satırlarından tek sayfalı PDF: her satır [x, metin] hücrelerinden oluşur (yalnız ASCII, Helvetica). */
+function statementPdf(lines: Array<Array<[number, string]>>) {
+  const escape = (text: string) => text.replace(/[\()]/g, (ch) => `\${ch}`);
+  const content = lines
+    .flatMap((cells, row) => cells.map(([x, text]) => `BT /F1 8 Tf ${x} ${800 - row * 12} Td (${escape(text)}) Tj ET`))
+    .join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = body.length;
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  return Buffer.from(`${body}${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`, "latin1");
+}
+
+async function uploadStatement(companyId: string, file: Buffer, name: string) {
+  const form = new FormData();
+  form.append("companyId", companyId);
+  form.append("file", new Blob([new Uint8Array(file)]), name);
+  const res = await fetch(`${baseUrl}/api/statements/upload`, { method: "POST", body: form });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
+describe("gerçek core: PDF kredi kartı ekstresi", { skip: !HAS_CORE && "services/core yok" }, () => {
+  // Sentetik hesap özeti: kart bölümü, devreden borç, "+" ile ödeme, taksit notu, nakit avans kırılımı, faiz, TOPLAM.
+  const statement = (total: string): Array<Array<[number, string]>> => [
+    [[28, "HESAP BILGILERI"]],
+    [[28, "Hesap Kesim Tarihi"], [198, ": 2 Aralik 2026"]],
+    [[34, "Kart Numarasi"], [176, ": 1234 56** **** 4821"]],
+    [[40, "Islem Tarihi"], [104, "Islemler"], [387, "Tutar(TL)"], [442, "Kalan Tutar/Taksit"], [545, "Puan"]],
+    [[104, "ONCEKI DONEM HESAP OZETI BORCU"], [389, "1.000,00"]],
+    [[40, "03 Kasim 2026"], [105, "ODEME-INTERNET BANKACILIGI"], [396, "+1.000,00"]],
+    [[40, "16 Temmuz 2026"], [105, "IYZICO"], [140, "*ORNEKMARKET.COM.TISTANBUL"], [240, "TR"], [400, "1.250,00"]],
+    [[105, "3.750,00 TL'lik islemin 3 / 3 taksidi"]],
+    [[40, "23 Kasim 2026"], [105, "KK DAN HAVALE-TR500006701000000012345678"], [400, "2.000,00"], [483, "2.000,00 / 1"]],
+    [[105, "4.000,00 TL'lik islemin 1 / 2 taksidi"]],
+    [[105, "KREDI KARTINDAN HAVALE ANAPARA"], [400, "1.900,00"]],
+    [[105, "TAKSITLI NAKIT AVANS FAIZI"], [409, "100,00"]],
+    [[40, "02 Aralik 2026"], [105, "DONEM FAIZI"], [405, "210,50"]],
+    [[40, "TOPLAM"], [387, total]],
+    [[12, "ORNEK BANKASI A.S."]],
+  ];
+
+  test("dijital PDF: kart, taksit toplamı, nakit avans ve faiz ayrılır; kırılım satırları tekrar sayılmaz; TOPLAM sağlanır", async () => {
+    const { status, json } = await uploadStatement("cmp_teknoyildiz", statementPdf(statement("3.460,50")), "hesap-ozeti.pdf");
+    assert.equal(status, 200, JSON.stringify(json));
+    assert.equal(json.statement.format, "pdf");
+    assert.equal(json.statement.totalCheck, "verified", json.statement.totalMessage);
+    assert.deepEqual([json.statement.cards, json.statement.periodEnd], [["4821"], "2026-12-02"]);
+    assert.match(json.message, /kuruşu kuruşuna/);
+    assert.equal(json.imported, 3, "ödeme ve nakit avans kırılımları ayrı satır değil");
+    assert.equal(json.skipped.length, 1);
+
+    const by = (text: string) => json.transactions.find((t: any) => t.description.includes(text));
+    const market = by("ORNEKMARKET");
+    assert.deepEqual([market.date, market.amount, market.installmentInfo, market.installmentTotal, market.transactionKind],
+      ["2026-07-16", 1250, "3/3", 3750, "purchase"]);
+    const advance = by("HAVALE");
+    assert.deepEqual([advance.transactionKind, advance.reconciliationStatus, advance.installmentInfo], ["cash_advance", "no_receipt_needed", "1/2"]);
+    assert.doesNotMatch(advance.description, /TR\d{10,}/, "IBAN maskelenir");
+    assert.deepEqual([by("DONEM FAIZI").transactionKind, by("DONEM FAIZI").reconciliationStatus], ["bank_fee", "no_receipt_needed"]);
+  });
+
+  test("dijital PDF: TOPLAM tutmazsa uyarı; metni olmayan (taranmış) PDF anlaşılır hata", async () => {
+    const mismatch = await uploadStatement("cmp_teknoyildiz", statementPdf(statement("3.500,00")), "hesap-ozeti.pdf");
+    assert.equal(mismatch.status, 200, JSON.stringify(mismatch.json));
+    assert.equal(mismatch.json.statement.totalCheck, "mismatch");
+    assert.match(mismatch.json.message, /tutmadı/);
+
+    const scanned = await uploadStatement("cmp_teknoyildiz", statementPdf([]), "taranmis.pdf");
+    assert.equal(scanned.status, 400);
+    assert.match(scanned.json.message, /Taranmış/);
+  });
+});
