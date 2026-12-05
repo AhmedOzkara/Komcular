@@ -27,7 +27,7 @@ Base URL (Local): `http://localhost:4000`
   - `"cash_100"` → Nakit Ödeme (Ekstre aranmaz)
   - `"resolved_kkeg"` → Mükellef WhatsApp'tan "Şahsi Harcama / KKEG" seçti
   - `"resolved_lost"` → Mükellef WhatsApp'tan "Fiş Kayıp" seçti
-  - `"no_receipt_needed"` → Banka faizi/masrafı (faiz, BSMV, KKDF, kart ücreti…) veya nakit avans; fiş aranmaz, mükellefe sorulmaz *(ek — #15 onayı bekliyor)*
+  - `"no_receipt_needed"` → Banka faizi/masrafı (faiz, BSMV, KKDF, kart ücreti…), nakit avans, iade satırı veya iade edilmiş (fişsiz) harcama; fiş aranmaz, mükellefe sorulmaz *(ek — #15 onayı bekliyor)*
 
 ---
 
@@ -215,14 +215,26 @@ Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_
 **Bankadan indirilen ekstreler** *(ek — #15 onayı bekliyor; yukarıdaki CSV biçimi aynen çalışır)*:
 - `file` banka CSV'si olabilir: başlık satırı dosyanın herhangi bir yerinde (üstte kart/hesap bilgisi, altta banka adı), `;` veya `,` ayraçlı, Türkçe sütun adları (`Tarih`, `Açıklama`/`İşlemler`, `Tutar`…), `5 Aralık 2026` veya `05.12.2026` tarihleri, `1.234,56` tutarları.
 - `file` **dijital PDF hesap özeti** olabilir (internet şubesinden indirilen). Metin yapay zekâ olmadan okunur; satırların toplamı ekstredeki `TOPLAM` ile karşılaştırılır. Taranmış (fotoğraf) PDF → `400`.
-- Excel (`.xlsx`/`.xls`) → `415` (CSV veya PDF olarak indirme önerisiyle). Dosya sınırı 10 MB.
-- Ödemeler (`+` işaretli veya `ÖDEME`) atlanır; faiz/BSMV/kart ücreti `bank_fee`, nakit avans/karttan havale `cash_advance` olarak işaretlenir ve `no_receipt_needed` olur.
-- Yanıt ek alanı `statement`:
+- `file` **Excel** olabilir: `.xlsx`/`.xlsm`, eski `.xls` (Excel 97-2003) ve bankaların `.xls` adıyla verdiği HTML tablo / Excel 2003 XML. Dosya türü içeriğe göre bulunur. Ekstre başlığı bulunan ilk sayfa okunur (kapak sayfası atlanır); tarih hücreleri ve ayrı `Borç` / `Alacak` sütunları desteklenir. Şifreli veya bozuk Excel → `415`. Dosya sınırı 10 MB.
+- Ödemeler (`+` işaretli veya `ÖDEME`) atlanır; faiz/BSMV/kart ücreti `bank_fee`, nakit avans/karttan havale `cash_advance`, iade/iptal `refund` olarak işaretlenir ve `no_receipt_needed` olur. İadesi aynı ekstrede olan fişsiz harcama da `no_receipt_needed` olur; fişi eşleşmişse açıklamada uyarı verilir.
+- Yanıtın ek alanları: `statementId`, `previousStatement` (arşive geçen önceki ekstre veya `null`) ve `statement`:
 ```json
-{ "format": "pdf", "bank": "Yapı Kredi", "cards": ["4821"], "periodEnd": "2026-12-02",
-  "totalCheck": "verified", "totalMessage": "Okunan satırlar ekstredeki toplamla kuruşu kuruşuna tuttu." }
+{ "id": "stm_3f9c1a2b4d5e", "format": "pdf", "bank": "Yapı Kredi", "cards": ["4821"], "periodEnd": "2026-12-02",
+  "totalCheck": "verified", "totalMessage": "Okunan satırlar ekstredeki toplamla kuruşu kuruşuna tuttu.",
+  "fileName": "hesap-ozeti.pdf", "rowCount": 9, "uploadedAt": "2026-12-05T10:00:00Z", "archivedAt": null, "expiresAt": null }
 ```
-`totalCheck`: `"verified"` | `"mismatch"` (eksik satır olabilir, uyarı) | `"unavailable"` (CSV'de toplam yok).
+`format`: `"csv"` | `"pdf"` | `"excel"`. `totalCheck`: `"verified"` | `"mismatch"` (eksik satır olabilir, uyarı) | `"unavailable"` (CSV/Excel'de toplam yok).
+
+**Önceki ekstre 48 saat saklanır** *(ek — #15 onayı bekliyor)*: yeni ekstre geçerli ekstre olur, öncekinin `archivedAt`/`expiresAt` (48 saat sonra) alanları dolar ve süre dolunca satırlarıyla silinir. Mükellefin WhatsApp kararları (KKEG / fiş kayıp) aynı tarih, tutar, açıklama ve karttaki satıra taşınır; arşivdeki satırın eski WhatsApp butonu geçerli ekstredeki aynı harcamaya uygulanır, yoksa `409`.
+
+### `GET /api/statements?companyId=cmp_teknoyildiz` *(ek — #15 onayı bekliyor)*
+```json
+{ "retentionHours": 48, "statement": { "id": "stm_…", "archivedAt": null, "…": "…" },
+  "archivedStatements": [{ "id": "stm_…", "archivedAt": "2026-12-05T10:00:00Z", "expiresAt": "2026-12-07T10:00:00Z", "…": "…" }] }
+```
+
+### `POST /api/statements/:statementId/restore` *(ek — #15 onayı bekliyor)*
+Body: `{ "companyId": "cmp_teknoyildiz" }`. Arşivdeki ekstre yeniden geçerli olur, şu anki ekstre 48 saatliğine arşive geçer. Yanıt: `GET /api/reconciliation` ile aynı + `ok`, `message`. Süresi dolmuş / başka mükellefin ekstresi → `404`; zaten geçerli → `409`.
 
 ### `GET /api/reconciliation?companyId=cmp_teknoyildiz`
 ```json
@@ -264,9 +276,13 @@ Taksitli örnek: `2026-12-04,TEKNOSA A.S. (1/3 TAKSIT),3000.00,4821,1/3,company_
 ```
 
 **İşlem nesnesinin ek alanları** *(#15 onayı bekliyor; eski istemciler kırılmaz)*:
-- `transactionKind`: `"purchase"` (fiş gereken harcama) | `"bank_fee"` | `"cash_advance"`
+- `transactionKind`: `"purchase"` (fiş gereken harcama) | `"bank_fee"` | `"cash_advance"` | `"refund"`
 - `installmentTotal`: taksitli işlemin toplam tutarı (ekstrede `3.750,00 TL'lik işlemin 3 / 3 taksidi` gibi yazıyorsa), yoksa `null`. Eşleştirmede fiş toplamıyla karşılaştırılır.
 - `summary.noReceiptNeeded`: `no_receipt_needed` satır sayısı.
+
+**Sonucun ek alanları** *(#15 onayı bekliyor)*: `statement` (geçerli ekstre, yukarıdaki biçim), `archivedStatements` (48 saat içinde geri alınabilenler) ve `receiptsWithoutTransaction`: şirket kartıyla ödenmiş, ekstre dönemindeki tarihte olduğu hâlde hiçbir satıra bağlanmamış fişler (`receiptId`, `merchantName`, `receiptDate`, `grandTotal`, `cardLast4`, `reason`).
+
+**Eşleştirme kuralları** (deterministik): tutar birebir +50 (taksitte işlem toplamı +50, taksit × sayı +45), aynı gün +30 / ±3 gün +20, satıcı adı +20, fişteki kart ekstredekiyle aynı +10 (yalnız tutar tutarsa) / farklı −30; ≥80 `matched`, 50–79 `possible_match`. Bir fiş tek satıra bağlanır; atama toplam puanı en yüksek olacak biçimde seçilir.
 
 ### `POST /api/reconciliation/:txId/request-via-whatsapp`
 Eksik belge için mükellefe WhatsApp'tan 3 hızlı yanıt butonlu mesaj gönderir:

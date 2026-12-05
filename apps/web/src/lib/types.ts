@@ -160,7 +160,7 @@ export interface ReconciliationTransaction {
   // #15 onayı bekliyor (backend gönderiyor; mock göndermeyebilir):
   paymentType?: "company_card" | "personal_card" | "bank_transfer" | "cash";
   /** purchase: fiş gereken harcama · bank_fee: faiz/BSMV/kart ücreti · cash_advance: nakit avans/karttan havale */
-  transactionKind?: "purchase" | "bank_fee" | "cash_advance";
+  transactionKind?: "purchase" | "bank_fee" | "cash_advance" | "refund";
   /** Taksitli işlemin toplam tutarı (ekstrede yazıyorsa). */
   installmentTotal?: number | null;
   reconciliationStatus: ReconciliationStatus;
@@ -178,9 +178,39 @@ export interface ReconciliationSummary {
   noReceiptNeeded?: number;
 }
 
+/** #15 onayı bekliyor: yüklenen ekstre. Yenisi gelince eskisi 48 saat arşivde kalır ve geri alınabilir. */
+export interface StatementInfo {
+  id: string;
+  format: "csv" | "pdf" | "excel";
+  bank: string | null;
+  cards: string[];
+  periodEnd: string | null;
+  totalCheck: "verified" | "mismatch" | "unavailable";
+  totalMessage: string | null;
+  fileName: string | null;
+  rowCount: number;
+  uploadedAt: string;
+  archivedAt: string | null;
+  expiresAt: string | null;
+}
+
+/** Şirket kartıyla ödenmiş, ekstre döneminde olduğu hâlde ekstrede karşılığı olmayan fiş. */
+export interface ReceiptWithoutTransaction {
+  receiptId: string;
+  merchantName: string | null;
+  receiptDate: string;
+  grandTotal: number;
+  cardLast4: string | null;
+  reason: string;
+}
+
 export interface ReconciliationResult {
   summary: ReconciliationSummary;
   transactions: ReconciliationTransaction[];
+  // #15 onayı bekliyor (backend gönderir; mock göndermeyebilir):
+  statement?: StatementInfo | null;
+  archivedStatements?: StatementInfo[];
+  receiptsWithoutTransaction?: ReceiptWithoutTransaction[];
 }
 
 export interface WhatsappButton {

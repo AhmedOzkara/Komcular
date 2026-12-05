@@ -52,7 +52,21 @@ CREATE TABLE IF NOT EXISTS receipts (
 CREATE INDEX IF NOT EXISTS idx_receipts_company_status ON receipts(company_id, status);
 CREATE INDEX IF NOT EXISTS idx_receipts_company_hash ON receipts(company_id, image_hash);
 
--- Ekstre mutabakatı (src/reconcile.ts) için; dashboard "missingStatements" sayacı buradan okunur.
+-- Yüklenen ekstreler. Geçerli ekstre: archived_at IS NULL. Yenisi gelince eskisi expires_at (48 saat) zamanına
+-- kadar arşivde kalır ve geri alınabilir; süresi dolan arşiv satırlarıyla birlikte silinir (src/reconcile.ts).
+CREATE TABLE IF NOT EXISTS statements (
+  id          TEXT PRIMARY KEY,                  -- stm_<n>
+  company_id  TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  file_name   TEXT,
+  source      TEXT NOT NULL,                     -- StatementSourceInfo (JSON)
+  row_count   INTEGER NOT NULL,
+  uploaded_at TEXT NOT NULL,
+  archived_at TEXT,
+  expires_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_statements_company ON statements(company_id, archived_at);
+
+-- Ekstre mutabakatı (src/reconcile.ts) için; dashboard "missingStatements" sayacı geçerli ekstreden okunur.
 CREATE TABLE IF NOT EXISTS statement_transactions (
   id                    TEXT PRIMARY KEY,
   company_id            TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -63,7 +77,8 @@ CREATE TABLE IF NOT EXISTS statement_transactions (
   installment_info      TEXT,
   installment_total     REAL,                    -- taksitli işlemin toplam tutarı (ekstrede yazıyorsa)
   payment_type          TEXT,
-  kind                  TEXT NOT NULL DEFAULT 'purchase', -- purchase | bank_fee | cash_advance
+  kind                  TEXT NOT NULL DEFAULT 'purchase', -- purchase | bank_fee | cash_advance | refund
+  statement_id          TEXT,                    -- statements.id (eski kayıtlarda açılışta doldurulur)
   reconciliation_status TEXT NOT NULL,
   match_score           INTEGER NOT NULL DEFAULT 0,
   matched_receipt_id    TEXT,
@@ -109,7 +124,36 @@ function openDatabase(): Database.Database {
   ensureColumn(conn, "statement_transactions", "resolution", "TEXT CHECK (resolution IN ('resolved_kkeg', 'resolved_lost'))");
   ensureColumn(conn, "statement_transactions", "installment_total", "REAL");
   ensureColumn(conn, "statement_transactions", "kind", "TEXT NOT NULL DEFAULT 'purchase'");
+  ensureColumn(conn, "statement_transactions", "statement_id", "TEXT");
+  conn.exec("CREATE INDEX IF NOT EXISTS idx_tx_statement ON statement_transactions(statement_id)");
+  adoptLegacyStatementRows(conn);
   return conn;
+}
+
+/** Ekstre tablosundan önceki kayıtlar: her şirketin satırları tek bir geçerli ekstreye bağlanır. */
+function adoptLegacyStatementRows(conn: Database.Database): void {
+  const groups = conn
+    .prepare(
+      `SELECT company_id AS companyId, COUNT(*) AS n, MIN(created_at) AS uploadedAt
+       FROM statement_transactions WHERE statement_id IS NULL GROUP BY company_id`,
+    )
+    .all() as Array<{ companyId: string; n: number; uploadedAt: string }>;
+  if (groups.length === 0) return;
+  conn.transaction(() => {
+    for (const g of groups) {
+      const { maxId } = conn
+        .prepare("SELECT COALESCE(MAX(CAST(SUBSTR(id, 5) AS INTEGER)), 0) AS maxId FROM statements")
+        .get() as { maxId: number };
+      const id = `stm_${maxId + 1}`;
+      const source = { format: "csv", bank: null, cards: [], periodEnd: null, totalCheck: "unavailable", totalMessage: null };
+      conn
+        .prepare(
+          "INSERT INTO statements (id, company_id, file_name, source, row_count, uploaded_at) VALUES (?, ?, NULL, ?, ?, ?)",
+        )
+        .run(id, g.companyId, JSON.stringify(source), g.n, g.uploadedAt);
+      conn.prepare("UPDATE statement_transactions SET statement_id = ? WHERE company_id = ? AND statement_id IS NULL").run(id, g.companyId);
+    }
+  })();
 }
 
 export const db = openDatabase();
@@ -306,7 +350,7 @@ function clearUploads(): void {
 export function resetDemoData(): void {
   db.transaction(() => {
     db.exec(
-      "DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM receipts; DELETE FROM companies;",
+      "DELETE FROM whatsapp_messages; DELETE FROM statement_transactions; DELETE FROM statements; DELETE FROM receipts; DELETE FROM companies;",
     );
     seedDemoData();
   })();

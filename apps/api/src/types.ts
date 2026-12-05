@@ -149,13 +149,14 @@ export type ReconciliationStatus =
 
 /**
  * Ekstre satırının türü. purchase: fiş/fatura gereken harcama; bank_fee: faiz, BSMV, KKDF, kart ücreti, kredili hayat
- * sigortası (belge yerine ekstre geçer); cash_advance: nakit avans veya karttan havale (gider değil).
+ * sigortası (belge yerine ekstre geçer); cash_advance: nakit avans veya karttan havale (gider değil);
+ * refund: iade / iptal (alacak; eşleşen harcamanın belgesi aranmaz).
  */
-export type StatementTransactionKind = "purchase" | "bank_fee" | "cash_advance";
+export type StatementTransactionKind = "purchase" | "bank_fee" | "cash_advance" | "refund";
 
 /** Yüklenen ekstrenin özeti: kaynak biçim, banka, kartlar ve ekstre toplamıyla sağlama. */
 export interface StatementSourceInfo {
-  format: "csv" | "pdf";
+  format: "csv" | "pdf" | "excel";
   bank: string | null;
   cards: string[];
   /** Hesap kesim tarihi (YYYY-MM-DD). */
@@ -202,9 +203,34 @@ export interface ReconciliationSummary {
   noReceiptNeeded: number;
 }
 
+/** Yüklenmiş ekstre (Sözleşmeye ek, #15 onayı bekliyor). Yeni ekstre gelince eskisi 48 saat arşivde kalır. */
+export interface StatementInfo extends StatementSourceInfo {
+  id: string;
+  fileName: string | null;
+  rowCount: number;
+  uploadedAt: string;
+  /** null: geçerli ekstre. Doluysa arşivde; expiresAt zamanına kadar geri alınabilir. */
+  archivedAt: string | null;
+  expiresAt: string | null;
+}
+
+/** Şirket kartıyla ödenmiş, ekstre döneminde olduğu hâlde ekstrede karşılığı bulunmayan fiş. */
+export interface ReceiptWithoutTransaction {
+  receiptId: string;
+  merchantName: string | null;
+  receiptDate: string;
+  grandTotal: number;
+  cardLast4: string | null;
+  reason: string;
+}
+
 export interface ReconciliationResult {
   summary: ReconciliationSummary;
   transactions: StatementTransaction[];
+  // Sözleşmeye ek (#15 onayı bekliyor):
+  statement?: StatementInfo | null;
+  archivedStatements?: StatementInfo[];
+  receiptsWithoutTransaction?: ReceiptWithoutTransaction[];
 }
 
 // ---- WhatsApp mesaj günlüğü & simülatör (API_CONTRACT.md §5) ----

@@ -1,6 +1,7 @@
-// Banka / kredi kartı ekstresi ayrıştırma: CSV (bankanın özet bölümüyle birlikte) ve dijital PDF.
+// Banka / kredi kartı ekstresi ayrıştırma: CSV ve Excel (bankanın özet bölümüyle birlikte) ve dijital PDF.
 // Tamamen deterministik koddur; yapay zekâ kullanılmaz. Satırlar KVKK için maskelenir.
 import { badRequest } from "./http";
+import { excelSerialToDate, type Sheet } from "./spreadsheet";
 import type { StatementPaymentType, StatementSourceInfo, StatementTransactionKind } from "./types";
 
 const MAX_ROWS = 5000;
@@ -65,12 +66,19 @@ function isoDate(y: number, m: number, d: number): string | null {
   return dt.toISOString().slice(0, 10);
 }
 
-/** "2026-12-05", "05.12.2026", "05/12/2026", "5 Aralık 2026" (metnin başında) → "2026-12-05" */
-export function parseDate(raw: string): string | null {
+/**
+ * "2026-12-05", "05.12.2026", "05/12/2026", "05.12.26", "5 Aralık 2026" (metnin başında) → "2026-12-05".
+ * monthFirst: dosyanın tarih sütunu ay/gün/yıl düzenindeyse (bazı Excel çıktıları; bkz. detectMonthFirst).
+ */
+export function parseDate(raw: string, monthFirst = false): string | null {
   const text = raw.trim();
   let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
-  if ((match = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/))) return isoDate(Number(match[3]), Number(match[2]), Number(match[1]));
+  if ((match = text.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)/))) {
+    const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+    const [day, month] = monthFirst ? [match[2], match[1]] : [match[1], match[2]];
+    return isoDate(year, Number(month), Number(day));
+  }
   if ((match = upperAscii(text).match(/^(\d{1,2})\s+([A-Z]+)\s+(\d{4})\b/)) && MONTHS[match[2]]) {
     return isoDate(Number(match[3]), MONTHS[match[2]], Number(match[1]));
   }
@@ -210,6 +218,76 @@ function detectBank(texts: string[]): string | null {
   return BANKS.find(([pattern]) => pattern.test(joined))?.[1] ?? null;
 }
 
+/**
+ * Tarih sütunu "ay/gün/yıl" mı? Türk bankaları gün.ay.yıl yazar; yalnızca ilk sayı hiç 12'yi geçmeyip ikinci sayı
+ * geçiyorsa (ör. "11/23/2026") ay önce kabul edilir.
+ */
+export function detectMonthFirst(values: string[]): boolean {
+  let firstOver = false;
+  let secondOver = false;
+  for (const value of values) {
+    const match = value.trim().match(/^(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}/);
+    if (!match) continue;
+    if (Number(match[1]) > 12) firstOver = true;
+    if (Number(match[2]) > 12) secondOver = true;
+  }
+  return secondOver && !firstOver;
+}
+
+// ================================================================ Satıcı adı ve iade
+
+/** 81 il: ekstre açıklamalarının sonundaki şehir adı satıcı eşleşmesi sayılmaz. */
+const PROVINCES = (
+  "ADANA ADIYAMAN AFYONKARAHISAR AFYON AGRI AKSARAY AMASYA ANKARA ANTALYA ARDAHAN ARTVIN AYDIN BALIKESIR BARTIN BATMAN " +
+  "BAYBURT BILECIK BINGOL BITLIS BOLU BURDUR BURSA CANAKKALE CANKIRI CORUM DENIZLI DIYARBAKIR DUZCE EDIRNE ELAZIG " +
+  "ERZINCAN ERZURUM ESKISEHIR GAZIANTEP GIRESUN GUMUSHANE HAKKARI HATAY IGDIR ISPARTA ISTANBUL IZMIR KAHRAMANMARAS " +
+  "KARABUK KARAMAN KARS KASTAMONU KAYSERI KILIS KIRIKKALE KIRKLARELI KIRSEHIR KOCAELI KONYA KUTAHYA MALATYA MANISA " +
+  "MARDIN MERSIN MUGLA MUS NEVSEHIR NIGDE ORDU OSMANIYE RIZE SAKARYA SAMSUN SANLIURFA SIIRT SINOP SIRNAK SIVAS " +
+  "TEKIRDAG TOKAT TRABZON TUNCELI USAK VAN YALOVA YOZGAT ZONGULDAK"
+).split(" ");
+const MERCHANT_STOPWORDS = new Set([
+  "LTD", "STI", "TIC", "SAN", "TICARET", "SANAYI", "ANONIM", "SIRKETI", "LIMITED", "PAZARLAMA",
+  "MAGAZACILIK", "MAGAZASI", "MAGAZA", "PERAKENDE", "PETROLCULUK", "HIZMET", "HIZMETI", "HIZMETLERI",
+  "TAKSIT", "NAKIT", "ODEME", "SUBE", "POS", "AVM", "COM", "WWW", "NET", "ORG",
+  // İade / iptal satırlarının ön ekleri satıcı adı değildir.
+  "IADE", "IADESI", "IPTAL", "IPTALI", "ISLEM", "ISLEMI",
+  // Ödeme aracıları: satıcı adının önüne eklenir ("IYZICO/ornekpazar.com.tr", "PAYTR ÖD/ORNEKDUKKAN").
+  "IYZICO", "PAYTR", "PAYCELL", "PAYNKOLAY", "PARAM", "IPARA", "PAPARA", "SIPAY", "MOKA", "ODEAL", "PAYU", "HEPSIPAY",
+  ...PROVINCES,
+]);
+
+function merchantTokens(name: string): string[] {
+  return fold(name)
+    .split(" ")
+    .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !MERCHANT_STOPWORDS.has(t));
+}
+
+/** Ortak anlamlı kelime (veya ≥4 harfli ön ek): "OPET ISTANBUL 142" ~ "OPET PETROLCULUK A.S." */
+export function merchantMatches(statementText: string, merchantName: string | null): boolean {
+  if (!merchantName) return false;
+  const a = merchantTokens(statementText);
+  const b = merchantTokens(merchantName);
+  return a.some((x) => b.some((y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))));
+}
+
+const REFUND_PATTERN = /\bIADE|\bIPTAL|\bREFUND\b|\bGERI (ODEME|YATAN)\b/;
+
+/**
+ * Alacak (harcama olmayan) satır: karta yapılan ödeme atlanır; iade satırı kind "refund" olarak tutulur.
+ * İade: açıklamada İADE / İPTAL geçer ya da aynı ekstrede aynı tutarlı, aynı satıcılı, daha önceki bir harcama vardır.
+ * Diğer alacaklar (gelen havale, puan, faiz iadesi olmayan) atlanır.
+ */
+function creditRow(row: ParsedStatementRow, purchases: ParsedStatementRow[]): ParsedStatementRow | null {
+  if (isCardPayment(row.description)) return null;
+  const counterpart = purchases.some(
+    (p) => Math.abs(Math.round(p.amount * 100) - Math.round(row.amount * 100)) <= 1 && p.date <= row.date && merchantMatches(p.description, row.description),
+  );
+  if (!REFUND_PATTERN.test(fold(row.description)) && !counterpart) return null;
+  return { ...row, installmentInfo: null, installmentTotal: null, kind: "refund" };
+}
+
+const CREDIT_SKIP_REASON = "Alacak / kart ödemesi satırı (harcama değil).";
+
 function detectPeriodEnd(text: string): string | null {
   const match = upperAscii(text).match(/HESAP KESIM TARIHI\s*[:;]?\s*(.+)$/);
   return match ? parseDate(match[1].replace(/^[:;\s]+/, "")) : null;
@@ -220,16 +298,22 @@ function paymentTypeFor(cardLast4: string | null, companyCardLast4: string[]): S
   return companyCardLast4.includes(cardLast4) ? "company_card" : "personal_card";
 }
 
-// ================================================================ CSV
+// ================================================================ Tablo (CSV ve Excel)
 
-type Column = "date" | "description" | "amount" | "cardLast4" | "installmentInfo" | "paymentType";
+type Column = "date" | "description" | "amount" | "debit" | "credit" | "cardLast4" | "installmentInfo" | "paymentType";
 
 const HEADER_ALIASES: Record<Column, string[]> = {
-  date: ["date", "tarih", "islemtarihi"],
-  description: ["description", "aciklama", "islemaciklamasi", "merchant", "isyeri", "islemler", "islem"],
-  amount: ["amount", "tutar", "islemtutari", "tutartl"],
+  date: ["date", "tarih", "islemtarihi", "islemtar", "harcamatarihi"],
+  description: [
+    "description", "aciklama", "aciklamalar", "islemaciklamasi", "islemaciklama", "merchant", "isyeri", "isyeriadi",
+    "uyeisyeri", "islemler", "islem", "islemdetayi", "detay",
+  ],
+  amount: ["amount", "tutar", "islemtutari", "tutartl", "tutartry", "islemtutaritl", "harcamatutari", "tutari"],
+  // Ayrı borç / alacak sütunlu ekstreler (çoğunlukla Excel ve vadesiz hesap dökümleri).
+  debit: ["debit", "borc", "borctutari", "borctl", "harcama", "cikan", "giden"],
+  credit: ["credit", "alacak", "alacaktutari", "alacaktl", "giren", "gelen", "yatan"],
   cardLast4: ["cardlast4", "kart", "kartno", "kartnumarasi", "kartson4"],
-  installmentInfo: ["installmentinfo", "installment", "taksit", "taksitbilgisi"],
+  installmentInfo: ["installmentinfo", "installment", "taksit", "taksitbilgisi", "taksitsayisi"],
   paymentType: ["paymenttype", "odemetipi", "odemesekli", "odemeturu"],
 };
 
@@ -248,9 +332,14 @@ function detectDelimiter(text: string): string {
   return count > 0 ? best : ",";
 }
 
+interface TableRecord {
+  line: number;
+  fields: string[];
+}
+
 /** RFC 4180: tırnaklı alanlar, "" kaçışı, alan içinde satır sonu. */
-function parseCsvRecords(text: string, delimiter: string): Array<{ line: number; fields: string[] }> {
-  const records: Array<{ line: number; fields: string[] }> = [];
+function parseCsvRecords(text: string, delimiter: string): TableRecord[] {
+  const records: TableRecord[] = [];
   let fields: string[] = [];
   let field = "";
   let inQuotes = false;
@@ -313,26 +402,25 @@ function headerColumns(fields: string[]): Record<Column, number> {
   return col;
 }
 
-/**
- * Banka CSV'si. Başlık ilk satırda olmak zorunda değil: Akbank gibi bankalar üstte kart numarası, hesap kesim
- * tarihi ve borç özetini yazar, altta adres bilgisi verir. Başlık "tarih + açıklama + tutar" sütunlarını içeren
- * ilk satırdır; özet satırlarından kart numarası ve hesap kesim tarihi alınır.
- * (Türkçe başlıklar, ";" ayraç, ondalık virgül ve gg.aa.yyyy tarih de kabul edilir.)
- */
-export function parseStatementCsv(text: string, companyCardLast4: string[]): ParsedStatement {
-  const records = parseCsvRecords(text, detectDelimiter(text));
-  if (records.length === 0) throw badRequest("CSV dosyası boş.");
+const isHeaderRecord = (fields: string[]) => {
+  const col = headerColumns(fields);
+  return col.date >= 0 && col.description >= 0 && (col.amount >= 0 || col.debit >= 0 || col.credit >= 0);
+};
 
-  let headerIndex = records.findIndex((rec) => {
-    const col = headerColumns(rec.fields);
-    return col.date >= 0 && col.description >= 0 && col.amount >= 0;
-  });
+/**
+ * Tablo biçimli ekstre (CSV veya Excel sayfası). Başlık ilk satırda olmak zorunda değil: bankalar üstte kart
+ * numarası, hesap kesim tarihi ve borç özetini, altta adres bilgisini yazar. Başlık "tarih + açıklama + tutar"
+ * (veya ayrı borç / alacak) sütunlarını içeren ilk satırdır; özet satırlarından kart numarası ve kesim tarihi alınır.
+ * (Türkçe başlıklar, ondalık virgül, gg.aa.yyyy ve ay/gün/yıl tarih düzeni de kabul edilir.)
+ */
+function parseStatementTable(records: TableRecord[], companyCardLast4: string[], format: "csv" | "excel"): ParsedStatement {
+  const headerIndex = records.findIndex((rec) => isHeaderRecord(rec.fields));
   if (headerIndex < 0) {
-    const col = headerColumns(records[0].fields);
+    const col = headerColumns(records[0]?.fields ?? []);
     const missing = (["date", "description", "amount"] as const).filter((k) => col[k] < 0);
     throw badRequest(
-      `CSV başlığında zorunlu sütunlar eksik (${missing.join(", ")}). ` +
-        "Beklenen başlık: date,description,amount,cardLast4,installmentInfo,paymentType",
+      `${format === "csv" ? "CSV" : "Excel"} başlığında zorunlu sütunlar eksik (${missing.join(", ")}). ` +
+        "Tarih, açıklama ve tutar (veya borç / alacak) sütunları gerekli. Örnek başlık: date,description,amount,cardLast4,installmentInfo,paymentType",
     );
   }
   const col = headerColumns(records[headerIndex].fields);
@@ -340,57 +428,73 @@ export function parseStatementCsv(text: string, companyCardLast4: string[]): Par
   const statementCard = preamble.map((line) => (/KART/.test(upperAscii(line)) ? maskedCardLast4(line) : null)).find(Boolean) ?? null;
   const body = records.slice(headerIndex + 1);
   if (body.length > MAX_ROWS) throw badRequest(`Tek ekstrede en fazla ${MAX_ROWS} satır yüklenebilir.`);
+  const field = (rec: TableRecord, k: Column) => (col[k] >= 0 ? (rec.fields[col[k]] ?? "").trim() : "");
+  const monthFirst = detectMonthFirst(body.map((rec) => field(rec, "date")));
+
+  /** Tutar sütunu veya borç (+) / alacak (−) sütunları; işaret bilgisi kesinse explicitSign. */
+  const amountOf = (rec: TableRecord): { amount: number | null; raw: string; explicitSign: boolean } => {
+    if (col.amount >= 0) return { amount: parseAmount(field(rec, "amount")), raw: field(rec, "amount"), explicitSign: false };
+    const debit = parseAmount(field(rec, "debit"));
+    const credit = parseAmount(field(rec, "credit"));
+    if (debit) return { amount: Math.abs(debit), raw: field(rec, "debit"), explicitSign: true };
+    if (credit) return { amount: -Math.abs(credit), raw: field(rec, "credit"), explicitSign: true };
+    return { amount: debit ?? credit, raw: field(rec, "debit") || field(rec, "credit"), explicitSign: true };
+  };
 
   const skipped: SkippedRow[] = [];
   const outside: string[] = [...preamble];
-  const drafts: Array<ParsedStatementRow & { line: number; explicitType: StatementPaymentType | null }> = [];
+  const drafts: Array<ParsedStatementRow & { line: number; explicitType: StatementPaymentType | null; explicitSign: boolean }> = [];
   for (const rec of body) {
-    const get = (k: Column) => (col[k] >= 0 ? (rec.fields[col[k]] ?? "").trim() : "");
-    const date = parseDate(get("date"));
-    const rawAmount = get("amount");
+    const date = parseDate(field(rec, "date"), monthFirst);
+    const { amount, raw: rawAmount, explicitSign } = amountOf(rec);
     if (!date) {
-      // Tablo dışı satır (banka adresi, açıklama notu): tutar da yoksa sessizce atlanır.
-      if (parseAmount(rawAmount) === null) outside.push(rec.fields.join(" "));
-      else skipped.push({ line: rec.line, reason: `Geçersiz tarih: "${get("date").slice(0, 20)}"` });
+      // Tablo dışı satır (banka adresi, açıklama notu, toplam): tutar da yoksa sessizce atlanır.
+      if (amount === null || /^(GENEL )?TOPLAM\b/.test(fold(rec.fields.join(" ")))) outside.push(rec.fields.join(" "));
+      else skipped.push({ line: rec.line, reason: `Geçersiz tarih: "${field(rec, "date").slice(0, 20)}"` });
       continue;
     }
-    const description = cleanDescription(get("description"));
+    const description = cleanDescription(field(rec, "description"));
     if (!description) {
       skipped.push({ line: rec.line, reason: "Açıklama boş." });
       continue;
     }
-    const amount = parseAmount(rawAmount);
     if (amount === null || amount === 0) {
       skipped.push({ line: rec.line, reason: `Geçersiz tutar: "${rawAmount.slice(0, 20)}"` });
       continue;
     }
-    const cardLast4 = parseCard(get("cardLast4")) ?? statementCard;
+    const cardLast4 = parseCard(field(rec, "cardLast4")) ?? statementCard;
     drafts.push({
       line: rec.line,
       date,
       description,
       amount,
       cardLast4,
-      installmentInfo: parseInstallment(get("installmentInfo"), description),
+      installmentInfo: parseInstallment(field(rec, "installmentInfo"), description),
       installmentTotal: null,
-      explicitType: parsePaymentType(get("paymentType")),
+      explicitType: parsePaymentType(field(rec, "paymentType")),
+      explicitSign,
       paymentType: paymentTypeFor(cardLast4, companyCardLast4),
       kind: classifyTransaction(description),
     });
   }
 
-  // Bazı bankalar harcamaları eksi yazar: satırların çoğu negatifse işaretler çevrilir.
-  const negatives = drafts.filter((d) => d.amount < 0).length;
-  const flip = negatives > drafts.length - negatives;
+  // Tek tutar sütununda bazı bankalar harcamaları eksi yazar: satırların çoğu negatifse işaretler çevrilir.
+  const signed = drafts.filter((d) => !d.explicitSign);
+  const negatives = signed.filter((d) => d.amount < 0).length;
+  const flip = negatives > signed.length - negatives;
 
   const rows: ParsedStatementRow[] = [];
-  for (const { line, explicitType, ...d } of drafts) {
-    const amount = flip ? -d.amount : d.amount;
-    if (amount <= 0) {
-      skipped.push({ line, reason: "Alacak / iade / kart ödemesi satırı (harcama değil)." });
-      continue;
-    }
-    rows.push({ ...d, amount, paymentType: explicitType ?? d.paymentType });
+  const credits: Array<{ line: number; row: ParsedStatementRow }> = [];
+  for (const { line, explicitType, explicitSign, ...d } of drafts) {
+    const amount = flip && !explicitSign ? -d.amount : d.amount;
+    const row = { ...d, amount: Math.abs(amount), paymentType: explicitType ?? d.paymentType };
+    if (amount > 0) rows.push(row);
+    else credits.push({ line, row });
+  }
+  for (const { line, row } of credits) {
+    const refund = creditRow(row, rows);
+    if (refund) rows.push(refund);
+    else skipped.push({ line, reason: CREDIT_SKIP_REASON });
   }
 
   const cards = [...new Set(rows.map((r) => r.cardLast4).filter((c): c is string => !!c))];
@@ -398,7 +502,7 @@ export function parseStatementCsv(text: string, companyCardLast4: string[]): Par
     rows,
     skipped,
     source: {
-      format: "csv",
+      format,
       bank: detectBank(outside),
       cards,
       periodEnd: preamble.map(detectPeriodEnd).find(Boolean) ?? null,
@@ -407,6 +511,56 @@ export function parseStatementCsv(text: string, companyCardLast4: string[]): Par
     },
   };
 }
+
+/** Banka veya kendi biçimimizdeki CSV (";" / "," / sekme ayraçlı). */
+export function parseStatementCsv(text: string, companyCardLast4: string[]): ParsedStatement {
+  const records = parseCsvRecords(text, detectDelimiter(text));
+  if (records.length === 0) throw badRequest("CSV dosyası boş.");
+  return parseStatementTable(records, companyCardLast4, "csv");
+}
+
+/** 2000-01-01 … 2099-12-31 arası Excel seri günü ("46361" → "05.12.2026"). */
+const serialDate = (value: string) => {
+  if (!/^\d{5}(\.\d+)?$/.test(value)) return null;
+  const n = Number(value);
+  return n >= 36_526 && n <= 73_050 ? excelSerialToDate(Math.floor(n)) : null;
+};
+
+/**
+ * Tarih biçimi verilmemiş tarih hücreleri Excel'de düz sayı (seri gün) olarak durur. Yalnızca tarih sütununda ve
+ * "… Tarihi" etiketinin yanındaki özet hücresinde tarihe çevrilir (tutar sütunu etkilenmez).
+ */
+function withSerialDates(records: TableRecord[]): TableRecord[] {
+  const headerIndex = records.findIndex((rec) => isHeaderRecord(rec.fields));
+  const dateCol = headerColumns(records[headerIndex].fields).date;
+  return records.map((rec, index) => {
+    const fields = rec.fields.map((cell, col) => {
+      if (index > headerIndex) return col === dateCol ? (serialDate(cell) ?? cell) : cell;
+      return col > 0 && /TARIH/.test(fold(rec.fields[col - 1])) ? (serialDate(cell) ?? cell) : cell;
+    });
+    return { line: rec.line, fields };
+  });
+}
+
+/**
+ * Excel ekstresi (xlsx, xls, bankaların HTML / XML 2003 "Excel" çıktısı): ekstre başlığı bulunan ilk sayfa okunur
+ * (kapak / özet sayfaları atlanır).
+ */
+export function parseStatementSheets(sheets: Sheet[], companyCardLast4: string[]): ParsedStatement {
+  let best: ParsedStatement | null = null;
+  for (const sheet of sheets) {
+    const records = sheet.rows.map((fields, i) => ({ line: i + 1, fields })).filter((rec) => rec.fields.some((f) => f !== ""));
+    if (!records.some((rec) => isHeaderRecord(rec.fields))) continue;
+    const parsed = parseStatementTable(withSerialDates(records), companyCardLast4, "excel");
+    if (parsed.rows.length > 0) return parsed;
+    best ??= parsed;
+  }
+  if (best) return best;
+  throw badRequest(
+    "Excel dosyasında ekstre tablosu bulunamadı. Tarih, açıklama ve tutar (veya borç / alacak) sütunları olan sayfa gerekli.",
+  );
+}
+
 
 // ================================================================ PDF
 
@@ -536,16 +690,20 @@ export function parseStatementPdf(lines: StatementPdfLine[], companyCardLast4: s
   const singleSign = signCounts.size === 1;
 
   const rows: ParsedStatementRow[] = [];
+  const credits: Array<{ line: number; row: ParsedStatementRow }> = [];
   const skipped: SkippedRow[] = [];
   const sectionSums = sections.map(() => 0);
   for (const { line, section: s, sign, ...row } of drafts) {
-    const credit = sign !== expenseSign || (singleSign && isCardPayment(row.description));
+    const credit =
+      sign !== expenseSign || (singleSign && (isCardPayment(row.description) || REFUND_PATTERN.test(fold(row.description))));
     sectionSums[s] += credit ? -row.amount : row.amount;
-    if (credit) {
-      skipped.push({ line, reason: "Alacak / iade / kart ödemesi satırı (harcama değil)." });
-      continue;
-    }
-    rows.push(row);
+    if (credit) credits.push({ line, row });
+    else rows.push(row);
+  }
+  for (const { line, row } of credits) {
+    const refund = creditRow(row, rows);
+    if (refund) rows.push(refund);
+    else skipped.push({ line, reason: CREDIT_SKIP_REASON });
   }
 
   // Sağlama: devreden + harcamalar − ödemeler = ekstredeki TOPLAM (kuruşu kuruşuna).
