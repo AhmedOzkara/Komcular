@@ -243,7 +243,7 @@ export default function WhatsappPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(340px,410px)_1fr]">
         {/* ---------------- Telefon ---------------- */}
         <div>
-          <div className="mx-auto w-full max-w-[410px] rounded-[46px] bg-slate-900 p-3 shadow-2xl ring-1 ring-slate-700">
+          <div data-tour="wa-telefon" className="mx-auto w-full max-w-[410px] rounded-[46px] bg-slate-900 p-3 shadow-2xl ring-1 ring-slate-700">
             <div className="flex h-[780px] flex-col overflow-hidden rounded-[36px] bg-white">
               <div className="flex items-center justify-between bg-wa-header px-6 pb-1 pt-3 text-xs font-semibold text-white">
                 <span>9:41</span>
@@ -393,7 +393,7 @@ export default function WhatsappPage() {
               </select>
             </label>
           )}
-          <div className="mx-auto mt-4 max-w-[410px]">
+          <div data-tour="wa-demo-ayarlari" className="mx-auto mt-4 max-w-[410px]">
             <MockScenarioSelect value={scenario} onChange={setScenario} disabled={sending} compact />
           </div>
           {lastReceipt && lastReceipt.companyId === company.id && (
@@ -412,7 +412,7 @@ export default function WhatsappPage() {
 
         {/* ---------------- Müşavir tarafı ---------------- */}
         <div className="min-w-0 space-y-5">
-          <Card>
+          <Card tour="wa-eksik-harcamalar">
             <CardHeader
               icon={FileX}
               title="Fişi gelmeyen harcamalar"
@@ -451,7 +451,7 @@ export default function WhatsappPage() {
             )}
           </Card>
 
-          <Card>
+          <Card tour="wa-mesaj-gecmisi">
             <CardHeader
               icon={ScrollText}
               title="Mesaj geçmişi"

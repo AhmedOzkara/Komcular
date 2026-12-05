@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, Modal, PageHeader, Spinner } from "@/components/ui";
 import { ROLE_LABEL, UserAvatar } from "@/components/user-avatar";
+import { TourTarget } from "@/components/tour";
 import { WhatsappConnectCard } from "@/components/whatsapp-connect-card";
 import { api, errorText } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -54,7 +55,7 @@ export default function OfficePage() {
         query.loading && <Spinner />
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div data-tour="buro-kullanim" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <UsageTile label="Kullanıcı" used={data.office.usage.users} max={data.office.plan.maxUsers} />
             <UsageTile label="Mükellef" used={data.office.usage.companies} max={data.office.plan.maxCompanies} />
             <Card className="p-5">
@@ -64,7 +65,7 @@ export default function OfficePage() {
             </Card>
           </div>
 
-          <Card>
+          <Card tour="buro-kullanicilar">
             <CardHeader
               icon={Users}
               title="Kullanıcılar"
@@ -104,8 +105,12 @@ export default function OfficePage() {
             </ul>
           </Card>
 
-          <AssignmentPanel users={data.users} companies={companies} />
-          <WhatsappConnectCard />
+          <TourTarget id="buro-atama">
+            <AssignmentPanel users={data.users} companies={companies} />
+          </TourTarget>
+          <TourTarget id="buro-whatsapp">
+            <WhatsappConnectCard />
+          </TourTarget>
         </div>
       )}
 

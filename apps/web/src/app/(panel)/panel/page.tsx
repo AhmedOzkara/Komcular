@@ -6,6 +6,7 @@ import { useApp } from "@/components/app-provider";
 import { CompanySummaryCard } from "@/components/company-summary-card";
 import { RemindersCard } from "@/components/reminders-card";
 import { SetupSuggestionsPanel } from "@/components/setup-suggestions";
+import { TourTarget } from "@/components/tour";
 import { WhatsappPhonesEditor } from "@/components/whatsapp-phones-editor";
 import { Card, CardHeader, EmptyState, ErrorBanner, PageHeader, ReceiptStatusBadge, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -42,17 +43,25 @@ export default function DashboardPage() {
       />
 
       <div className="mb-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <CompanySummaryCard companyId={company.id} />
-        <RemindersCard companyId={company.id} />
+        <TourTarget id="mukellef-ozeti">
+          <CompanySummaryCard companyId={company.id} />
+        </TourTarget>
+        <TourTarget id="mukellef-hatirlatmalari">
+          <RemindersCard companyId={company.id} />
+        </TourTarget>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
-        <ClosingCard company={company} />
-        <TodoCard company={company} />
+        <TourTarget id="kdv-isleri">
+          <ClosingCard company={company} />
+        </TourTarget>
+        <TourTarget id="sirada-ne-var">
+          <TodoCard company={company} />
+        </TourTarget>
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <Card>
+        <Card tour="son-belgeler">
           <CardHeader
             icon={Inbox}
             title="Son gelen belgeler"
@@ -89,7 +98,9 @@ export default function DashboardPage() {
             </ul>
           )}
         </Card>
-        <CompanyCard company={company} />
+        <TourTarget id="mukellef-bilgisi">
+          <CompanyCard company={company} />
+        </TourTarget>
       </div>
 
     </>

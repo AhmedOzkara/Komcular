@@ -58,6 +58,7 @@ export default function PlansPage() {
         <>
           <div className="grid gap-6 lg:grid-cols-2">
             <PlanColumn
+              tour="paket-solo"
               icon={User}
               title="Tek başına çalışan SMMM"
               text="Tek kullanıcı. Fiyat, ekleyebileceğiniz mükellef sayısına göre."
@@ -68,6 +69,7 @@ export default function PlansPage() {
               onChoose={choose}
             />
             <PlanColumn
+              tour="paket-buro"
               icon={Building}
               title="Büro"
               text="Birden çok mali müşavir ve eleman; roller ve mükellef atama."
@@ -89,6 +91,7 @@ export default function PlansPage() {
 }
 
 function PlanColumn({
+  tour,
   icon: Icon,
   title,
   text,
@@ -98,6 +101,7 @@ function PlanColumn({
   busy,
   onChoose,
 }: {
+  tour: string;
   icon: typeof User;
   title: string;
   text: string;
@@ -108,7 +112,7 @@ function PlanColumn({
   onChoose: (p: Plan) => void;
 }) {
   return (
-    <section>
+    <section data-tour={tour}>
       <div className="mb-3 flex items-center gap-3">
         <span className="grid size-10 place-items-center rounded-xl bg-lacivert-950 text-white">
           <Icon className="size-5" aria-hidden />

@@ -147,8 +147,8 @@ export function ReconStatusBadge({ status }: { status: ReconciliationStatus }) {
 
 // ---------------------------------------------------------------------------
 
-export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("rounded-xl border border-cizgi bg-white shadow-kart", className)}>{children}</section>;
+export function Card({ className, children, tour }: { className?: string; children: ReactNode; tour?: string }) {
+  return <section data-tour={tour} className={cn("rounded-xl border border-cizgi bg-white shadow-kart", className)}>{children}</section>;
 }
 
 export function CardHeader({
@@ -202,7 +202,11 @@ export function PageHeader({
         <h1 className="text-[28px] font-bold leading-tight tracking-tight text-lacivert-950">{title}</h1>
         {description && <p className="mt-1.5 max-w-3xl text-[15px] text-gri-600">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && (
+        <div data-tour="sayfa-islemleri" className="flex flex-wrap items-center gap-2">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
