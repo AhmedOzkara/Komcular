@@ -284,8 +284,8 @@ export default function ReceiptsPage() {
         />
       </Modal>
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-gri-100 px-5 py-4">
+      <Card tour="fis-listesi">
+        <div data-tour="fis-filtreleri" className="flex flex-wrap items-center gap-3 border-b border-gri-100 px-5 py-4">
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Durum filtresi">
           {FILTERS.map((f) => {
             const active = filter === f.key;
@@ -370,7 +370,7 @@ export default function ReceiptsPage() {
             action={filter === "all" ? <Button icon={Upload} onClick={() => setParams({ upload: true })}>Fiş yükle</Button> : undefined}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div data-tour="fis-tablosu" className="overflow-x-auto">
             <table className="w-full min-w-[800px] text-[15px]">
               <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>

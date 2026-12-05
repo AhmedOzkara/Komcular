@@ -13,7 +13,7 @@ import { CommandPalette } from "./command-palette";
 import { LogoMark, Wordmark } from "./logo";
 import { NewReceiptWatcher } from "./new-receipt-watcher";
 import { Button, ErrorBanner, Spinner } from "./ui";
-import { TourGuide } from "./tour";
+import { TourGuide, TourTarget } from "./tour";
 import { UserMenu } from "./user-avatar";
 
 interface NavItem {
@@ -95,7 +95,7 @@ function Sidebar() {
         </div>
       </Link>
 
-      <nav className="flex-1 space-y-1 px-3" aria-label="Ana menü">
+      <nav data-tour="menu" className="flex-1 space-y-1 px-3" aria-label="Ana menü">
         {NAV.map((item) => {
           const active = isActive(pathname, item.href);
           const count = company && item.badge ? item.badge(company) : 0;
@@ -183,7 +183,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
         <Link href="/" className="lg:hidden" aria-label="Giriş ekranı">
           <LogoMark size={32} />
         </Link>
-        <label className="flex min-w-0 flex-1 items-center gap-3">
+        <label data-tour="mukellef-secimi" className="flex min-w-0 flex-1 items-center gap-3">
           <span className="hidden text-sm font-medium text-gri-600 sm:inline">Mükellef</span>
           <select
             value={company?.id ?? ""}
@@ -202,6 +202,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
 
         <button
           type="button"
+          data-tour="hizli-arama"
           onClick={onSearch}
           className="flex h-10 items-center gap-2 rounded-lg border border-gri-300 bg-white px-3 text-[15px] text-gri-600 shadow-kart hover:border-gri-400 hover:text-lacivert-950"
           aria-label="Hızlı arama (Ctrl K)"
@@ -222,11 +223,13 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
         >
           <span className="hidden sm:inline">Örnekleri sıfırla</span>
         </Button>
-        <UserMenu />
+        <TourTarget id="kullanici-menusu">
+          <UserMenu />
+        </TourTarget>
       </div>
 
       {/* Mobil / dar ekran menüsü */}
-      <nav className="flex gap-1 overflow-x-auto border-t border-gri-100 px-3 py-2 lg:hidden" aria-label="Ana menü">
+      <nav data-tour="menu-mobil" className="flex gap-1 overflow-x-auto border-t border-gri-100 px-3 py-2 lg:hidden" aria-label="Ana menü">
         {NAV.map((item) => {
           const active = isActive(pathname, item.href);
           return (

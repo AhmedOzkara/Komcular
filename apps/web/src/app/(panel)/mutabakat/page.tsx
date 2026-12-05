@@ -196,7 +196,7 @@ export default function ReconciliationPage() {
       {recon.loading ? (
         <Spinner label="Ekstre yükleniyor…" />
       ) : transactions.length === 0 ? (
-        <Card>
+        <Card tour="ekstre-bos">
           <EmptyState
             icon={Landmark}
             title="Henüz ekstre yüklenmedi"
@@ -268,7 +268,7 @@ export default function ReconciliationPage() {
             </div>
           )}
 
-          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
+          <div data-tour="ekstre-kutulari" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Harcama filtresi">
             {TILES.map((t) => {
               const active = filter === t.key;
               const n = count(t.key);
@@ -296,7 +296,7 @@ export default function ReconciliationPage() {
             })}
           </div>
 
-          <Card>
+          <Card tour="ekstre-listesi">
             <CardHeader icon={Landmark} title={TILES.find((t) => t.key === filter)?.label ?? "Harcamalar"} description="Mükellef WhatsApp'tan yanıt verince bu liste kendiliğinden güncellenir." />
             {visible.length === 0 ? (
               <EmptyState icon={FileSpreadsheet} title="Bu filtrede işlem yok" />

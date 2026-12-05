@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { CompanyImportButton } from "@/components/company-import";
 import { RemindersCard } from "@/components/reminders-card";
+import { TourTarget } from "@/components/tour";
 import { Button, Card, CardHeader, EmptyState, PageHeader } from "@/components/ui";
 import { UserAvatar } from "@/components/user-avatar";
 import { api } from "@/lib/api";
@@ -34,11 +35,11 @@ export default function CompaniesPage() {
     .sort((a, b) => openWork(b) - openWork(a) || a.kdvClosingPercent - b.kdvClosingPercent);
 
   const total = (pick: (c: Company) => number) => companies.reduce((sum, c) => sum + pick(c), 0);
-  const tiles: Array<{ label: string; value: number; icon: LucideIcon; tone: string }> = [
-    { label: "Onayınızı bekleyen", value: total((c) => c.counts.preApproved), icon: ShieldCheck, tone: "bg-bilgi-zemin text-bilgi-dolgu ring-bilgi-cizgi" },
-    { label: "Bakmanız gereken", value: total((c) => c.counts.needsReview), icon: Eye, tone: "bg-uyari-zemin text-uyari-dolgu ring-uyari-cizgi" },
-    { label: "Hatalı belge", value: total((c) => c.counts.invalid), icon: OctagonX, tone: "bg-hata-zemin text-hata-dolgu ring-hata-cizgi" },
-    { label: "Fişi gelmeyen harcama", value: total((c) => c.counts.missingStatements), icon: FileX, tone: "bg-hata-zemin text-hata-dolgu ring-hata-cizgi" },
+  const tiles: Array<{ tour: string; label: string; value: number; icon: LucideIcon; tone: string }> = [
+    { tour: "ozet-onay", label: "Onayınızı bekleyen", value: total((c) => c.counts.preApproved), icon: ShieldCheck, tone: "bg-bilgi-zemin text-bilgi-dolgu ring-bilgi-cizgi" },
+    { tour: "ozet-inceleme", label: "Bakmanız gereken", value: total((c) => c.counts.needsReview), icon: Eye, tone: "bg-uyari-zemin text-uyari-dolgu ring-uyari-cizgi" },
+    { tour: "ozet-hatali", label: "Hatalı belge", value: total((c) => c.counts.invalid), icon: OctagonX, tone: "bg-hata-zemin text-hata-dolgu ring-hata-cizgi" },
+    { tour: "ozet-eksik", label: "Fişi gelmeyen harcama", value: total((c) => c.counts.missingStatements), icon: FileX, tone: "bg-hata-zemin text-hata-dolgu ring-hata-cizgi" },
   ];
 
   function open(c: Company) {
@@ -56,7 +57,7 @@ export default function CompaniesPage() {
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {tiles.map((t) => (
-          <Card key={t.label} className="flex items-center gap-4 p-5">
+          <Card key={t.label} tour={t.tour} className="flex items-center gap-4 p-5">
             <span className={cn("grid size-11 shrink-0 place-items-center rounded-full ring-1 ring-inset", t.value > 0 ? t.tone : "bg-gri-100 text-gri-500 ring-gri-200")}>
               <t.icon className="size-5" aria-hidden />
             </span>
@@ -68,7 +69,9 @@ export default function CompaniesPage() {
         ))}
       </div>
 
-      <RemindersCard className="mb-6" />
+      <TourTarget id="hatirlatmalar">
+        <RemindersCard className="mb-6" />
+      </TourTarget>
 
       <Card>
         <CardHeader
@@ -76,7 +79,7 @@ export default function CompaniesPage() {
           title="Tüm mükellefler"
           description="Tüm şirketlerdeki toplam iş"
           actions={
-            <>
+            <TourTarget id="mukellef-arama">
             {users.length > 0 && (
               <div className="flex rounded-lg bg-gri-100 p-1 text-sm font-semibold" role="group" aria-label="Mükellef filtresi">
                 {[
@@ -111,7 +114,7 @@ export default function CompaniesPage() {
                 </button>
               )}
             </label>
-            </>
+            </TourTarget>
           }
         />
         {list.length === 0 ? (
@@ -121,7 +124,7 @@ export default function CompaniesPage() {
             action={<Button variant="secondary" onClick={() => setQuery("")}>Aramayı temizle</Button>}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div data-tour="mukellef-tablosu" className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-[15px]">
               <thead className="border-b border-gri-200 bg-gri-50 text-left text-[13px] font-semibold text-gri-600">
                 <tr>
