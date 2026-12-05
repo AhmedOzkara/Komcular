@@ -2157,3 +2157,119 @@ describe("mükellef özeti", () => {
     await api("POST", "/api/demo/reset");
   });
 });
+
+// ---------------------------------------------------------------- büro, kullanıcılar, roller, paketler (yol haritası 3.1 / 3.3)
+
+describe("büro: oturum, roller ve paketler", () => {
+  async function as(token: string | null, method: string, url: string, body?: unknown) {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(baseUrl + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as any };
+  }
+  const demoToken = async (userId: string) => (await api("POST", "/api/auth/demo-login", { userId })).json.token as string;
+
+  test("deneme modu: token yoksa büro sahibi örnek profili; eleman kesin onay veremez, SMMM verir ve adı kaydedilir", async () => {
+    await api("POST", "/api/demo/reset");
+    const me = (await api("GET", "/api/auth/me")).json;
+    assert.equal(me.user.id, "usr_1");
+    assert.equal(me.user.role, "owner");
+    assert.equal(me.office.plan.id, "trial");
+    assert.equal(me.office.authMode, "optional");
+    assert.deepEqual(me.demoProfiles.map((p: any) => p.role), ["owner", "smmm", "staff"]);
+    assert.ok(me.demoProfiles.every((p: any) => !("email" in p)));
+
+    const receipt = (await api("GET", "/api/receipts?companyId=cmp_teknoyildiz&status=pre_approved")).json.receipts[0];
+    const staff = await demoToken("usr_3");
+    assert.equal((await as(staff, "GET", "/api/receipts?companyId=cmp_teknoyildiz")).status, 200, "eleman belgeleri görür");
+    const denied = await as(staff, "PATCH", `/api/receipts/${receipt.id}/decision`, { decision: "approved" });
+    assert.equal(denied.status, 403);
+    assert.match(denied.json.message, /yalnız mali müşavir/);
+    assert.equal((await as(staff, "POST", "/api/receipts/bulk-approve", { companyId: "cmp_teknoyildiz", receiptIds: [receipt.id] })).status, 403);
+
+    const smmm = await demoToken("usr_2");
+    const ok = await as(smmm, "PATCH", `/api/receipts/${receipt.id}/decision`, { decision: "approved" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    assert.equal(ok.json.decidedBy, "Mehmet Kaya");
+    const undone = await as(smmm, "POST", `/api/receipts/${receipt.id}/undo-decision`);
+    assert.equal(undone.json.decidedBy, null);
+
+    assert.equal((await as("x".repeat(40), "GET", "/api/companies")).status, 401, "geçersiz token");
+    assert.equal((await as(staff, "POST", "/api/auth/logout")).status, 200);
+    assert.equal((await as(staff, "GET", "/api/companies")).status, 401, "çıkıştan sonra token geçersiz");
+  });
+
+  test("kayıt, giriş, kullanıcı ekleme, atama ve paket sınırları", async () => {
+    await api("POST", "/api/demo/reset");
+    assert.equal((await api("POST", "/api/auth/register", { officeName: "Deneme Büro", name: "Ali Veli", email: "ali@deneme.test", password: "kisa" })).status, 400);
+    const reg = await api("POST", "/api/auth/register", { officeName: "Deneme Büro", name: "Ali Veli", email: "Ali@Deneme.test", password: "guclu-sifre-1" });
+    assert.equal(reg.status, 201, JSON.stringify(reg.json));
+    assert.equal(reg.json.user.role, "owner");
+    assert.equal(reg.json.user.email, "ali@deneme.test");
+    assert.equal(reg.json.office.name, "Deneme Büro");
+    assert.equal((await api("POST", "/api/auth/register", { officeName: "X", name: "Y", email: "y@deneme.test", password: "guclu-sifre-2" })).status, 409);
+    assert.equal((await api("POST", "/api/auth/login", { email: "ali@deneme.test", password: "yanlis-sifre" })).status, 401);
+    const owner = (await api("POST", "/api/auth/login", { email: "ali@deneme.test", password: "guclu-sifre-1" })).json.token;
+    assert.equal((await as(owner, "GET", "/api/auth/me")).json.user.name, "Ali Veli");
+    assert.equal((await api("POST", "/api/auth/demo-login", { userId: reg.json.user.id })).status, 403, "şifreli profil seçilemez");
+
+    // Deneme paketi 3 kullanıcılık; kayıtla 4 oldu → yeni kullanıcı için büro paketi gerekir.
+    const full = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
+    assert.equal(full.status, 409);
+    assert.match(full.json.message, /paket/i);
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "solo_25" })).status, 409, "4 kullanıcı solo pakete sığmaz");
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "office_plus" })).status, 409, "görüşmeyle");
+    assert.equal((await as(owner, "POST", "/api/office/plan", { planId: "yok" })).status, 400);
+    const plan = await as(owner, "POST", "/api/office/plan", { planId: "office_5" });
+    assert.equal(plan.json.office.plan.id, "office_5");
+    assert.equal(plan.json.office.trialEndsAt, null);
+
+    const added = await as(owner, "POST", "/api/office/users", { name: "Can Er", email: "can@deneme.test", role: "staff" });
+    assert.equal(added.status, 201, JSON.stringify(added.json));
+    assert.ok(added.json.temporaryPassword.length >= 10);
+    assert.equal((await as(owner, "POST", "/api/office/users", { name: "Can 2", email: "can@deneme.test" })).status, 409, "aynı e-posta");
+    const can = (await api("POST", "/api/auth/login", { email: "can@deneme.test", password: added.json.temporaryPassword })).json.token;
+    assert.ok(can);
+    assert.equal((await as(can, "POST", "/api/office/users", { name: "Z", email: "z@deneme.test" })).status, 403, "yalnız büro sahibi");
+
+    const assigned = await as(owner, "PUT", `/api/office/users/${added.json.user.id}/companies`, { companyIds: ["cmp_marmara", "cmp_marmara"] });
+    assert.deepEqual(assigned.json.user.companyIds, ["cmp_marmara"]);
+    assert.equal((await as(owner, "PUT", `/api/office/users/${added.json.user.id}/companies`, { companyIds: ["cmp_yok"] })).status, 400);
+    const office = (await as(owner, "GET", "/api/office")).json;
+    assert.equal(office.users.length, 5);
+    assert.equal(office.users[0].role, "owner");
+    assert.ok(office.users.every((u: any) => !("password_hash" in u) && !("passwordHash" in u)));
+    assert.deepEqual(office.users.find((u: any) => u.id === "usr_2").companyIds, ["cmp_bogazici", "cmp_marmara"]);
+
+    assert.equal((await as(owner, "DELETE", `/api/office/users/${reg.json.user.id}`)).status, 409, "kendini silemez");
+    assert.equal((await as(owner, "PATCH", "/api/office/users/usr_3", { role: "smmm" })).json.user.role, "smmm");
+    assert.equal((await as(owner, "DELETE", `/api/office/users/${added.json.user.id}`)).status, 200);
+    assert.equal((await as(can, "GET", "/api/companies")).status, 401, "silinen kullanıcının oturumu düşer");
+    const plans = (await api("GET", "/api/plans")).json;
+    assert.ok(plans.plans.some((p: any) => p.kind === "solo") && plans.plans.some((p: any) => p.kind === "office"));
+    assert.match(plans.priceNote, /anket/);
+    await api("POST", "/api/demo/reset");
+  });
+
+  test("AUTH_MODE=required: oturumsuz istek 401; sağlık, paketler ve webhook açık; örnek profiller kapalı", async () => {
+    await api("POST", "/api/demo/reset");
+    const reg = await api("POST", "/api/auth/register", { officeName: "Zorunlu Büro", name: "Ece Su", email: "ece@deneme.test", password: "guclu-sifre-3" });
+    process.env.AUTH_MODE = "required";
+    try {
+      assert.equal((await api("GET", "/api/companies")).status, 401);
+      assert.equal((await api("GET", "/api/health")).status, 200);
+      assert.equal((await api("GET", "/api/plans")).status, 200);
+      assert.equal((await api("GET", "/api/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=yanlis&hub.challenge=1")).status !== 401, true);
+      assert.equal((await api("POST", "/api/auth/demo-login", { userId: "usr_1" })).status, 403);
+      assert.equal((await api("POST", "/api/demo/reset")).status, 401);
+      const me = (await api("GET", "/api/auth/me")).json;
+      assert.equal(me.user, null);
+      assert.deepEqual(me.demoProfiles, []);
+      assert.equal((await as(reg.json.token, "GET", "/api/companies")).status, 200);
+    } finally {
+      delete process.env.AUTH_MODE;
+    }
+    await api("POST", "/api/demo/reset");
+  });
+});

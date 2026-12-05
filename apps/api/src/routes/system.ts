@@ -2,6 +2,7 @@ import { Router } from "express";
 import { config, isWhatsAppConfigured } from "../config";
 import { activeAdapter } from "../core/adapter";
 import { resetDemoData } from "../db";
+import { authMode, requireOwner } from "../office";
 
 export const systemRouter = Router();
 
@@ -15,7 +16,8 @@ systemRouter.get("/health", (_req, res) => {
   });
 });
 
-systemRouter.post("/demo/reset", (_req, res) => {
+systemRouter.post("/demo/reset", (req, res) => {
+  if (authMode() === "required") requireOwner(req); // üretimde yalnız büro sahibi
   resetDemoData();
   res.json({ ok: true, message: "Demo veritabanı sıfırlandı." });
 });

@@ -3,6 +3,7 @@ import { HttpError, badRequest } from "../http";
 import { createCompany, findCompanyByVkn, getCompany, getCompanyProfile, listCompanies, updateCompany } from "../repo";
 import { buildCompanySummary, writeAiSummary } from "../companySummary";
 import { contactsOf } from "../db";
+import { assertCompanyCapacity } from "../office";
 import {
   LEDGER_TYPES,
   VEHICLE_TYPES,
@@ -64,6 +65,7 @@ companiesRouter.post("/", (req, res) => {
   }
 
   if (input.id) throw new HttpError(404, `Güncellenecek mükellef bulunamadı: ${input.id}`);
+  assertCompanyCapacity();
   const missing = (["name", "vkn", "naceCode", "ledgerType"] as const).filter((k) => !input[k]);
   if (missing.length) throw badRequest(`Yeni mükellef için zorunlu alanlar eksik: ${missing.join(", ")}`);
 

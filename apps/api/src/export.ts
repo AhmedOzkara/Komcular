@@ -355,6 +355,7 @@ function renderExcel(company: CompanyProfile, receipts: StoredReceipt[], generat
     STATUS_LABELS[r.status] ?? r.status,
     METHOD_LABELS[r.extractionMethod ?? ""] ?? "",
     r.accountantNote ?? "",
+    r.decidedBy ?? "",
     r.id,
   ]);
   const total = (key: "subtotal" | "vatTotal" | "grandTotal" | "deductibleExpense" | "deductibleVat" | "kkegTotal") =>
@@ -457,7 +458,7 @@ function renderExcel(company: CompanyProfile, receipts: StoredReceipt[], generat
           { header: "Kart", width: 9 }, { header: "Matrah", width: 13 }, { header: "KDV", width: 12 },
           { header: "Toplam", width: 13 }, { header: "İndirilebilir gider", width: 18 }, { header: "İndirilecek KDV", width: 16 },
           { header: "KKEG", width: 12 }, { header: "Durum", width: 17 }, { header: "Okuma yöntemi", width: 16 },
-          { header: "Müşavir notu", width: 30 }, { header: "Sistem no", width: 11 },
+          { header: "Müşavir notu", width: 30 }, { header: "Karar veren", width: 18 }, { header: "Sistem no", width: 11 },
         ],
         rows: documents,
       },
